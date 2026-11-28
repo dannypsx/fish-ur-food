@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using Mode = GameSession.State;
 
 public sealed class Dive : MonoBehaviour {
     class Animal {
@@ -19,14 +20,11 @@ public sealed class Dive : MonoBehaviour {
     readonly List<Transform> brood=new List<Transform>();
     readonly Mesh[] models=new Mesh[4];
     readonly string[] species={"Blue-green chromis","Ocellaris clownfish","Coral sentinel","Peacock grouper"};
-    Material skin;Mesh morselMesh,planktonMesh,eggMesh;Transform hero;MeshRenderer heroRenderer;MeshFilter heroMesh;Camera cam; AudioSource sound; AudioClip snap,whiff,swallow;
+    Material skin;Mesh morselMesh,planktonMesh,eggMesh;Transform hero;MeshRenderer heroRenderer;PlayerController player;ChaseCamera chaseCamera; AudioSource sound; AudioClip snap,whiff,swallow;
     ReefAudio audioMix;
     MaterialPropertyBlock jawPose;
     static readonly int JawOpen=Shader.PropertyToID("_JawOpen");
-    static readonly int ReefWaterColor=Shader.PropertyToID("_ReefWaterColor");
-    static readonly Color ShallowWater=LagoonWorld.Tint("329FCB");
-    static readonly Color NurseryWater=LagoonWorld.Tint("429D8A");
-    static readonly Color DeepWater=LagoonWorld.Tint("18537D");
+    Camera cam => chaseCamera.View;
     const float BiteWindup=.14f, BiteContactEnd=.25f, BiteFinish=.49f;
     const float BiteRecovery=.32f, BiteCost=10f;
     float biteTime=-1,bitePunch,biteRecovery;
@@ -45,12 +43,13 @@ public sealed class Dive : MonoBehaviour {
     bool heardScavenger,guardRetreated,visitedOuterSchool;
     float denHoldTime;
     int broodFed,provisions,forageIndex;
-    float yaw,pitch,pace,stamina,health,gut,digested,cooldown,ouch;
+    float stamina,health,gut,digested,cooldown,ouch;
     int level,kills;Animal wholePrey;Morsel nearFood;
     const float StomachCapacity=.61f, MorselMeal=.15f, JuvenileMeal=.24f, WholeMeal=.30f;
     const float FirstGrouperGrowth=.5f, TerritorialGrowth=1.1f, DenHoldRequired=12f, DenRadius=2.4f;
     float GrowthThreshold=>RaisesBrood?.75f:level==1?FirstGrouperGrowth:TerritorialGrowth;
-    enum Mode{Title,Dive,Paused,Dead,Won} Mode mode;
+    GameSession session;
+    Mode mode => session.Current;
     enum PlayerSpecies{Clownfish=1,Grouper=3}
     PlayerSpecies playerSpecies=PlayerSpecies.Clownfish;
     PlayerSpecies highlightedSpecies=PlayerSpecies.Clownfish;
@@ -96,14 +95,12 @@ public sealed class Dive : MonoBehaviour {
         eggMesh=egg.Finish("Clownfish egg");
         hero=LagoonWorld.Model("Player • Ocellaris clownfish",models[1],skin).transform;
         heroRenderer=hero.GetComponent<MeshRenderer>();
-        heroMesh=hero.GetComponent<MeshFilter>();
-        cam=Camera.main;if(!cam)cam=new GameObject("Dive camera").AddComponent<Camera>();
-        cam.clearFlags=CameraClearFlags.SolidColor;cam.nearClipPlane=.05f;cam.farClipPlane=100;cam.fieldOfView=69;
-        cam.allowHDR=true;cam.gameObject.AddComponent<ReefBloom>();
-        if(!FindObjectOfType<AudioListener>())cam.gameObject.AddComponent<AudioListener>();
+        player = new PlayerController(hero);
+        chaseCamera = new ChaseCamera();
+        session = new GameSession(ResetDive);
         sound=gameObject.AddComponent<AudioSource>(); snap=BiteSound(true);whiff=BiteSound(false);swallow=Tone("Feed",430,.16f);
         audioMix=gameObject.AddComponent<ReefAudio>();
-        ResetDive(); SetMode(Mode.Title);
+        session.Initialize();
     }
     AudioClip Tone(string label,float hz,float duration){
         int len=(int)(22050*duration);var samples=new float[len];
@@ -127,7 +124,6 @@ public sealed class Dive : MonoBehaviour {
         clip.SetData(samples,0);
         return clip;
     }
-    void SetMode(Mode m){mode=m;bool lockMouse=m==Mode.Dive;Cursor.lockState=lockMouse?CursorLockMode.Locked:CursorLockMode.None;Cursor.visible=!lockMouse;}
     Animal Spawn(int kind,Vector3 p,bool juvenileChromis=false){
         float scale=juvenileChromis?.28f:kind==0?.40f:kind==1?.73f:kind==2?1f:1.65f;
         p=LagoonWorld.FindOpenWater(p,scale);
@@ -148,11 +144,8 @@ public sealed class Dive : MonoBehaviour {
         Random.InitState(731);
         foreach(var a in school)Destroy(a.model.gameObject);school.Clear();foreach(var f in food)Destroy(f.model.gameObject);food.Clear();
         ClearBrood();
-        hero.localScale=Vector3.one*PlayerSize(0);
-        hero.position=LagoonWorld.FindOpenWater(RaisesBrood?StartPoint:HuntStart,hero.localScale.x);
-        hero.rotation=Quaternion.identity;
-        heroMesh.sharedMesh=models[(int)playerSpecies];hero.name="Player • "+PlayerName;cam.fieldOfView=69;
-        health=stamina=100;gut=digested=cooldown=yaw=pitch=pace=ouch=0;level=1;kills=0;wholePrey=null;nearFood=null;
+        player.Reset(RaisesBrood ? StartPoint : HuntStart, PlayerSize(0), models[(int)playerSpecies], "Player • " + PlayerName);
+        health=stamina=100;gut=digested=cooldown=ouch=0;level=1;kills=0;wholePrey=null;nearFood=null;
         biteTime=-1;bitePunch=biteRecovery=damageTime=0;SetJaw(heroRenderer,0);
         firstGoal=FirstGoal.FindFood;firstCatch=null;
         scavenger=denGuard=null;
@@ -194,53 +187,30 @@ public sealed class Dive : MonoBehaviour {
         }
         Drop(LagoonWorld.FindOpenWater(StartPoint+new Vector3(-.25f,0,1.35f),.25f),FoodKind.Plankton);
         for(int i=0;i<5;i++)DropForage();
-        if(!RaisesBrood){
-            yaw=Vector3.SignedAngle(Vector3.forward,HuntingLane-hero.position,Vector3.up);
-            Quaternion facing=Quaternion.Euler(0,yaw,0);
-            if(LagoonWorld.CanFit(hero.position,facing*Vector3.forward,hero.localScale.x))hero.rotation=facing;
-        }
-        cam.transform.position=hero.position-hero.forward*4+Vector3.up;AimCamera(1);
+        if (!RaisesBrood) player.FaceOnSpawn(HuntingLane);
+        chaseCamera.Reset(hero, Mouth(hero));
     }
-    void Begin(PlayerSpecies selected){playerSpecies=selected;ResetDive();SetMode(Mode.Dive);}
+    void Begin(PlayerSpecies selected){playerSpecies=selected;session.StartRound();}
     float PlayerSize(float growth)=>RaisesBrood?Mathf.Lerp(.8f,1.13f,growth):Mathf.Lerp(1.02f,1.58f,growth);
-    void AimCamera(float blend){
-        Vector3 forward=hero.forward;
-        Vector3 desired=hero.position-forward*(2.7f+hero.localScale.x*1.15f+bitePunch*.22f)
-            +Vector3.up*(.77f+hero.localScale.x*.40f)+hero.right*(.42f+hero.localScale.x*.50f);
-        desired.y=Mathf.Clamp(desired.y,LagoonWorld.Bed(desired.x,desired.z)+.42f,.70f);
-        Vector3 anchor=hero.position+Vector3.up*.26f;
-        desired=LagoonWorld.ClearCamera(anchor,desired);
-        cam.transform.position=LagoonWorld.ClearCamera(anchor,Vector3.Lerp(cam.transform.position,desired,blend));
-        Vector3 aim=Mouth(hero)+forward*2.15f+Vector3.up*.21f;
-        if((aim-cam.transform.position).sqrMagnitude>.001f)cam.transform.LookAt(aim);
-        float sheltered=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(-3,19,cam.transform.position.z));
-        Color shallows=Color.Lerp(ShallowWater,NurseryWater,sheltered);
-        Color waterColor=Color.Lerp(shallows,DeepWater,Mathf.InverseLerp(-2,-13,cam.transform.position.y));
-        Shader.SetGlobalColor(ReefWaterColor,waterColor);
-        cam.backgroundColor=waterColor;
-    }
     void Update(){
-        audioMix.SetMix(1-cam.transform.position.y,Mathf.Abs(pace),health,mode!=Mode.Dive);
+        audioMix.SetMix(1-cam.transform.position.y,Mathf.Abs(player.Pace),health,mode!=Mode.Dive);
         if(mode==Mode.Title){UpdateSpeciesPreview();return;}
-        if(Input.GetKeyDown(KeyCode.Escape)){if(mode==Mode.Dive)SetMode(Mode.Paused);else if(mode==Mode.Paused)SetMode(Mode.Dive);return;}
+        if(Input.GetKeyDown(KeyCode.Escape)){session.TogglePause();return;}
         if(mode!=Mode.Dive)return;
         float dt=Mathf.Min(Time.deltaTime,.05f);if(dt<=0)return;
         ouch-=dt;cooldown-=dt;damageTime-=dt;
         biteRecovery=Mathf.Max(0,biteRecovery-dt);
-        yaw+=Input.GetAxisRaw("Mouse X")*2.15f;pitch=Mathf.Clamp(pitch-Input.GetAxisRaw("Mouse Y")*1.9f,-65,65);
-        Quaternion turn=Quaternion.RotateTowards(hero.rotation,Quaternion.Euler(pitch,yaw,0),190*dt);
-        if(LagoonWorld.CanFit(hero.position,turn*Vector3.forward,hero.localScale.x))hero.rotation=turn;
+        player.Look(Input.GetAxisRaw("Mouse X"), Input.GetAxisRaw("Mouse Y"), dt);
         float input=Input.GetKey(KeyCode.W)?1:Input.GetKey(KeyCode.S)?-.5f:0;
         bool sprint=input>0&&Input.GetKey(KeyCode.LeftShift)&&stamina>1;
         float staminaRate=sprint?-20:biteTime>=0||biteRecovery>0?0:12;
         stamina=Mathf.Clamp(stamina+staminaRate*dt,0,100);
-        pace=Mathf.MoveTowards(pace,input*(sprint?7:3.7f),dt*8);
+        player.Accelerate(input, sprint, dt);
         TryStartBite(Input.GetMouseButtonDown(0));
         float lunge=biteTime>=0?Mathf.Clamp01(1-Mathf.Abs(biteTime-.17f)/.10f)*2.4f:0;
-        Vector3 p=hero.position+hero.forward*(pace+lunge)*dt;
-        hero.position=LagoonWorld.Swim(hero.position,p,hero.forward,hero.localScale.x);
+        player.Swim(lunge, dt);
         bitePunch=Mathf.MoveTowards(bitePunch,0,dt*5);
-        AimCamera(1-Mathf.Exp(-dt*9));
+        chaseCamera.Follow(hero, Mouth(hero), bitePunch, 1 - Mathf.Exp(-dt * 9));
         AdvanceDigestion(dt,sprint);
         MoveSchool(dt);
         MaintainRivals(dt);
@@ -249,7 +219,7 @@ public sealed class Dive : MonoBehaviour {
         SelectMeal();
         if(biteTime<0&&Input.GetMouseButton(1)&&cooldown<=0)Eat();
         UpdateFirstGoal();
-        if(health<=0)SetMode(Mode.Dead);
+        if(health<=0)session.EndRound(false);
         else if(RaisesBrood)UpdateBrood(dt,Input.GetKeyDown(KeyCode.F));
         else UpdateDen(dt);
     }
@@ -260,9 +230,7 @@ public sealed class Dive : MonoBehaviour {
         float growth=RaisesBrood?Mathf.Clamp01(digested/GrowthThreshold)
             :Mathf.Lerp(.48f,1,Mathf.InverseLerp(FirstGrouperGrowth,TerritorialGrowth,digested));
         if(!RaisesBrood&&digested<FirstGrouperGrowth)growth=.48f*digested/FirstGrouperGrowth;
-        float nextSize=PlayerSize(growth);
-        if(nextSize>hero.localScale.x&&LagoonWorld.CanFit(hero.position,hero.forward,nextSize))
-            hero.localScale=Vector3.one*nextSize;
+        player.Grow(PlayerSize(growth));
         if(level<(RaisesBrood?2:3)&&digested>=GrowthThreshold){
             level++;
             audioMix.PlayGrowth();
@@ -279,15 +247,9 @@ public sealed class Dive : MonoBehaviour {
         if(Input.GetKeyDown(KeyCode.UpArrow)||Input.GetKeyDown(KeyCode.DownArrow))
             highlightedSpecies=highlightedSpecies==PlayerSpecies.Clownfish?PlayerSpecies.Grouper:PlayerSpecies.Clownfish;
         if(Input.GetKeyDown(KeyCode.Return)){Begin(highlightedSpecies);return;}
-        hero.position=StartPoint+new Vector3(.26f,0,.05f);
-        heroMesh.sharedMesh=models[(int)highlightedSpecies];
-        hero.localScale=Vector3.one*(highlightedSpecies==PlayerSpecies.Clownfish?1.03f:1.30f);
-        hero.rotation=Quaternion.Euler(-5,112+9*Mathf.Sin(Time.unscaledTime*.51f),-4);
-        Vector3 offset=new Vector3(.72f,.58f,-4.18f);
-        cam.transform.position=hero.position+offset;
-        Vector3 screenRight=Vector3.Cross(Vector3.up,-offset).normalized;
-        cam.transform.LookAt(hero.position-screenRight*1.37f);
-        cam.fieldOfView=52;cam.backgroundColor=NurseryWater;Shader.SetGlobalColor(ReefWaterColor,NurseryWater);
+        player.Preview(StartPoint + new Vector3(.26f, 0, .05f), models[(int)highlightedSpecies],
+            highlightedSpecies == PlayerSpecies.Clownfish ? 1.03f : 1.30f, Time.unscaledTime);
+        chaseCamera.ShowPreview(hero.position);
     }
     void ClearBrood(){
         foreach(var child in brood)Destroy(child.gameObject);
@@ -352,7 +314,7 @@ public sealed class Dive : MonoBehaviour {
         if(denHoldTime>=DenHoldRequired){
             level=4;
             audioMix.PlayGrowth();
-            SetMode(Mode.Won);
+            session.EndRound(true);
         }
     }
     Vector3 EggPosition(int index){
@@ -413,7 +375,7 @@ public sealed class Dive : MonoBehaviour {
             provisions--;
             brood[broodFed++].localScale=Vector3.one*.29f;
             audioMix.PlayNestCue();
-            if(broodFed==brood.Count){nest=Nest.Complete;level=4;SetMode(Mode.Won);}
+            if(broodFed==brood.Count){nest=Nest.Complete;level=4;session.EndRound(true);}
         }
     }
     void SetJaw(MeshRenderer renderer,float opening){
@@ -904,11 +866,10 @@ public sealed class Dive : MonoBehaviour {
             :"Stage "+level+"  •  Catches "+kills;
         Text(x,y+118,490,42,summary,18,SoftText);
         if(Action(new Rect(x,y+194,214,47),mode==Mode.Dead?"Try again":"Resume dive",speciesColor,true)){
-            if(mode==Mode.Dead)ResetDive();
-            SetMode(Mode.Dive);
+            session.ResumeOrRetry();
         }
         if(Action(new Rect(x,y+254,214,45),"Choose species",speciesColor,false)){
-            highlightedSpecies=playerSpecies;SetMode(Mode.Title);
+            highlightedSpecies=playerSpecies;session.ShowSpeciesPicker();
         }
         if(mode==Mode.Paused){
             Text(x,y+321,505,27,"W / S   Swim     Shift   Sprint     LMB   Bite     RMB   Eat",15,SoftText);
