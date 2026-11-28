@@ -7,9 +7,10 @@ public sealed class ReefMesh {
     readonly List<Vector3> points=new List<Vector3>();
     readonly List<Color> colors=new List<Color>();
     readonly List<Vector2> weights=new List<Vector2>();
+    readonly List<Vector2> jawWeights=new List<Vector2>();
     readonly List<int> faces=new List<int>();
-    public int Vertex(Vector3 p,Color c,float swing=0,float gloss=0){
-        points.Add(p); colors.Add(c); weights.Add(new Vector2(swing,gloss)); return points.Count-1;
+    public int Vertex(Vector3 p,Color c,float swing=0,float gloss=0,float jaw=0){
+        points.Add(p); colors.Add(c); weights.Add(new Vector2(swing,gloss)); jawWeights.Add(new Vector2(jaw,0)); return points.Count-1;
     }
     public void Tri(int a,int b,int c){faces.Add(a);faces.Add(b);faces.Add(c);}
     public void Quad(int a,int b,int c,int d){Tri(a,b,c);Tri(a,c,d);}
@@ -26,12 +27,13 @@ public sealed class ReefMesh {
     }
     public Mesh Finish(string label){
         var m=new Mesh{name=label};
-        m.SetVertices(points);m.SetColors(colors);m.SetUVs(0,weights);m.SetTriangles(faces,0);
+        m.SetVertices(points);m.SetColors(colors);m.SetUVs(0,weights);m.SetUVs(1,jawWeights);m.SetTriangles(faces,0);
         m.RecalculateNormals();m.RecalculateBounds();return m;
     }
     static Color Hex(string h){Color value;ColorUtility.TryParseHtmlString("#"+h,out value);return value;}
     public static Mesh Fish(int kind){
-        var m=new ReefMesh(); int rings=25,sides=28;
+        var m=new ReefMesh(); const int rings=25,sides=28,lipRings=4;
+        int[,] lowerLip=new int[lipRings,2];
         Color back=Hex(new[]{"246B79","164967","703627","304C60"}[kind]);
         Color side=Hex(new[]{"9EE0CD","ECB34F","ED8062","89ABB6"}[kind]);
         float depth=new[]{.24f,.43f,.46f,.28f}[kind];
@@ -43,9 +45,39 @@ public sealed class ReefMesh {
                 float stripe=Mathf.Pow(Mathf.Max(0,Mathf.Cos(t*39f+y*1.5f)),6);
                 c=Color.Lerp(c,back,stripe*(kind==1?.58f:.27f)*Mathf.Sin(t*Mathf.PI));
                 if(Mathf.Abs(y-.06f)<.10f)c=Color.Lerp(c,Hex("E7DCA4"),.42f);
-                m.Vertex(new Vector3(Mathf.Cos(a)*rad*.23f,y*rad*depth,1-2*t),c,t*t*t*.22f,1);
+                float jaw=k>sides/2?Mathf.SmoothStep(1,0,j/(float)lipRings):0;
+                m.Vertex(new Vector3(Mathf.Cos(a)*rad*.23f,y*rad*depth,1-2*t),c,t*t*t*.22f,1,jaw);
             }}
-        for(int j=0;j<rings;j++)for(int k=0;k<sides;k++){int a=j*sides+k,b=j*sides+(k+1)%sides;m.Quad(a,a+sides,b+sides,b);}
+        for(int j=0;j<lipRings;j++){
+            float jaw=Mathf.SmoothStep(1,0,j/(float)lipRings);
+            lowerLip[j,0]=m.Vertex(m.points[j*sides],m.colors[j*sides],0,1,jaw);
+            lowerLip[j,1]=m.Vertex(m.points[j*sides+sides/2],m.colors[j*sides+sides/2],0,1,jaw);
+        }
+        for(int j=0;j<rings;j++)for(int k=0;k<sides;k++){
+            int next=(k+1)%sides;
+            int a=j*sides+k,b=j*sides+next,c=(j+1)*sides+next,d=(j+1)*sides+k;
+            if(j<lipRings&&k==sides/2){
+                a=lowerLip[j,1];
+                if(j+1<lipRings)d=lowerLip[j+1,1];
+            }
+            if(j<lipRings&&next==0){
+                b=lowerLip[j,0];
+                if(j+1<lipRings)c=lowerLip[j+1,0];
+            }
+            m.Quad(a,d,c,b);
+        }
+        Color cavity=Hex("392424");
+        for(int j=0;j<lipRings;j++){
+            Vector3 a=m.points[j*sides],b=m.points[j*sides+sides/2];
+            Vector3 c=m.points[(j+1)*sides+sides/2],d=m.points[(j+1)*sides];
+            float front=Mathf.SmoothStep(1,0,j/(float)lipRings);
+            float rear=Mathf.SmoothStep(1,0,(j+1)/(float)lipRings);
+            // Separate upper and lower lining so opening the jaw reveals a recessed surface.
+            m.Quad(m.Vertex(a+Vector3.up*.002f,cavity),m.Vertex(d+Vector3.up*.002f,cavity),
+                   m.Vertex(c+Vector3.up*.002f,cavity),m.Vertex(b+Vector3.up*.002f,cavity));
+            m.Quad(m.Vertex(b-Vector3.up*.002f,cavity,0,0,front),m.Vertex(c-Vector3.up*.002f,cavity,0,0,rear),
+                   m.Vertex(d-Vector3.up*.002f,cavity,0,0,rear),m.Vertex(a-Vector3.up*.002f,cavity,0,0,front));
+        }
         for(int sign=-1;sign<=1;sign+=2){
             Vector3 root=new Vector3(0,0,-.86f);
             int a=m.Vertex(root,back,.15f),b=m.Vertex(new Vector3(0,sign*.48f,-1.43f),side,.56f),c=m.Vertex(new Vector3(0,sign*.085f,-1.24f),back,.41f);
