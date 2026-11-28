@@ -1,0 +1,43 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a70d44b92dd549d8904d30b14651b26a, type: 3}
+  m_Name: Chromis
+  m_EditorClassIdentifier:
+  id: chromis-viridis
+  displayName: Blue-green chromis
+  behaviour: 0
+  prototypeMesh: 0
+  diet: 0
+  bodyWidth: 0.26
+  mouthOffset: {x: 0, y: -0.045, z: 0.91}
+  biteReach: 0.28
+  maxWholePreyScale: 0.5
+  wholePreyNutrition: 0.3
+  spawnScale: 0.4
+  spawnHealth: 24
+  carcassPortions: 3
+  minimumSwallowStage: 3
+  swallowAfterDeath: 0
+  npcSwimSpeed: 0.82
+  npcChaseSpeed: 3.2
+  npcScavengeSpeed: 2.45
+  npcFleeSpeed: 2.7
+  npcTurnSpeed: 100
+  damageToPlayer: 0
+  damageToFish: 0
+  playerHealth: 100
+  previewScale: 0
+  digestionPerSecond: 0.04
+  swimSpeed: 3.7
+  sprintSpeed: 7
+  turnSpeed: 190
+  growthStages: []

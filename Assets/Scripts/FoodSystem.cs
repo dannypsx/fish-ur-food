@@ -1,10 +1,9 @@
 using System.Collections.Generic;
 using UnityEngine;
+using Kind = SpeciesDefinition.Food;
 
 internal sealed class FoodSystem
 {
-    internal enum Kind { Flesh, Plankton }
-
     internal sealed class Piece
     {
         internal readonly Transform Model;
@@ -22,8 +21,6 @@ internal sealed class FoodSystem
 
     internal const float StomachCapacity = .61f;
     internal const float PortionAmount = .15f;
-    internal const float JuvenileAmount = .24f;
-    internal const float WholePreyAmount = .30f;
     readonly List<Piece> pieces = new List<Piece>();
     readonly Mesh fleshMesh;
     readonly Mesh planktonMesh;
@@ -84,31 +81,58 @@ internal sealed class FoodSystem
     internal bool HasPieceFrom(Transform source) =>
         pieces.Exists(piece => ReferenceEquals(piece.Source, source));
 
-    internal Piece FindNear(Transform fish, Vector3 mouth, Kind diet)
+    internal Piece FindNear(Transform fish, SpeciesDefinition profile)
     {
+        Vector3 mouth = BiteResolver.Mouth(fish, profile);
         if (LagoonWorld.BlocksSight(fish.position, mouth)) return null;
         Piece closest = null;
         float best = 1.15f;
         foreach (Piece piece in pieces)
         {
-            if (piece.FoodKind != diet) continue;
-            Vector3 offset = piece.Model.position - mouth;
-            float distance = offset.magnitude;
-            if (distance >= best || (distance >= .24f && Vector3.Dot(fish.forward, offset.normalized) <= .15f)
-                || LagoonWorld.BlocksSight(mouth, piece.Model.position)) continue;
+            if (!profile.Eats(piece.FoodKind) || !CanReachPiece(fish, mouth, piece, best, out float distance)) continue;
             best = distance;
             closest = piece;
         }
         return closest;
     }
 
-    internal bool TryEat(Piece piece, ref float gut)
+    static bool CanReachPiece(Transform fish, Vector3 mouth, Piece piece, float reach, out float distance)
     {
-        // Remove from the collection before granting food. Unity destroys the model at frame end.
-        if (piece == null || !CanStore(gut, PortionAmount) || !pieces.Remove(piece)) return false;
+        Vector3 offset = piece.Model.position - mouth;
+        distance = offset.magnitude;
+        return distance < reach && (distance < .24f || Vector3.Dot(fish.forward, offset.normalized) > .15f)
+            && !LagoonWorld.BlocksSight(mouth, piece.Model.position);
+    }
+
+    internal bool TryEat(Transform fish, SpeciesDefinition profile, Piece piece, ref float gut)
+    {
+        if (piece == null || !profile.Eats(piece.FoodKind) || !CanStore(gut, PortionAmount)) return false;
+        int index = pieces.IndexOf(piece);
+        if (index < 0) return false;
+
+        Vector3 mouth = BiteResolver.Mouth(fish, profile);
+        if (LagoonWorld.BlocksSight(fish.position, mouth) || !CanReachPiece(fish, mouth, piece, 1.15f, out _))
+            return false;
+
+        // Unity destroys the model at frame end. Remove the piece before granting food.
+        pieces.RemoveAt(index);
         gut += PortionAmount;
         Object.Destroy(piece.Model.gameObject);
         return true;
+    }
+
+    internal static bool CanSwallow(Transform consumer, SpeciesDefinition consumerProfile,
+        Transform prey, SpeciesDefinition preyProfile, int stage, bool dead, int portions, out float distanceSquared)
+    {
+        distanceSquared = float.PositiveInfinity;
+        if (!consumerProfile.Eats(Kind.Flesh) || preyProfile.minimumSwallowStage == 0
+            || stage < preyProfile.minimumSwallowStage || dead != preyProfile.swallowAfterDeath
+            || (dead && portions <= 0)
+            || prey.localScale.x > consumer.localScale.x * consumerProfile.maxWholePreyScale)
+            return false;
+
+        Vector3 mouth = BiteResolver.Mouth(consumer, consumerProfile);
+        return BiteResolver.TryGetBiteContact(consumer, consumerProfile, mouth, mouth, prey, preyProfile, out distanceSquared, out _);
     }
 
     internal bool TryTear(Transform carcass, ref int portions, Vector3 position)
@@ -119,10 +143,9 @@ internal sealed class FoodSystem
         return true;
     }
 
-    internal static bool TryEatCarcassPortion(Transform carcass, ref int portions, bool juvenile, ref float gut)
+    internal static bool TryEatCarcassPortion(Transform carcass, ref int portions, ref float gut)
     {
-        float amount = juvenile ? JuvenileAmount : PortionAmount;
-        if (portions <= 0 || !TryStore(amount, ref gut)) return false;
+        if (portions <= 0 || !TryStore(PortionAmount, ref gut)) return false;
         RemovePortion(carcass, ref portions);
         return true;
     }

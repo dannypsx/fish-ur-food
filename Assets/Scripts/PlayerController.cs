@@ -4,6 +4,7 @@ internal sealed class PlayerController
 {
     readonly Transform fish;
     readonly MeshFilter mesh;
+    SpeciesDefinition profile;
     float yaw;
     float pitch;
 
@@ -15,12 +16,14 @@ internal sealed class PlayerController
         mesh = fish.GetComponent<MeshFilter>();
     }
 
-    internal void Reset(Vector3 spawn, float scale, Mesh model, string name)
+    internal void Reset(Vector3 spawn, SpeciesDefinition species, Mesh model)
     {
+        profile = species;
+        float scale = species.SizeAtNutrition(0);
         fish.localScale = Vector3.one * scale;
         fish.SetPositionAndRotation(LagoonWorld.FindOpenWater(spawn, scale), Quaternion.identity);
         mesh.sharedMesh = model;
-        fish.name = name;
+        fish.name = "Player • " + species.displayName;
         yaw = pitch = Pace = 0;
     }
 
@@ -34,7 +37,7 @@ internal sealed class PlayerController
     {
         yaw += horizontal * 2.15f;
         pitch = Mathf.Clamp(pitch - vertical * 1.9f, -65, 65);
-        TryTurn(Quaternion.RotateTowards(fish.rotation, Quaternion.Euler(pitch, yaw, 0), 190 * dt));
+        TryTurn(Quaternion.RotateTowards(fish.rotation, Quaternion.Euler(pitch, yaw, 0), profile.turnSpeed * dt));
     }
 
     void TryTurn(Quaternion facing)
@@ -45,7 +48,7 @@ internal sealed class PlayerController
 
     internal void Accelerate(float input, bool sprint, float dt)
     {
-        Pace = Mathf.MoveTowards(Pace, input * (sprint ? 7 : 3.7f), dt * 8);
+        Pace = Mathf.MoveTowards(Pace, input * (sprint ? profile.sprintSpeed : profile.swimSpeed), dt * 8);
     }
 
     internal void Swim(float lunge, float dt)

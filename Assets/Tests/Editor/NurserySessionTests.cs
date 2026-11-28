@@ -115,7 +115,7 @@ public sealed class NurserySessionTests
             wall.transform.position = origin - Vector3.forward * 1.4f;
             Physics.SyncTransforms();
             object chase = Read(dive, "chaseCamera");
-            Vector3 mouth = hero.TransformPoint(0, -.045f, .91f);
+            Vector3 mouth = BiteResolver.Mouth(hero, (SpeciesDefinition)Property(dive, "PlayerProfile"));
             Call(chase, "Follow", hero, mouth, 0f, 1f);
             Assert.That(camera.transform.position.z, Is.GreaterThan(wall.transform.position.z));
 

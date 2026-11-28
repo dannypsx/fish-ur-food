@@ -62,15 +62,17 @@ internal sealed class BiteResolver
         return missed;
     }
 
-    internal static Vector3 Mouth(Transform fish){
-        return fish.TransformPoint(0,-.045f,.91f);
-    }
-    internal static bool TryGetBiteContact(Transform attacker,Vector3 previous,Vector3 current,Transform fish,
-        float bodyWidth,out float distanceSquared,out Vector3 contact){
+    internal static Vector3 Mouth(Transform fish, SpeciesDefinition profile) =>
+        fish.TransformPoint(profile.mouthOffset);
+
+    internal static bool TryGetBiteContact(Transform attacker, SpeciesDefinition attackerProfile,
+        Vector3 previous, Vector3 current, Transform fish, SpeciesDefinition targetProfile,
+        out float distanceSquared, out Vector3 contact)
+    {
         Vector3 axis=fish.forward;
         float scale=fish.localScale.x;
         Vector3 center=fish.position;
-        float reach=.28f*attacker.localScale.x+bodyWidth*scale;
+        float reach = attackerProfile.biteReach * attacker.localScale.x + targetProfile.bodyWidth * scale;
         distanceSquared=reach*reach;
         contact=Vector3.zero;
         bool found=false;
@@ -86,13 +88,5 @@ internal sealed class BiteResolver
             found=true;
         }
         return found;
-    }
-    internal static float BodyWidth(int speciesIndex){
-        switch(speciesIndex){
-            case 1:return .36f;
-            case 2:return .41f;
-            case 3:return .30f;
-            default:return .26f;
-        }
     }
 }

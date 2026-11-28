@@ -1,0 +1,52 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a70d44b92dd549d8904d30b14651b26a, type: 3}
+  m_Name: Grouper
+  m_EditorClassIdentifier:
+  id: cephalopholis-argus
+  displayName: Peacock grouper
+  behaviour: 3
+  prototypeMesh: 3
+  diet: 1
+  bodyWidth: 0.3
+  mouthOffset: {x: 0, y: -0.045, z: 0.91}
+  biteReach: 0.28
+  maxWholePreyScale: 0.5
+  wholePreyNutrition: 0.3
+  spawnScale: 1.65
+  spawnHealth: 170
+  carcassPortions: 9
+  minimumSwallowStage: 0
+  swallowAfterDeath: 0
+  npcSwimSpeed: 0.82
+  npcChaseSpeed: 3.2
+  npcScavengeSpeed: 2.45
+  npcFleeSpeed: 2.7
+  npcTurnSpeed: 100
+  damageToPlayer: 29
+  damageToFish: 23
+  playerHealth: 100
+  previewScale: 1.3
+  digestionPerSecond: 0.04
+  swimSpeed: 3.7
+  sprintSpeed: 7
+  turnSpeed: 190
+  growthStages:
+  - nutrition: 0
+    scale: 1.02
+    biteDamage: 17
+  - nutrition: 0.5
+    scale: 1.2888
+    biteDamage: 23
+  - nutrition: 1.1
+    scale: 1.58
+    biteDamage: 29
