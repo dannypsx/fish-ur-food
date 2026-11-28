@@ -3,7 +3,7 @@ using UnityEngine;
 public sealed class ReefAudio : MonoBehaviour {
     const int SampleRate=24000;
     AudioSource current,wake,pulse,cues;
-    AudioClip growth,hatch;
+    AudioClip growth,hatch,rival;
     float currentVolume,wakeVolume,pulseVolume;
 
     void Awake() {
@@ -13,6 +13,7 @@ public sealed class ReefAudio : MonoBehaviour {
         cues=gameObject.AddComponent<AudioSource>();
         growth=CreateCue("Growth",new[]{220f,329.63f,440f});
         hatch=CreateCue("Nest milestone",new[]{261.63f,392f,523.25f});
+        rival=CreateCue("Reef rival approaches",new[]{147f,110f,73.5f});
     }
 
     AudioSource StartLoop(AudioClip clip) {
@@ -40,6 +41,7 @@ public sealed class ReefAudio : MonoBehaviour {
 
     public void PlayGrowth() { cues.PlayOneShot(growth,.72f); }
     public void PlayNestCue() { cues.PlayOneShot(hatch,.72f); }
+    public void PlayRivalCue() { cues.PlayOneShot(rival,.72f); }
 
     static AudioClip CreateLoop(string name,int seconds,float brightness,int seed) {
         var random=new System.Random(seed);
@@ -114,5 +116,6 @@ public sealed class ReefAudio : MonoBehaviour {
         Destroy(pulse.clip);
         Destroy(growth);
         Destroy(hatch);
+        Destroy(rival);
     }
 }
