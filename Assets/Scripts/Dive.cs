@@ -328,23 +328,27 @@ public sealed class Dive : MonoBehaviour {
     static Vector3 Mouth(Transform fish){
         return fish.TransformPoint(0,-.045f,.91f);
     }
-    static float BiteDistance(Transform attacker,Vector3 previous,Vector3 current,Transform fish,float bodyWidth,out Vector3 contact){
+    static bool TryGetBiteContact(Transform attacker,Vector3 previous,Vector3 current,Transform fish,
+        float bodyWidth,out float distanceSquared,out Vector3 contact){
         Vector3 axis=fish.forward;
         float scale=fish.localScale.x;
         Vector3 center=fish.position;
         float reach=.28f*attacker.localScale.x+bodyWidth*scale;
-        float nearest=reach*reach;
+        distanceSquared=reach*reach;
         contact=Vector3.zero;
+        bool found=false;
         for(int sample=0;sample<3;sample++){
             Vector3 mouth=Vector3.Lerp(previous,current,sample*.5f);
             float along=Mathf.Clamp(Vector3.Dot(mouth-center,axis),-.64f*scale,.58f*scale);
             Vector3 body=center+axis*along;
             float distance=(body-mouth).sqrMagnitude;
-            if(distance>=nearest||Vector3.Dot(body-attacker.position,attacker.forward)<.51f*attacker.localScale.x
+            if(!(distance<distanceSquared)||Vector3.Dot(body-attacker.position,attacker.forward)<.51f*attacker.localScale.x
                 ||LagoonWorld.BlocksSight(attacker.position,mouth)||LagoonWorld.BlocksSight(mouth,body))continue;
-            nearest=distance;contact=(mouth+body)*.5f;
+            distanceSquared=distance;
+            contact=(mouth+body)*.5f;
+            found=true;
         }
-        return nearest<reach*reach?nearest:float.PositiveInfinity;
+        return found;
     }
     static float BodyWidth(int speciesIndex){
         switch(speciesIndex){
@@ -358,8 +362,8 @@ public sealed class Dive : MonoBehaviour {
         Animal closest=null;float best=float.PositiveInfinity;contact=Vector3.zero;
         foreach(var animal in school){
             if(animal.Dead&&(RaisesBrood||animal.bites<=0))continue;
-            float distance=BiteDistance(hero,previous,current,animal.model,BodyWidth(animal.kind),out Vector3 point);
-            if(distance>=best)continue;
+            if(!TryGetBiteContact(hero,previous,current,animal.model,BodyWidth(animal.kind),out float distance,out Vector3 point)
+                ||distance>=best)continue;
             best=distance;closest=animal;contact=point;
         }
         return closest;
@@ -519,9 +523,11 @@ public sealed class Dive : MonoBehaviour {
                 moved=LagoonWorld.Swim(position,position+flank*(speed*.8f*dt),fish.forward,fish.localScale.x);
             }
             fish.position=moved;
-            if(carcass!=null&&animal.windup<=0&&animal.timer<=0
-                &&!float.IsPositiveInfinity(BiteDistance(fish,Mouth(fish),Mouth(fish),carcass.model,BodyWidth(carcass.kind),out _))){
-                carcass.bites--;carcass.model.localScale*=.93f;animal.timer=1.25f;
+            if(carcass!=null&&animal.windup<=0&&animal.timer<=0){
+                Vector3 mouth=Mouth(fish);
+                if(TryGetBiteContact(fish,mouth,mouth,carcass.model,BodyWidth(carcass.kind),out _,out _)){
+                    carcass.bites--;carcass.model.localScale*=.93f;animal.timer=1.25f;
+                }
             }
             AdvancePredatorBite(animal,attacksPlayer,opponent,protectedAtNursery,dt);
         }
@@ -547,13 +553,13 @@ public sealed class Dive : MonoBehaviour {
             if(hunter.windup>0)return;
             if(hunter.aimingAtPlayer){
                 Vector3 mouth=Mouth(fish);
-                if(!protectedAtNursery&&!float.IsPositiveInfinity(BiteDistance(fish,mouth,mouth,hero,BodyWidth((int)playerSpecies),out _))){
+                if(!protectedAtNursery&&TryGetBiteContact(fish,mouth,mouth,hero,BodyWidth((int)playerSpecies),out _,out _)){
                     health-=hunter.kind==3?29:13;ouch=.55f;sound.PlayOneShot(snap,.49f);
                 }
             }else if(hunter.opponent!=null&&!hunter.opponent.Dead&&hunter.opponent.model){
                 Animal victim=hunter.opponent;
                 Vector3 mouth=Mouth(fish);
-                if(!float.IsPositiveInfinity(BiteDistance(fish,mouth,mouth,victim.model,BodyWidth(victim.kind),out Vector3 contact))){
+                if(TryGetBiteContact(fish,mouth,mouth,victim.model,BodyWidth(victim.kind),out _,out Vector3 contact)){
                     victim.recoil=fish.forward*.82f/Mathf.Max(victim.model.localScale.x,.65f);
                     Strike(victim,hunter.kind==3?23:12);
                     if((contact-hero.position).sqrMagnitude<225)Blood(contact);
