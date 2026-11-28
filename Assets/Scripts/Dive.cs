@@ -8,7 +8,7 @@ public sealed class Dive : MonoBehaviour {
         public Animal opponent;
         public int kind,hp,bites;
         public float timer,fear,phase,windup,carcassLife;
-        public bool aimingAtPlayer;
+        public bool aimingAtPlayer,juvenileChromis;
         public Vector3 home,recoil;
         public bool Dead=>hp<=0;
     }
@@ -33,14 +33,23 @@ public sealed class Dive : MonoBehaviour {
     bool biteResolved;
     Vector3 previousMouth,hitLocation;
     const float DamageDuration=.58f;
-    float damageTime,eggTime,forageTime,rivalTime;
+    float damageTime,eggTime,forageTime,rivalTime,nestExposure;
+    Vector3 reserveNest,activeNest;
+    bool nestUnderThreat,clownfishWarned;
     int biteDamage;
     enum FirstGoal {FindFood,ReturnToShelter,ScavengeCatch,ContestCatch,Complete}
     FirstGoal firstGoal;
     Animal firstCatch;
+    Animal scavenger,denGuard;
+    Vector3 hideout,denPoint;
+    bool heardScavenger,guardRetreated,visitedOuterSchool;
+    float denHoldTime;
     int broodFed,provisions,forageIndex;
     float yaw,pitch,pace,stamina,health,gut,digested,cooldown,ouch;
-    int level,kills,rivals;bool unlocked;Animal target;Morsel nearFood;
+    int level,kills;Animal wholePrey;Morsel nearFood;
+    const float StomachCapacity=.61f, MorselMeal=.15f, JuvenileMeal=.24f, WholeMeal=.30f;
+    const float FirstGrouperGrowth=.5f, TerritorialGrowth=1.1f, DenHoldRequired=12f, DenRadius=2.4f;
+    float GrowthThreshold=>RaisesBrood?.75f:level==1?FirstGrouperGrowth:TerritorialGrowth;
     enum Mode{Title,Dive,Paused,Dead,Won} Mode mode;
     enum PlayerSpecies{Clownfish=1,Grouper=3}
     PlayerSpecies playerSpecies=PlayerSpecies.Clownfish;
@@ -52,9 +61,15 @@ public sealed class Dive : MonoBehaviour {
     static Vector3 NestPoint{get{return StartPoint+new Vector3(-.75f,-.65f,1.6f);}}
     static readonly Vector3 HuntStart=new Vector3(-4.1f,-3.8f,-8.2f);
     static readonly Vector3 HuntingLane=new Vector3(-2.1f,-3.8f,-5.8f);
+    static readonly Vector3 OuterSchool=new Vector3(0,-3.3f,9f);
     const float ShelterRadius=1.65f;
-    bool InShelter=>(hero.position-NestPoint).sqrMagnitude<ShelterRadius*ShelterRadius
-        &&!LagoonWorld.BlocksSight(hero.position,NestPoint);
+    const float HatchDuration=14f, NestExposureLimit=5f, NestThreatRadius=4.2f;
+    bool InShelter=>NearNursery(NestPoint,ShelterRadius)||NearNursery(reserveNest,ShelterRadius);
+    bool NearNursery(Vector3 site,float reach)=>(hero.position-site).sqrMagnitude<reach*reach
+        &&!LagoonWorld.BlocksSight(hero.position,site);
+    bool IsNestThreatened(Vector3 site)=>scavenger!=null&&!scavenger.Dead
+        &&(scavenger.model.position-site).sqrMagnitude<NestThreatRadius*NestThreatRadius
+        &&!LagoonWorld.BlocksSight(scavenger.model.position,site);
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Launch(){if(!FindObjectOfType<Dive>())new GameObject("Abyssborne").AddComponent<Dive>();}
     void Start(){
@@ -113,11 +128,13 @@ public sealed class Dive : MonoBehaviour {
         return clip;
     }
     void SetMode(Mode m){mode=m;bool lockMouse=m==Mode.Dive;Cursor.lockState=lockMouse?CursorLockMode.Locked:CursorLockMode.None;Cursor.visible=!lockMouse;}
-    Animal Spawn(int kind,Vector3 p){
-        float scale=kind==0?.40f:kind==1?.73f:kind==2?1f:1.65f;
+    Animal Spawn(int kind,Vector3 p,bool juvenileChromis=false){
+        float scale=juvenileChromis?.28f:kind==0?.40f:kind==1?.73f:kind==2?1f:1.65f;
         p=LagoonWorld.FindOpenWater(p,scale);
-        var a=new Animal{kind=kind,home=p,hp=new[]{24,42,65,170}[kind],bites=new[]{3,4,6,9}[kind],phase=Random.value*6};
-        a.model=LagoonWorld.Model(species[kind],models[kind],skin).transform;
+        var a=new Animal{kind=kind,juvenileChromis=juvenileChromis,home=p,
+            hp=juvenileChromis?6:new[]{24,42,65,170}[kind],
+            bites=juvenileChromis?1:new[]{3,4,6,9}[kind],phase=Random.value*6};
+        a.model=LagoonWorld.Model(juvenileChromis?"Juvenile chromis":species[kind],models[kind],skin).transform;
         a.renderer=a.model.GetComponent<MeshRenderer>();
         a.model.position=p;a.model.localScale=Vector3.one*scale;school.Add(a);return a;
     }
@@ -135,10 +152,18 @@ public sealed class Dive : MonoBehaviour {
         hero.position=LagoonWorld.FindOpenWater(RaisesBrood?StartPoint:HuntStart,hero.localScale.x);
         hero.rotation=Quaternion.identity;
         heroMesh.sharedMesh=models[(int)playerSpecies];hero.name="Player • "+PlayerName;cam.fieldOfView=69;
-        health=stamina=100;gut=digested=cooldown=yaw=pitch=pace=ouch=0;level=1;kills=rivals=0;unlocked=false;target=null;nearFood=null;
+        health=stamina=100;gut=digested=cooldown=yaw=pitch=pace=ouch=0;level=1;kills=0;wholePrey=null;nearFood=null;
         biteTime=-1;bitePunch=biteRecovery=damageTime=0;SetJaw(heroRenderer,0);
         firstGoal=FirstGoal.FindFood;firstCatch=null;
+        scavenger=denGuard=null;
+        heardScavenger=guardRetreated=visitedOuterSchool=false;denHoldTime=0;
+        hideout=LagoonWorld.FindOpenWater(new Vector3(-11.2f,-7.15f,-11.3f),1.58f);
+        denPoint=LagoonWorld.FindOpenWater(new Vector3(-9.2f,-6.7f,17.5f),1.58f);
         nest=Nest.Empty;provisions=broodFed=forageIndex=0;forageTime=5;rivalTime=12;
+        reserveNest=LagoonWorld.FindOpenWater(new Vector3(-4.6f,-4.65f,-13.6f),1.13f);
+        activeNest=NestPoint;
+        eggTime=nestExposure=0;
+        nestUnderThreat=clownfishWarned=false;
         for(int i=0;i<68;i++){int k=i<53?0:i<60?1:i<66?2:3;
             float x=Random.Range(-29f,29),z=k==3?Random.Range(10f,33):Random.Range(-28f,29);
             if(i<9){x=HuntingLane.x+Random.Range(-.9f,.9f);z=HuntingLane.z+Random.Range(-.9f,.9f);}
@@ -149,7 +174,22 @@ public sealed class Dive : MonoBehaviour {
                 x=(group-1)*8+Random.Range(-2.7f,2.7f);z=3+group*5+Random.Range(-2.5f,2.5f);
                 elevation=-2.5f-group*.8f+Random.Range(-.58f,.58f);
             }
-            Animal fish=Spawn(k,new Vector3(x,Mathf.Max(LagoonWorld.Bed(x,z)+1.2f,elevation),z));
+            bool juvenile=i<3;
+            if(juvenile){
+                x=HuntStart.x+.86f+i*.53f;
+                z=HuntStart.z+1.32f+i*.54f;
+                elevation=HuntStart.y+.08f+i*.12f;
+            }
+            Vector3 position=new Vector3(x,Mathf.Max(LagoonWorld.Bed(x,z)+1.2f,elevation),z);
+            if(i==66&&RaisesBrood)position=new Vector3(3.2f,-4.15f,-5.5f);
+            if(i==67&&!RaisesBrood)position=denPoint+new Vector3(1.5f,.28f,.65f);
+            Animal fish=Spawn(k,position,juvenile);
+            if(i==66)scavenger=fish;
+            if(i==67&&!RaisesBrood)denGuard=fish;
+            if(juvenile){
+                fish.phase=i*.22f;
+                fish.model.rotation=Quaternion.LookRotation(HuntingLane-HuntStart);
+            }
             if(i>=9&&i<45)fish.phase=((i-9)/12)*1.7f+Random.Range(-.24f,.24f);
         }
         Drop(LagoonWorld.FindOpenWater(StartPoint+new Vector3(-.25f,0,1.35f),.25f),FoodKind.Plankton);
@@ -201,23 +241,32 @@ public sealed class Dive : MonoBehaviour {
         hero.position=LagoonWorld.Swim(hero.position,p,hero.forward,hero.localScale.x);
         bitePunch=Mathf.MoveTowards(bitePunch,0,dt*5);
         AimCamera(1-Mathf.Exp(-dt*9));
-        float digest=Mathf.Min(gut,dt*(sprint?.045f:.09f));gut-=digest;digested+=digest;health=Mathf.Min(100,health+digest*11);
-        float nextSize=PlayerSize(Mathf.Clamp01(digested/.9f));
-        if(nextSize>hero.localScale.x&&LagoonWorld.CanFit(hero.position,hero.forward,nextSize))
-            hero.localScale=Vector3.one*nextSize;
-        if(level==1&&digested>=.9f){
-            level=2;unlocked=true;audioMix.PlayGrowth();
-        }
+        AdvanceDigestion(dt,sprint);
         MoveSchool(dt);
         MaintainRivals(dt);
         UpdateBite(dt);
-        SelectTarget();
-        if(biteTime<0&&Input.GetMouseButton(1)&&cooldown<=0)Eat();
         UpdateFood(dt);
+        SelectMeal();
+        if(biteTime<0&&Input.GetMouseButton(1)&&cooldown<=0)Eat();
         UpdateFirstGoal();
         if(health<=0)SetMode(Mode.Dead);
         else if(RaisesBrood)UpdateBrood(dt,Input.GetKeyDown(KeyCode.F));
-        else if(unlocked&&rivals>0){unlocked=false;SetMode(Mode.Won);}
+        else UpdateDen(dt);
+    }
+    void AdvanceDigestion(float dt,bool sprint){
+        float rate=RaisesBrood?.09f:.04f;
+        float digest=Mathf.Min(gut,dt*rate*(sprint?.5f:1));
+        gut-=digest;digested+=digest;health=Mathf.Min(100,health+digest*11);
+        float growth=RaisesBrood?Mathf.Clamp01(digested/GrowthThreshold)
+            :Mathf.Lerp(.48f,1,Mathf.InverseLerp(FirstGrouperGrowth,TerritorialGrowth,digested));
+        if(!RaisesBrood&&digested<FirstGrouperGrowth)growth=.48f*digested/FirstGrouperGrowth;
+        float nextSize=PlayerSize(growth);
+        if(nextSize>hero.localScale.x&&LagoonWorld.CanFit(hero.position,hero.forward,nextSize))
+            hero.localScale=Vector3.one*nextSize;
+        if(level<(RaisesBrood?2:3)&&digested>=GrowthThreshold){
+            level++;
+            audioMix.PlayGrowth();
+        }
     }
     void TryStartBite(bool pressed){
         if(!pressed||biteTime>=0||biteRecovery>0||cooldown>0||stamina<BiteCost)return;
@@ -245,9 +294,11 @@ public sealed class Dive : MonoBehaviour {
         brood.Clear();
     }
     void DropForage(){
-        float angle=forageIndex++*2.39996f;
-        float distance=2.2f+(forageIndex%6)*.70f;
-        Vector3 spot=StartPoint+new Vector3(Mathf.Cos(angle)*distance,-.35f,Mathf.Sin(angle)*distance);
+        int index=forageIndex++;
+        float angle=index*2.39996f;
+        float distance=RaisesBrood?2.15f+(index%4)*.75f:2.2f+((index+1)%6)*.70f;
+        Vector3 source=RaisesBrood?(index%2!=0?reserveNest:NestPoint):StartPoint;
+        Vector3 spot=source+new Vector3(Mathf.Cos(angle)*distance,RaisesBrood?.15f:-.35f,Mathf.Sin(angle)*distance);
         Drop(LagoonWorld.FindOpenWater(spot,.25f),FoodKind.Plankton);
     }
     void UpdateFood(float dt){
@@ -265,25 +316,67 @@ public sealed class Dive : MonoBehaviour {
         if(forageTime<=0&&forage<8){DropForage();forageTime=6;}
     }
     void UpdateFirstGoal(){
-        if(firstGoal==FirstGoal.ReturnToShelter&&InShelter&&(hero.position-NestPoint).sqrMagnitude<.81f)
+        if(firstGoal==FirstGoal.ReturnToShelter&&(NearNursery(NestPoint,.9f)||NearNursery(reserveNest,.9f)))
             firstGoal=FirstGoal.Complete;
         if(firstCatch==null)return;
         if(firstGoal==FirstGoal.ScavengeCatch&&firstCatch.bites<=0&&!food.Exists(piece=>piece.source==firstCatch)){
             firstCatch=null;
             firstGoal=FirstGoal.FindFood;
-        }else if(firstGoal==FirstGoal.ContestCatch
-            &&(firstCatch.bites<=0||(firstCatch.model.position-hero.position).sqrMagnitude>36)){
+        }else if(firstGoal==FirstGoal.ContestCatch&&(firstCatch.bites<=0||ReachedHideout())){
             firstCatch=null;
             firstGoal=FirstGoal.Complete;
         }
     }
+    bool ReachedHideout(){
+        if((hero.position-hideout).sqrMagnitude>4)return false;
+        return scavenger==null||scavenger.Dead||LagoonWorld.BlocksSight(scavenger.model.position,hero.position);
+    }
+    void UpdateDen(float dt){
+        if(level>=2&&(hero.position-OuterSchool).sqrMagnitude<16)visitedOuterSchool=true;
+        if(level!=3)return;
+        bool inDen=(hero.position-denPoint).sqrMagnitude<=DenRadius*DenRadius
+            &&!LagoonWorld.BlocksSight(hero.position,denPoint);
+        if(!inDen||(!denGuard.Dead&&!guardRetreated)){
+            denHoldTime=0;
+            return;
+        }
+        foreach(Animal rival in school){
+            if(rival.Dead||!Carnivore(rival.kind)||(rival==denGuard&&guardRetreated))continue;
+            if((rival.model.position-denPoint).sqrMagnitude<=DenRadius*DenRadius
+                &&!LagoonWorld.BlocksSight(rival.model.position,denPoint)){
+                denHoldTime=0;
+                return;
+            }
+        }
+        denHoldTime+=dt;
+        if(denHoldTime>=DenHoldRequired){
+            level=4;
+            audioMix.PlayGrowth();
+            SetMode(Mode.Won);
+        }
+    }
     Vector3 EggPosition(int index){
         float angle=index*Mathf.PI*2/3;
-        return NestPoint+new Vector3(Mathf.Cos(angle)*.22f,0,Mathf.Sin(angle)*.22f);
+        return activeNest+new Vector3(Mathf.Cos(angle)*.22f,0,Mathf.Sin(angle)*.22f);
     }
     void UpdateBrood(float dt,bool tend){
+        if(nest==Nest.Eggs||nest==Nest.Fry){
+            bool exposed=IsNestThreatened(activeNest)&&!NearNursery(activeNest,ShelterRadius);
+            if(exposed&&!nestUnderThreat)audioMix.PlayRivalCue();
+            nestUnderThreat=exposed;
+            nestExposure=Mathf.MoveTowards(nestExposure,exposed?NestExposureLimit:0,dt);
+            if(nestExposure>=NestExposureLimit){
+                ClearBrood();
+                nest=Nest.Empty;
+                level=2;
+                broodFed=0;
+                nestExposure=eggTime=0;
+                nestUnderThreat=false;
+                return;
+            }
+        }
         if(nest==Nest.Eggs){
-            eggTime-=dt;
+            if(!nestUnderThreat)eggTime-=dt;
             if(eggTime<=0){
                 ClearBrood();
                 for(int i=0;i<3;i++){
@@ -292,7 +385,7 @@ public sealed class Dive : MonoBehaviour {
                     fry.position=EggPosition(i);
                     brood.Add(fry);
                 }
-                nest=Nest.Fry;audioMix.PlayNestCue();
+                nest=Nest.Fry;level=3;audioMix.PlayNestCue();
             }
         }
         if(nest==Nest.Fry||nest==Nest.Complete){
@@ -300,25 +393,27 @@ public sealed class Dive : MonoBehaviour {
                 Transform fry=brood[i];
                 float phase=Time.time*1.35f+i*Mathf.PI*2/3;
                 float radius=i<broodFed?.92f:.66f;
-                fry.position=NestPoint+new Vector3(Mathf.Cos(phase)*radius,.15f+.10f*Mathf.Sin(phase*1.5f),Mathf.Sin(phase)*radius);
+                fry.position=activeNest+new Vector3(Mathf.Cos(phase)*radius,.15f+.10f*Mathf.Sin(phase*1.5f),Mathf.Sin(phase)*radius);
                 fry.rotation=Quaternion.LookRotation(new Vector3(-Mathf.Sin(phase),0,Mathf.Cos(phase)));
             }
         }
         if(level<2||nest==Nest.Complete||!tend)return;
-        if(Vector3.Distance(hero.position,NestPoint)>2.35f)return;
         if(nest==Nest.Empty){
+            if(NearNursery(NestPoint,2.15f)&&!IsNestThreatened(NestPoint))activeNest=NestPoint;
+            else if(NearNursery(reserveNest,2.15f)&&!IsNestThreatened(reserveNest))activeNest=reserveNest;
+            else return;
             for(int i=0;i<3;i++){
                 Transform egg=LagoonWorld.Model("Clownfish egg",eggMesh,skin).transform;
                 egg.position=EggPosition(i);
                 brood.Add(egg);
             }
-            nest=Nest.Eggs;eggTime=9;audioMix.PlayNestCue();
+            nest=Nest.Eggs;eggTime=HatchDuration;audioMix.PlayNestCue();
         }else if(nest==Nest.Fry){
-            if(provisions==0)return;
+            if(provisions==0||!NearNursery(activeNest,ShelterRadius))return;
             provisions--;
             brood[broodFed++].localScale=Vector3.one*.29f;
             audioMix.PlayNestCue();
-            if(broodFed==brood.Count){nest=Nest.Complete;SetMode(Mode.Won);}
+            if(broodFed==brood.Count){nest=Nest.Complete;level=4;SetMode(Mode.Won);}
         }
     }
     void SetJaw(MeshRenderer renderer,float opening){
@@ -361,7 +456,7 @@ public sealed class Dive : MonoBehaviour {
     Animal FindBiteContact(Vector3 previous,Vector3 current,out Vector3 contact){
         Animal closest=null;float best=float.PositiveInfinity;contact=Vector3.zero;
         foreach(var animal in school){
-            if(animal.Dead&&(RaisesBrood||animal.bites<=0))continue;
+            if(animal.Dead&&(RaisesBrood||animal.bites<=0||animal.juvenileChromis))continue;
             if(!TryGetBiteContact(hero,previous,current,animal.model,BodyWidth(animal.kind),out float distance,out Vector3 point)
                 ||distance>=best)continue;
             best=distance;closest=animal;contact=point;
@@ -395,20 +490,25 @@ public sealed class Dive : MonoBehaviour {
         }
     }
     bool CanEat(FoodKind kind)=>RaisesBrood?kind==FoodKind.Plankton:kind==FoodKind.Flesh;
-    bool CanSwallow(Animal prey)=>!RaisesBrood&&level>=2&&prey!=null&&!prey.Dead&&prey.kind==0;
+    bool CanSwallow(Animal prey)=>!RaisesBrood&&prey!=null&&prey.kind==0
+        &&(prey.juvenileChromis?prey.Dead&&prey.bites>0:level>=3&&!prey.Dead);
     static bool Carnivore(int kind)=>kind>=2;
-    void SelectTarget(){
-        nearFood=null;target=null;float best=100,bestFood=100;Vector3 mouth=Mouth(hero);
-        bool mouthBlocked=LagoonWorld.BlocksSight(hero.position,mouth);
-        foreach(var a in school){Vector3 d=a.model.position-mouth;float dist=d.magnitude;
-            if(a.Dead&&(RaisesBrood||a.bites<=0))continue;
-            if(dist<1.3f+a.model.localScale.x*.5f&&Vector3.Dot(hero.forward,d.normalized)>-.12f&&dist<best
-                &&!LagoonWorld.BlocksSight(mouth,a.model.position)){best=dist;target=a;}}
-        foreach(var f in food){if(mouthBlocked||!CanEat(f.kind))continue;Vector3 d=f.model.position-mouth;float n=d.magnitude;
-            if(n<1.15f&&n<bestFood&&(n<.24f||Vector3.Dot(hero.forward,d.normalized)>.15f)
+    void SelectMeal(){
+        nearFood=null;wholePrey=null;
+        Vector3 mouth=Mouth(hero);
+        if(LagoonWorld.BlocksSight(hero.position,mouth))return;
+        float bestFood=1.15f;
+        foreach(var f in food){if(!CanEat(f.kind))continue;Vector3 d=f.model.position-mouth;float n=d.magnitude;
+            if(n<bestFood&&(n<.24f||Vector3.Dot(hero.forward,d.normalized)>.15f)
                 &&!LagoonWorld.BlocksSight(mouth,f.model.position)){nearFood=f;bestFood=n;}}
-        Animal contact=FindBiteContact(mouth,mouth,out _);
-        if(contact!=null)target=contact;
+        if(nearFood!=null||RaisesBrood)return;
+        float best=float.PositiveInfinity;
+        foreach(Animal prey in school){
+            if(!CanSwallow(prey)||!TryGetBiteContact(hero,mouth,mouth,prey.model,BodyWidth(prey.kind),out float distance,out _)
+                ||distance>=best)continue;
+            wholePrey=prey;
+            best=distance;
+        }
     }
     void Bite(Animal a,Vector3 contact){
         sound.PlayOneShot(snap);
@@ -418,17 +518,24 @@ public sealed class Dive : MonoBehaviour {
             if(a.bites==0)Remove(a);
             return;
         }
-        biteDamage=Mathf.Min(a.hp,RaisesBrood?(level==1?8:13):(level==1?17:29));
+        int strength=RaisesBrood?(level==1?8:13):17+6*(Mathf.Min(level,3)-1);
+        biteDamage=Mathf.Min(a.hp,strength);
         Strike(a,biteDamage);
         hitLocation=contact;
         damageTime=DamageDuration;
         Blood(contact);
         if(a.Dead){
             kills++;
-            if(Carnivore(a.kind))rivals++;
-            if(!RaisesBrood&&firstGoal==FirstGoal.FindFood){
+            if(!RaisesBrood&&!a.juvenileChromis&&firstGoal==FirstGoal.FindFood){
                 firstCatch=a;firstGoal=FirstGoal.ScavengeCatch;
             }
+        }
+        if(a==denGuard&&!a.Dead&&level>=3&&a.hp<=60&&!guardRetreated){
+            guardRetreated=true;
+            a.windup=0;
+            a.opponent=null;
+            SetJaw(a.renderer,0);
+            audioMix.PlayRivalCue();
         }
     }
     void Strike(Animal victim,int damage){
@@ -444,19 +551,31 @@ public sealed class Dive : MonoBehaviour {
         var em=fx.emission;em.rateOverTime=0;fx.Play();fx.Emit(15);Destroy(g,1);
     }
     Material bloodMat;Material bloodMaterial{get{if(!bloodMat)bloodMat=new Material(Resources.Load<Shader>("Plume"));return bloodMat;}}
-    void Remove(Animal a){school.Remove(a);Destroy(a.model.gameObject);target=null;}
+    void Remove(Animal a){
+        school.Remove(a);
+        Destroy(a.model.gameObject);
+        if(wholePrey==a)wholePrey=null;
+    }
+    float SelectedMealAmount=>nearFood!=null?MorselMeal:wholePrey!=null
+        ?(wholePrey.juvenileChromis?JuvenileMeal:WholeMeal):0;
     void Eat(){
-        Morsel meal=nearFood!=null&&CanEat(nearFood.kind)?nearFood:null;
-        if(meal==null&&!CanSwallow(target))return;
-        float amount=meal!=null?.15f:.30f;
-        if(gut+amount>.61f)return;
-        if(meal!=null){Destroy(meal.model.gameObject);food.Remove(meal);nearFood=null;}else{Remove(target);kills++;}
+        float amount=SelectedMealAmount;
+        if(amount<=0||gut+amount>StomachCapacity)return;
+        Morsel meal=nearFood;
+        if(meal!=null){
+            Destroy(meal.model.gameObject);
+            food.Remove(meal);
+            nearFood=null;
+        }else{
+            if(!wholePrey.Dead)kills++;
+            Remove(wholePrey);
+        }
         gut+=amount;cooldown=.35f;sound.PlayOneShot(swallow);
         if(firstGoal==FirstGoal.FindFood&&RaisesBrood){
             firstGoal=FirstGoal.ReturnToShelter;
         }else if(firstGoal==FirstGoal.ScavengeCatch&&meal!=null&&meal.source==firstCatch){
             firstGoal=FirstGoal.ContestCatch;
-        }else if(RaisesBrood&&level==2&&nest!=Nest.Complete){
+        }else if(RaisesBrood&&level>=2&&nest!=Nest.Complete){
             provisions=Mathf.Min(3,provisions+1);
         }
     }
@@ -480,7 +599,7 @@ public sealed class Dive : MonoBehaviour {
         rivalTime=15;
         int hunters=0;
         foreach(Animal animal in school)if(animal.kind==3&&!animal.Dead)hunters++;
-        if(hunters<2)Spawn(3,new Vector3(hunters==0?-8:4,-4.8f,17));
+        if(hunters<2)Spawn(3,new Vector3(hunters==0?-8:4,-4.8f,24));
     }
     void MoveSchool(float dt){
         bool protectedAtNursery=RaisesBrood&&InShelter;
@@ -501,28 +620,62 @@ public sealed class Dive : MonoBehaviour {
             animal.timer-=dt;animal.fear-=dt;
             Vector3 toPlayer=hero.position-position;
             float playerDistance=toPlayer.magnitude;
+            bool isGuard=animal==denGuard;
+            bool retreating=isGuard&&guardRetreated;
+            bool defending=isGuard&&(hero.position-denPoint).sqrMagnitude<42
+                &&(position-denPoint).sqrMagnitude<64;
+            bool chasingCatch=animal==scavenger&&!RaisesBrood&&firstCatch!=null&&firstCatch.bites>0
+                &&(firstGoal==FirstGoal.ScavengeCatch||firstGoal==FirstGoal.ContestCatch)
+                &&(firstCatch.model.position-position).sqrMagnitude<225;
+            bool nurseryHunter=RaisesBrood&&animal==scavenger;
+            bool nestRaid=nurseryHunter&&(nest==Nest.Eggs||nest==Nest.Fry)&&!NearNursery(activeNest,ShelterRadius)
+                &&(position-activeNest).sqrMagnitude<144;
             float playerRange=animal.kind==3?8:animal.kind==2&&(animal.fear>0||!RaisesBrood)?5.5f:0;
-            bool attacksPlayer=!protectedAtNursery&&playerDistance<playerRange&&!LagoonWorld.BlocksSight(position,hero.position);
-            Animal opponent=Carnivore(animal.kind)?FindOpponent(animal,position,attacksPlayer?playerDistance:float.PositiveInfinity):null;
-            Animal carcass=animal.kind==3&&!attacksPlayer?FindCarcass(position):null;
+            if(nurseryHunter&&firstGoal==FirstGoal.FindFood)playerRange=0;
+            if(chasingCatch||nestRaid)playerRange=3.6f;
+            bool attacksPlayer=!protectedAtNursery&&!retreating&&(!isGuard||defending)
+                &&playerDistance<playerRange&&!LagoonWorld.BlocksSight(position,hero.position);
+            Animal opponent=Carnivore(animal.kind)&&!isGuard&&!chasingCatch&&!nurseryHunter
+                ?FindOpponent(animal,position,attacksPlayer?playerDistance:float.PositiveInfinity):null;
+            Animal carcass=null;
+            if(animal.kind==3&&!isGuard&&!attacksPlayer&&!nurseryHunter){
+                carcass=chasingCatch?firstCatch:FindCarcass(position);
+            }
+            if(nurseryHunter){
+                if(attacksPlayer&&!clownfishWarned){
+                    clownfishWarned=true;
+                    audioMix.PlayRivalCue();
+                }else if(playerDistance>9f||protectedAtNursery)clownfishWarned=false;
+            }
+            if(chasingCatch&&!heardScavenger&&playerDistance<=8.5f&&!LagoonWorld.BlocksSight(position,hero.position)){
+                heardScavenger=true;
+                audioMix.PlayRivalCue();
+            }
             if(carcass!=null)opponent=null;
             if(opponent!=null)attacksPlayer=false;
             bool attacking=attacksPlayer||opponent!=null;
             float phase=Time.time*.37f+animal.phase;
             Vector3 roam=animal.home+new Vector3(Mathf.Sin(phase)*2,Mathf.Sin(phase*.7f)*.42f,Mathf.Cos(phase)*2);
-            Vector3 direction=carcass!=null?carcass.model.position-position:opponent!=null?opponent.model.position-position:attacksPlayer?toPlayer:
+            bool scattering=RaisesBrood&&animal.kind==0&&scavenger!=null&&!scavenger.Dead
+                &&(position-scavenger.model.position).sqrMagnitude<9;
+            Vector3 direction=retreating?denPoint+new Vector3(-10,1,6)-position
+                :carcass!=null?carcass.model.position-position:opponent!=null?opponent.model.position-position:attacksPlayer?toPlayer:
+                nestRaid?activeNest-position:scattering?position-scavenger.model.position:
                 animal.kind<2&&(animal.fear>0||playerDistance<2.1f)?-toPlayer:roam-position;
             if(direction.sqrMagnitude>.001f){
                 Quaternion nextTurn=Quaternion.RotateTowards(fish.rotation,Quaternion.LookRotation(direction),dt*100);
                 if(LagoonWorld.CanFit(position,nextTurn*Vector3.forward,fish.localScale.x))fish.rotation=nextTurn;
             }
-            float speed=attacking?3.2f:carcass!=null?2.45f:animal.fear>0?2.7f:.82f;
+            float speed=retreating?(direction.sqrMagnitude>1?3.6f:0)
+                :attacking?3.2f:carcass!=null?2.45f:nestRaid?(direction.sqrMagnitude>3?1.9f:0)
+                :animal.fear>0||scattering?2.7f:.82f;
             Vector3 moved=LagoonWorld.Swim(position,position+recoil+fish.forward*(speed*dt),fish.forward,fish.localScale.x);
             if((moved-position).sqrMagnitude<.09f*speed*speed*dt*dt){
                 Vector3 flank=(fish.right*(Mathf.Sin(animal.phase)>0?1:-1)+Vector3.up*.55f).normalized;
                 moved=LagoonWorld.Swim(position,position+flank*(speed*.8f*dt),fish.forward,fish.localScale.x);
             }
             fish.position=moved;
+            if(retreating)continue;
             if(carcass!=null&&animal.windup<=0&&animal.timer<=0){
                 Vector3 mouth=Mouth(fish);
                 if(TryGetBiteContact(fish,mouth,mouth,carcass.model,BodyWidth(carcass.kind),out _,out _)){
@@ -658,10 +811,18 @@ public sealed class Dive : MonoBehaviour {
         GUI.color=Color.white;
     }
 
-    void DrawObjectiveMarker(Vector3 location,float width,float height,Color color){
+    void DrawObjectiveMarker(Vector3 location,float width,float height,Color color,bool waypoint=false){
         Vector3 point=cam.WorldToViewportPoint(location);
-        if(point.z<=0||point.x<.02f||point.x>.98f||point.y<.06f||point.y>.96f
-            ||LagoonWorld.BlocksSight(cam.transform.position,location))return;
+        bool obscured=LagoonWorld.BlocksSight(cam.transform.position,location);
+        if(waypoint){
+            if(point.z<=0){
+                point.x=point.x>.5f?.08f:.92f;
+                point.y=.50f;
+            }
+            point.x=Mathf.Clamp(point.x,.08f,.92f);
+            point.y=Mathf.Clamp(point.y,.12f,.9f);
+            if(obscured)color.a=.5f;
+        }else if(point.z<=0||point.x<.02f||point.x>.98f||point.y<.06f||point.y>.96f||obscured)return;
         float x=point.x*width,y=(1-point.y)*height-13;
         Rounded(new Rect(x-4,y-3,8,8),DeepGlass,4);
         Rounded(new Rect(x-2,y-2,4,4),color,2);
@@ -736,10 +897,10 @@ public sealed class Dive : MonoBehaviour {
         Backdrop(width,height);
         float x=46,y=height*.24f;
         Color speciesColor=RaisesBrood?Mint:Amber;
-        string heading=mode==Mode.Dead?"Dive ended":mode==Mode.Won?(RaisesBrood?"Brood raised":"Rival defeated"):"Paused";
+        string heading=mode==Mode.Dead?"Dive ended":mode==Mode.Won?(RaisesBrood?"Brood raised":"Den claimed"):"Paused";
         Text(x,y,440,31,PlayerName,19,speciesColor,true);
         Text(x,y+37,520,74,heading,54,Pale,true);
-        string summary=mode==Mode.Won?(RaisesBrood?"All three fry have been fed.":"Your adult grouper defeated a rival.")
+        string summary=mode==Mode.Won?(RaisesBrood?"All three fry have been fed.":"You drove out or defeated the guard and held the den.")
             :"Stage "+level+"  •  Catches "+kills;
         Text(x,y+118,490,42,summary,18,SoftText);
         if(Action(new Rect(x,y+194,214,47),mode==Mode.Dead?"Try again":"Resume dive",speciesColor,true)){
@@ -751,7 +912,20 @@ public sealed class Dive : MonoBehaviour {
         }
         if(mode==Mode.Paused){
             Text(x,y+321,505,27,"W / S   Swim     Shift   Sprint     LMB   Bite     RMB   Eat",15,SoftText);
-            if(RaisesBrood)Text(x,y+350,505,24,"F   Tend the nursery",15,SoftText);
+            if(RaisesBrood){
+                string hint=level<2?"Forage near cover. A scattered school can signal a hunter."
+                    :nest==Nest.Empty?"F at either safe nursery to lay eggs."
+                    :nest==Nest.Eggs?"Stay near the clutch if a hunter approaches."
+                    :"Bring plankton back to the nest and press F to feed each fry.";
+                Text(x,y+350,505,24,hint,15,SoftText);
+            }
+            else{
+                string hint=level>=3?"Dislodge the guard. Hold the marked den clear for 12 seconds."
+                    :firstGoal==FirstGoal.ContestCatch?"Stay with the catch or use the marked reef cover to break sight."
+                    :level==2?"Feed at the farther school to grow large enough to claim a den."
+                    :"Swallow tiny chromis whole. Bite larger catches to tear a piece.";
+                Text(x,y+350,505,24,hint,15,SoftText);
+            }
         }
     }
     void Meter(float x,float y,float value,Color color){
@@ -766,23 +940,47 @@ public sealed class Dive : MonoBehaviour {
         Rounded(new Rect(x+18.5f,y+7.5f,2,9),healthColor,1);
         Meter(x+29,y+10,health/100,healthColor);
         Meter(x+90,y+10,stamina/100,Mint);
-        Meter(x+151,y+10,gut/.61f,Amber);
-        Meter(x+212,y+10,digested/.9f,new Color(.71f,.74f,1f));
+        Meter(x+151,y+10,gut/StomachCapacity,Amber);
+        float progress=RaisesBrood||level==1?digested/GrowthThreshold:
+            level==2?Mathf.InverseLerp(FirstGrouperGrowth,TerritorialGrowth,digested):denHoldTime/DenHoldRequired;
+        if(RaisesBrood&&nest==Nest.Eggs)progress=1-eggTime/HatchDuration;
+        else if(RaisesBrood&&level>=3)progress=broodFed/3f;
+        Meter(x+212,y+10,progress,nestUnderThreat?Amber:new Color(.71f,.74f,1f));
         if(RaisesBrood&&level>=2&&nest>=Nest.Eggs){
             for(int i=0;i<3;i++)
                 Rounded(new Rect(x+3+i*11,y-15,7,9),i<broodFed?Mint:new Color(.82f,.95f,.91f,.40f),3.5f);
         }
     }
     void DrawDiveGoals(float width,float height){
+        if(biteTime<0&&(nearFood!=null||wholePrey!=null)){
+            Vector3 mealPosition=nearFood!=null?nearFood.model.position:wholePrey.model.position;
+            Color mealColor=gut+SelectedMealAmount<=StomachCapacity?Mint:SoftText;
+            DrawObjectiveMarker(mealPosition,width,height,mealColor);
+            return;
+        }
         if(RaisesBrood){
             if(firstGoal==FirstGoal.FindFood&&nearFood==null){
                 Morsel foodPatch=food.Find(piece=>piece.kind==FoodKind.Plankton);
                 if(foodPatch!=null)DrawObjectiveMarker(foodPatch.model.position,width,height,Mint);
-            }else if(firstGoal==FirstGoal.ReturnToShelter||level>=2&&nest!=Nest.Complete){
-                DrawObjectiveMarker(NestPoint,width,height,Mint);
+            }else if(level>=2&&nest==Nest.Empty){
+                bool primaryThreat=IsNestThreatened(NestPoint);
+                bool reserveThreat=IsNestThreatened(reserveNest);
+                bool guideToReserve=primaryThreat&&!reserveThreat;
+                DrawObjectiveMarker(NestPoint,width,height,primaryThreat?Amber:Mint,!guideToReserve);
+                DrawObjectiveMarker(reserveNest,width,height,reserveThreat?Amber:Mint,guideToReserve);
+            }else if(nest==Nest.Eggs||nest==Nest.Fry){
+                DrawObjectiveMarker(activeNest,width,height,nestUnderThreat?Amber:Mint,true);
+            }else if(firstGoal==FirstGoal.ReturnToShelter){
+                DrawObjectiveMarker(NestPoint,width,height,Mint,true);
             }
+        }else if(level>=3){
+            DrawObjectiveMarker(denPoint,width,height,guardRetreated||denGuard.Dead?Mint:Amber,true);
+        }else if(firstGoal==FirstGoal.ContestCatch){
+            DrawObjectiveMarker(hideout,width,height,Mint,true);
         }else if(firstCatch!=null&&firstCatch.bites>0&&biteTime<0){
             DrawObjectiveMarker(firstCatch.model.position,width,height,Amber);
+        }else if(level==2&&!visitedOuterSchool){
+            DrawObjectiveMarker(OuterSchool,width,height,Amber,true);
         }
     }
     void OnGUI(){
