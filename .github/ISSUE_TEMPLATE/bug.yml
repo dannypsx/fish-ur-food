@@ -1,0 +1,29 @@
+name: รายงานบั๊ก
+description: แจ้งปัญหาที่พบในเกมหรือ Unity
+title: "[บั๊ก] "
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: บิลด์หรือคอมมิตที่พบ
+      description: ระบุหมายเลขเวอร์ชัน คอมมิต หรือชื่อโฟลเดอร์บิลด์
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: ขั้นตอนให้เกิดปัญหา
+      description: ระบุฉากและสายพันธุ์ถ้าเกี่ยวข้อง
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: สิ่งที่เกิดขึ้นและสิ่งที่คาดไว้
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: ภาพ คลิป หรือข้อความจาก Console
