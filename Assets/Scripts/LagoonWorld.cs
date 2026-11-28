@@ -44,18 +44,21 @@ public sealed class LagoonWorld {
     }
 
     public static Vector3 Swim(Vector3 position,Vector3 next,Vector3 forward,float scale){
-        next.x=Mathf.Clamp(next.x,-39,39);next.z=Mathf.Clamp(next.z,-39,39);
-        next.y=Mathf.Clamp(next.y,Bed(next.x,next.z)+.56f,-.55f);
-        Vector3 motion=next-position;
-        for(int i=0;i<2&&motion.sqrMagnitude>.000001f;i++){
+        for(int i=0;i<3;i++){
+            next.x=Mathf.Clamp(next.x,-39,39);next.z=Mathf.Clamp(next.z,-39,39);
+            next.y=Mathf.Clamp(next.y,Bed(next.x,next.z)+.56f,-.55f);
+            Vector3 motion=next-position;
+            if(motion.sqrMagnitude<=.000001f)break;
             Capsule(position,forward,scale,out Vector3 tail,out Vector3 head,out float radius);
             float distance=motion.magnitude;
             Vector3 direction=motion/distance;
             if(!Physics.CapsuleCast(tail,head,radius,direction,out RaycastHit hit,distance+ContactSkin,ReefMask,QueryTriggerInteraction.Ignore))
-                return position+motion;
+                return CanFit(next,forward,scale)?next:position;
             float travelled=Mathf.Clamp(hit.distance-ContactSkin,0,distance);
-            position+=direction*travelled;
-            motion=Vector3.ProjectOnPlane(direction*(distance-travelled),hit.normal);
+            Vector3 contact=position+direction*travelled;
+            if(travelled>0&&!CanFit(contact,forward,scale))break;
+            position=contact;
+            next=position+Vector3.ProjectOnPlane(direction*(distance-travelled),hit.normal);
         }
         return position;
     }
