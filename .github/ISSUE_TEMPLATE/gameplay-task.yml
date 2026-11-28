@@ -1,0 +1,23 @@
+name: งานพัฒนาเกม
+description: เสนอระบบ เกมเพลย์ งานภาพ งานเสียง หรือเอกสาร
+title: "[งาน] "
+body:
+  - type: textarea
+    id: outcome
+    attributes:
+      label: ผลที่ต้องการ
+      description: ผู้เล่นหรือทีมจะทำอะไรได้หลังงานนี้เสร็จ
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: เกณฑ์ผ่านและวิธีทดสอบ
+      description: ระบุสิ่งที่ต้องลองและผลที่ต้องเห็น
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: งานที่ต้องรอหรือไฟล์ที่ใช้ร่วมกัน
+      description: ใส่เลข Issue ชื่อฉาก Prefab หรือไฟล์ Blender ถ้าเกี่ยวข้อง
