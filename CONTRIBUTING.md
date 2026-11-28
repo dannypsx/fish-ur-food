@@ -50,4 +50,4 @@
 
 ## ลำดับผลิต
 
-ใช้ [แผนพัฒนาสู่ Launch 1.0](docs/DEVELOPMENT_ROADMAP_TH.md) จัดลำดับงาน เริ่มที่ [Milestone M0](https://github.com/dannypsx/fish-ur-food/milestone/1) ให้บันทึกบิลด์อ้างอิงและผลเทสต์ก่อนแยกระบบใน M1 เลือก Issue ตามรหัสในแผน ตรวจงานที่ต้องเสร็จก่อน และแนบผลทดสอบใน PR ของงาน
+ใช้ [แผนพัฒนาสำหรับทีม](docs/DEVELOPMENT_ROADMAP_TH.md) จัดลำดับงาน เริ่มที่ [Milestone M0](https://github.com/dannypsx/fish-ur-food/milestone/1) ให้บันทึกบิลด์อ้างอิงและผลเทสต์ก่อนแยกระบบใน M1 เลือก Issue ตามรหัสในแผน ตรวจงานที่ต้องเสร็จก่อน และแนบผลทดสอบใน PR ของงาน
