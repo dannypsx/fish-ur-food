@@ -1,7 +1,7 @@
 # FISH UR FOOD
 โปรเจกต์ Unity สำหรับ Windows PC · ผู้เล่นคนเดียว · Built-in Render Pipeline
 
-อ่าน [ข้อตกลงการทำงานของทีม](CONTRIBUTING.md) ก่อนเริ่มแก้โปรเจกต์ ใช้ [แผนพัฒนาหลักและผลเทียบเดโม](docs/DEVELOPMENT_ROADMAP_TH.md) เพื่อจัดลำดับงาน และใช้ [สเปกอันดามัน](ANDAMAN_GAME_DESIGN_TH.md) เป็นข้อมูลฉาก สายพันธุ์ และโหมดชีวิต
+อ่าน [ข้อตกลงการทำงานของทีม](CONTRIBUTING.md) ก่อนเริ่มแก้โปรเจกต์ ใช้ [แผนพัฒนาสู่ Launch 1.0 และ Milestones](docs/DEVELOPMENT_ROADMAP_TH.md) เพื่อจัดลำดับงาน และใช้ [สเปกอันดามัน](ANDAMAN_GAME_DESIGN_TH.md) เป็นข้อมูลฉาก สายพันธุ์ และโหมดชีวิต
 
 ## เปิดเล่นครั้งแรก
 1. โคลนรีโปหรือแตก ZIP แล้วเลือกโฟลเดอร์โปรเจกต์ที่มี Assets, Packages และ ProjectSettings
