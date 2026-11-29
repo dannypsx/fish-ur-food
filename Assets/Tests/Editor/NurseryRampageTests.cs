@@ -95,6 +95,8 @@ public sealed class NurseryRampageTests
         Assert.That(dive, Is.Not.Null);
         yield return null;
 
+        Type diveMode = typeof(Dive).GetNestedType("DiveMode", BindingFlags.NonPublic);
+        Write(dive, "selectedMode", Enum.Parse(diveMode, "Timed"));
         foreach (string speciesName in new[] { "Clownfish", "Grouper" })
         {
             Type speciesType = typeof(Dive).GetNestedType("PlayerSpecies", BindingFlags.NonPublic);
@@ -153,6 +155,73 @@ public sealed class NurseryRampageTests
 
         yield return new ExitPlayMode();
     }
+
+    [Test]
+    public void FreeSwimKeepsGrowingPastStageFourWithoutATimeLimit()
+    {
+        var round = new RampageRound(Rules, true, freeSwim: true);
+        Assert.That(round.FreeSwim, Is.True);
+        round.Advance(7200);
+        for (int meal = 0; meal < 3; meal++) round.RegisterMeal();
+        Assert.That(round.Frenzied, Is.False);
+        round.Digest(Rules.stageFour);
+        Assert.That(round.Stage, Is.EqualTo(4));
+        Assert.That(round.ExtraSizeMultiplier, Is.EqualTo(1f));
+        round.Digest(Rules.freeSwimGrowthStep * 2.5f);
+        Assert.That(round.Stage, Is.EqualTo(6));
+        Assert.That(round.StageProgress, Is.EqualTo(.5f).Within(.0001f));
+        Assert.That(round.ExtraSizeMultiplier, Is.GreaterThan(1f));
+        round.Advance(7200);
+        Assert.That(round.Outcome, Is.EqualTo(RampageRound.Result.Playing));
+    }
+
+    [UnityTest]
+    public IEnumerator DefaultFreeSwimRefillsOffscreenAndDeathRestartsAtStageOne()
+    {
+        yield return new EnterPlayMode();
+        Dive dive = Object.FindFirstObjectByType<Dive>();
+        Assert.That(dive, Is.Not.Null);
+        yield return null;
+
+        Call(dive, "BeginHighlighted");
+        var round = (RampageRound)Read(dive, "rampage");
+        var hero = (Transform)Read(dive, "hero");
+        var school = (IList)Read(dive, "school");
+        var session = (GameSession)Read(dive, "session");
+        Assert.That(round.FreeSwim, Is.True);
+        round.Digest(6);
+        Assert.That(round.Stage, Is.GreaterThan(4));
+
+        object predator = school[school.Count - 1];
+        Assert.That(CallWithResult(dive, "CanTargetPlayer", predator), Is.False);
+        Call(dive, "Bite", predator, hero.position);
+        Assert.That(CallWithResult(dive, "CanTargetPlayer", predator), Is.True);
+
+        for (int n = 0; n < 20; n++) Call(dive, "Remove", school[0]);
+        int remaining = school.Count;
+        Call(dive, "RefillPrey", Rules.preyRefillSeconds);
+        Assert.That(school.Count, Is.EqualTo(remaining + 1));
+        var replenished = (Transform)Read(school[school.Count - 1], "model");
+        Assert.That(Vector3.Distance(hero.position, replenished.position), Is.GreaterThanOrEqualTo(12f));
+        Assert.That(CallWithResult(dive, "IsNearCameraView", replenished.position), Is.False);
+
+        Write(dive, "health", 0f);
+        Write(dive, "gut", 0f);
+        Call(dive, "Update");
+        var restarted = (RampageRound)Read(dive, "rampage");
+        Assert.That(restarted, Is.Not.SameAs(round));
+        Assert.That(restarted.FreeSwim, Is.True);
+        Assert.That(restarted.Nutrition, Is.Zero);
+        Assert.That(restarted.Stage, Is.EqualTo(1));
+        Assert.That(session.Current, Is.EqualTo(GameSession.State.Dive));
+        Assert.That(school.Count, Is.EqualTo(68));
+        Assert.That((float)Read(dive, "freshStartTime"), Is.GreaterThan(0f));
+
+        yield return new ExitPlayMode();
+    }
+
+    static object CallWithResult(object owner, string name, params object[] args) =>
+        owner.GetType().GetMethod(name, Members).Invoke(owner, args);
 
     static void PlaceForFeeding(Transform hero) =>
         hero.SetPositionAndRotation(new Vector3(0, -1.25f, -12), Quaternion.identity);

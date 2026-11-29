@@ -17,10 +17,10 @@ internal sealed class PlayerController
         mesh = fish.GetComponent<MeshFilter>();
     }
 
-    internal void Reset(Vector3 spawn, SpeciesDefinition species, Mesh model, float nutrition = 0)
+    internal void Reset(Vector3 spawn, SpeciesDefinition species, Mesh model, float nutrition = 0, float sizeMultiplier = 1)
     {
         profile = species;
-        float scale = species.SizeAtNutrition(nutrition);
+        float scale = species.SizeAtNutrition(nutrition) * sizeMultiplier;
         fish.localScale = Vector3.one * scale;
         fish.SetPositionAndRotation(LagoonWorld.FindOpenWater(spawn, scale), Quaternion.identity);
         mesh.sharedMesh = model;

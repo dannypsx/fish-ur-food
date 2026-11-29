@@ -20,6 +20,13 @@ public sealed class RampageRules : ScriptableObject
     [Min(0)] public int pointsPerGrowth = 25;
     [Min(0)] public int winBonus = 25;
 
+    [Header("Free Swim")]
+    [Min(.01f)] public float freeSwimGrowthStep = 2f;
+    [Min(0)] public float freeSwimExtraScale = .65f;
+    [Min(.1f)] public float preyRefillSeconds = 4f;
+    [Min(1)] public int preyRefillFloor = 42;
+    [Min(.1f)] public float retaliationSeconds = 5f;
+
     internal float NutritionAtStage(int stage)
     {
         switch (stage)

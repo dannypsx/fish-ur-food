@@ -28,3 +28,8 @@ MonoBehaviour:
   spawnProtectionSeconds: 1.5
   pointsPerGrowth: 25
   winBonus: 25
+  freeSwimGrowthStep: 2
+  freeSwimExtraScale: 0.65
+  preyRefillSeconds: 4
+  preyRefillFloor: 42
+  retaliationSeconds: 5
