@@ -66,6 +66,9 @@ public sealed partial class Dive : MonoBehaviour {
     bool firstMealComplete, returnedToShelter;
     Vector3 freeSwimShelter;
     Animal pursuingShelterThreat;
+    Animal freeSwimCatch, catchRival;
+    Vector3 schoolAlarmOrigin;
+    float schoolAlarmTime;
     float firstMealHintTime, firstMealFeedback;
     Mode mode => session.Current;
     enum PlayerSpecies{Clownfish=1,Grouper=3}
@@ -73,6 +76,8 @@ public sealed partial class Dive : MonoBehaviour {
     PlayerSpecies highlightedSpecies=PlayerSpecies.Clownfish;
     bool RaisesBrood=>playerSpecies==PlayerSpecies.Clownfish;
     bool FreeSwimClownfish => rampage?.FreeSwim == true && RaisesBrood;
+    bool FreeSwimHind => rampage?.FreeSwim == true && !RaisesBrood;
+    bool HasFreeSwimCatch => freeSwimCatch != null && !freeSwimCatch.removed && freeSwimCatch.portions > 0;
     SpeciesDefinition PlayerProfile => species[(int)playerSpecies];
     string PlayerName => PlayerProfile.displayName;
     enum Nest{Empty,Eggs,Fry,Complete} Nest nest;
@@ -197,6 +202,8 @@ public sealed partial class Dive : MonoBehaviour {
         freshStartTime = 0;
         firstMealComplete = returnedToShelter = false;
         pursuingShelterThreat = null;
+        freeSwimCatch = catchRival = null;
+        schoolAlarmTime = 0;
         if (FreeSwimClownfish) freeSwimShelter = LagoonWorld.FindOpenWater(NestPoint, PlayerProfile.spawnScale);
         firstMealHintTime = 120;
         firstMealFeedback = 0;
@@ -582,6 +589,16 @@ public sealed partial class Dive : MonoBehaviour {
         int strength = Mathf.RoundToInt(PlayerProfile.BiteDamageAtStage(level) * (rampage?.DamageMultiplier ?? 1));
         biteDamage=Mathf.Min(a.hp,strength);
         Strike(a,biteDamage);
+        if (FreeSwimHind && a.profile.behaviour == Behaviour.Schooling && !a.profile.swallowAfterDeath)
+        {
+            schoolAlarmOrigin = a.model.position;
+            schoolAlarmTime = 2.75f;
+            if (a.Dead && a.portions > 0)
+            {
+                freeSwimCatch = a;
+                catchRival = null;
+            }
+        }
         if (rampage?.FreeSwim == true) a.playerThreat = rampageRules.retaliationSeconds;
         hitLocation=contact;
         damageTime=DamageDuration;
@@ -717,7 +734,15 @@ public sealed partial class Dive : MonoBehaviour {
 
     bool CanTargetPlayer(Animal animal) => rampage?.FreeSwim != true || animal.playerThreat > 0;
 
+    bool StartledByCatch(Animal animal, Vector3 position) =>
+        schoolAlarmTime > 0 && animal.profile.behaviour == Behaviour.Schooling
+        && (position - schoolAlarmOrigin).sqrMagnitude < 3.25f * 3.25f
+        && !LagoonWorld.BlocksSight(schoolAlarmOrigin, position);
+
     void MoveSchool(float dt){
+        schoolAlarmTime = Mathf.Max(0, schoolAlarmTime - dt);
+        catchRival = null;
+        float closestCatchRival = float.PositiveInfinity;
         bool protectedAtNursery = ProtectedFromPredators;
         pursuingShelterThreat = null;
         float closestPursuer = float.PositiveInfinity;
@@ -773,7 +798,19 @@ public sealed partial class Dive : MonoBehaviour {
                 heardScavenger=true;
                 audioMix.PlayRivalCue();
             }
-            if(carcass!=null)opponent=null;
+            if (carcass != null)
+            {
+                opponent = null;
+                if (carcass == freeSwimCatch)
+                {
+                    float distance = (carcass.model.position - position).sqrMagnitude;
+                    if (distance < closestCatchRival)
+                    {
+                        catchRival = animal;
+                        closestCatchRival = distance;
+                    }
+                }
+            }
             if(opponent!=null)attacksPlayer=false;
             if (FreeSwimClownfish && attacksPlayer && playerDistance < closestPursuer)
             {
@@ -785,9 +822,11 @@ public sealed partial class Dive : MonoBehaviour {
             Vector3 roam=animal.home+new Vector3(Mathf.Sin(phase)*2,Mathf.Sin(phase*.7f)*.42f,Mathf.Cos(phase)*2);
             bool scattering=RaisesBrood&&profile.behaviour==Behaviour.Schooling&&scavenger!=null&&!scavenger.Dead
                 &&(position-scavenger.model.position).sqrMagnitude<9;
+            bool startledByCatch = StartledByCatch(animal, position);
             Vector3 direction=retreating?denPoint+new Vector3(-10,1,6)-position
                 :carcass!=null?carcass.model.position-position:opponent!=null?opponent.model.position-position:attacksPlayer?toPlayer:
                 nestRaid?activeNest-position:scattering?position-scavenger.model.position:
+                startledByCatch?position-schoolAlarmOrigin:
                 !Carnivore(profile)&&(animal.fear>0||playerDistance<2.1f)?-toPlayer:roam-position;
             if(direction.sqrMagnitude>.001f){
                 Quaternion nextTurn=Quaternion.RotateTowards(fish.rotation,Quaternion.LookRotation(direction),dt*profile.npcTurnSpeed);
@@ -795,7 +834,7 @@ public sealed partial class Dive : MonoBehaviour {
             }
             float speed=retreating?(direction.sqrMagnitude>1?3.6f:0)
                 :attacking?profile.npcChaseSpeed:carcass!=null?profile.npcScavengeSpeed:nestRaid?(direction.sqrMagnitude>3?1.9f:0)
-                :animal.fear>0||scattering?profile.npcFleeSpeed:profile.npcSwimSpeed;
+                :animal.fear>0||scattering||startledByCatch?profile.npcFleeSpeed:profile.npcSwimSpeed;
             Vector3 moved=LagoonWorld.Swim(position,position+recoil+fish.forward*(speed*dt),fish.forward,fish.localScale.x);
             if((moved-position).sqrMagnitude<.09f*speed*speed*dt*dt){
                 Vector3 flank=(fish.right*(Mathf.Sin(animal.phase)>0?1:-1)+Vector3.up*.55f).normalized;

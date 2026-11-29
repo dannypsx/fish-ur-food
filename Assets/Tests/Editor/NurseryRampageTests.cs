@@ -283,6 +283,76 @@ public sealed class NurseryRampageTests
         yield return new ExitPlayMode();
     }
 
+    [UnityTest]
+    public IEnumerator FreeSwimCoralHindCanShareOrLeaveAContestedCatch()
+    {
+        yield return new EnterPlayMode();
+        Dive dive = Object.FindFirstObjectByType<Dive>();
+        Assert.That(dive, Is.Not.Null);
+        yield return null;
+
+        Type speciesType = typeof(Dive).GetNestedType("PlayerSpecies", BindingFlags.NonPublic);
+        Write(dive, "highlightedSpecies", Enum.Parse(speciesType, "Grouper"));
+        Call(dive, "BeginHighlighted");
+        var profile = (SpeciesDefinition)Property(dive, "PlayerProfile");
+        var hero = (Transform)Read(dive, "hero");
+        var school = (IList)Read(dive, "school");
+        var food = (FoodSystem)Read(dive, "food");
+        while (school.Count > 0) Call(dive, "Remove", school[0]);
+        food.Clear();
+        hero.SetPositionAndRotation(new Vector3(0, -1.4f, -12), Quaternion.identity);
+        Vector3 mouth = BiteResolver.Mouth(hero, profile);
+        object prey = Call(dive, "Spawn", 0, mouth + Vector3.forward * .12f, false);
+        object neighbour = Call(dive, "Spawn", 0, mouth + Vector3.right * 2.4f, false);
+        var preyModel = (Transform)Read(prey, "model");
+        var neighbourModel = (Transform)Read(neighbour, "model");
+
+        ResolveBite(dive);
+        Assert.That(Read(prey, "hp"), Is.EqualTo(7), "One bite deals one hit.");
+        Assert.That(CallWithResult(dive, "StartledByCatch", neighbour, neighbourModel.position), Is.True);
+
+        ResolveBite(dive);
+        Assert.That(Read(dive, "freeSwimCatch"), Is.SameAs(prey));
+        Assert.That(Read(prey, "portions"), Is.EqualTo(3));
+
+        object rival = Call(dive, "Spawn", 3, preyModel.position + Vector3.forward * 4f, false);
+        var rivalModel = (Transform)Read(rival, "model");
+        rivalModel.rotation = Quaternion.LookRotation(preyModel.position - rivalModel.position);
+        float initialDistance = Vector3.Distance(rivalModel.position, preyModel.position);
+        Call(dive, "MoveSchool", .05f);
+        Assert.That(Read(dive, "catchRival"), Is.SameAs(rival));
+        Assert.That(Vector3.Distance(rivalModel.position, preyModel.position), Is.LessThan(initialDistance));
+        object[] hint = { null, false };
+        Assert.That(CallWithResult(dive, "TryGetCatchHint", hint), Is.True);
+        Assert.That(hint[1], Is.True);
+        Assert.That(CallWithResult(dive, "CanTargetPlayer", rival), Is.False);
+
+        ResolveBite(dive);
+        Assert.That(Read(prey, "portions"), Is.EqualTo(2));
+        Call(dive, "SelectMeal");
+        Call(dive, "Eat");
+        Assert.That(Read(dive, "gut"), Is.EqualTo(FoodSystem.PortionAmount));
+
+        hero.position += Vector3.back * 10f;
+        Assert.That(CallWithResult(dive, "TryGetCatchHint", hint), Is.False);
+        var rivalProfile = (SpeciesDefinition)Read(rival, "profile");
+        rivalModel.SetPositionAndRotation(preyModel.position - rivalProfile.mouthOffset * rivalModel.localScale.x, Quaternion.identity);
+        Call(dive, "Scavenge", rival, prey);
+        Assert.That(Read(prey, "portions"), Is.EqualTo(1), "The rival can eat if the player leaves.");
+        Assert.That(Read(rival, "gut"), Is.EqualTo(FoodSystem.PortionAmount));
+        Call(dive, "MoveSchool", 3f);
+        Assert.That(CallWithResult(dive, "StartledByCatch", neighbour, neighbourModel.position), Is.False);
+
+        yield return new ExitPlayMode();
+    }
+
+    static void ResolveBite(Dive dive)
+    {
+        ((BiteResolver)Read(dive, "bite")).Recover(1f);
+        Call(dive, "TryStartBite", true);
+        for (int frame = 0; frame < 10; frame++) Call(dive, "UpdateBite", .05f);
+    }
+
     static object CallWithResult(object owner, string name, params object[] args) =>
         owner.GetType().GetMethod(name, Members).Invoke(owner, args);
 

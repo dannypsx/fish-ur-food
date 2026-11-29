@@ -364,11 +364,42 @@ public sealed partial class Dive
             DrawObjectiveMarker(shelter, width, height, Mint, waypoint: true);
             if (pursued) DrawObjectiveMarker(pursuingShelterThreat.model.position, width, height, Amber);
         }
+        if (firstMealFeedback <= 0 && TryGetCatchHint(out string catchHint, out bool contested))
+        {
+            prompt = catchHint;
+            color = contested ? Amber : Mint;
+            DrawObjectiveMarker(freeSwimCatch.model.position, width, height, color);
+            if (contested) DrawObjectiveMarker(catchRival.model.position, width, height, Amber);
+        }
         if (prompt == null) return;
         GUIStyle style = Font(15, color, true);
         float panelWidth = style.CalcSize(new GUIContent(prompt)).x + 28;
         Framed(new Rect(24, height - 114, panelWidth, 34), DeepGlass, Edge, 8);
         GUI.Label(new Rect(38, height - 114, panelWidth - 28, 34), prompt, style);
+    }
+
+    bool TryGetCatchHint(out string hint, out bool contested)
+    {
+        hint = null;
+        contested = false;
+        if (!HasFreeSwimCatch || bite.Active || freshStartTime > 0) return false;
+
+        Vector3 position = freeSwimCatch.model.position;
+        const float hintRange = 6f;
+        if ((position - hero.position).sqrMagnitude > hintRange * hintRange || LagoonWorld.BlocksSight(hero.position, position))
+            return false;
+
+        contested = catchRival != null && !catchRival.Dead;
+        Vector3 mouth = BiteResolver.Mouth(hero, PlayerProfile);
+        if (nearFood != null && ReferenceEquals(nearFood.Source, freeSwimCatch))
+            hint = FoodSystem.CanStore(gut, SelectedMealAmount) ? "Right click   Eat" : "Stomach full";
+        else if (BiteResolver.TryGetBiteContact(hero, PlayerProfile, mouth, mouth, freeSwimCatch.model, freeSwimCatch.profile, out _, out _))
+            hint = "Left click   Tear";
+        else
+            hint = "Swim toward the catch";
+
+        if (contested) hint = "Rival approaching   ·   " + hint;
+        return true;
     }
 
     bool TryGetShelterGuide(out Vector3 shelter, out bool pursued)
@@ -402,6 +433,7 @@ public sealed partial class Dive
         if (rampage?.FreeSwim == true)
         {
             if (!firstMealComplete && firstMealHintTime > 0 && !bite.Active &&
+                !TryGetCatchHint(out _, out _) &&
                 TryFindFirstMealFocus(out Vector3 marker, out guideTarget))
                 DrawFirstMealMarker(marker, width, height);
             return;
