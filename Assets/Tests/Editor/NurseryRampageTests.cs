@@ -346,6 +346,33 @@ public sealed class NurseryRampageTests
         yield return new ExitPlayMode();
     }
 
+    [UnityTest]
+    public IEnumerator NurseryLandmarksBlockSightAndKeepClownfishStartOpen()
+    {
+        yield return new EnterPlayMode();
+        Dive dive = Object.FindFirstObjectByType<Dive>();
+        Assert.That(dive, Is.Not.Null);
+        yield return null;
+
+        Call(dive, "BeginHighlighted");
+        var hero = (Transform)Read(dive, "hero");
+        Assert.That(LagoonWorld.CanFit(hero.position, hero.forward, hero.localScale.x), Is.True);
+        Assert.That(LagoonWorld.BlocksSight(hero.position, hero.position + hero.forward * 1.3f), Is.False);
+
+        var ridge = GameObject.Find("Layered Andaman limestone");
+        Assert.That(ridge, Is.Not.Null);
+        var collider = ridge.GetComponent<MeshCollider>();
+        Assert.That(collider.sharedMesh, Is.SameAs(ridge.GetComponent<MeshFilter>().sharedMesh));
+        Bounds bounds = collider.bounds;
+        Vector3 start = new Vector3(bounds.min.x - .25f, bounds.center.y, bounds.center.z);
+        float range = bounds.size.x + .5f;
+        Assert.That(collider.Raycast(new Ray(start, Vector3.right), out _, range), Is.True);
+        Assert.That(LagoonWorld.BlocksSight(start, start + Vector3.right * range), Is.True);
+        Assert.That(Camera.main.depthTextureMode.HasFlag(DepthTextureMode.Depth), Is.True);
+
+        yield return new ExitPlayMode();
+    }
+
     static void ResolveBite(Dive dive)
     {
         ((BiteResolver)Read(dive, "bite")).Recover(1f);

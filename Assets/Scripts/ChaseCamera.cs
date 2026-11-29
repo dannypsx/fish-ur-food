@@ -19,6 +19,7 @@ internal sealed class ChaseCamera
         View.farClipPlane = 100;
         View.fieldOfView = DiveFieldOfView;
         View.allowHDR = true;
+        View.depthTextureMode |= DepthTextureMode.Depth;
         View.gameObject.AddComponent<ReefBloom>();
         if (!Object.FindObjectOfType<AudioListener>()) View.gameObject.AddComponent<AudioListener>();
     }
