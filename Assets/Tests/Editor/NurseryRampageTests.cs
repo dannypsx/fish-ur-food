@@ -1,0 +1,174 @@
+using System;
+using System.Collections;
+using System.Reflection;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.TestTools;
+using Object = UnityEngine.Object;
+
+public sealed class NurseryRampageTests
+{
+    const BindingFlags Members = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+    static RampageRules Rules => Resources.Load<RampageRules>("NurseryRules/Rampage");
+
+    [Test]
+    public void GrowthScoresOnceAfterDeathAndReachingStageFourWins()
+    {
+        var round = new RampageRound(Rules, true);
+        Assert.That(round.Remaining, Is.EqualTo(600f));
+        Assert.That(round.DigestionRate, Is.EqualTo(.27f));
+        Assert.That(round.Score, Is.Zero);
+
+        round.Digest(.5f);
+        Assert.That(round.Stage, Is.EqualTo(2));
+        Assert.That(round.Score, Is.EqualTo(25));
+        Assert.That(round.Die(), Is.True);
+        Assert.That(round.Die(), Is.False);
+        Assert.That(round.Nutrition, Is.EqualTo(.375f));
+        Assert.That(round.Stage, Is.EqualTo(1));
+        Assert.That(round.HighestStage, Is.EqualTo(2));
+        Assert.That(round.Score, Is.EqualTo(25));
+        round.Digest(.25f);
+        Assert.That(round.Nutrition, Is.EqualTo(.375f));
+
+        Assert.That(round.Advance(2f), Is.False);
+        Assert.That(round.Advance(1f), Is.True);
+        Assert.That(round.Advance(.1f), Is.False);
+        Assert.That(round.Protected, Is.True);
+        Assert.That(round.Die(), Is.False);
+
+        round.Digest(.125f);
+        Assert.That(round.Stage, Is.EqualTo(2));
+        Assert.That(round.Score, Is.EqualTo(25));
+        round.Digest(1f);
+        Assert.That(round.Stage, Is.EqualTo(3));
+        Assert.That(round.Score, Is.EqualTo(50));
+        round.Digest(2f);
+        Assert.That(round.Outcome, Is.EqualTo(RampageRound.Result.Won));
+        Assert.That(round.Score, Is.EqualTo(100));
+    }
+
+    [Test]
+    public void ThreeRecentMealsActivateFrenzyForEightSeconds()
+    {
+        var round = new RampageRound(Rules, false);
+        Assert.That(round.DigestionRate, Is.EqualTo(.12f));
+        round.RegisterMeal();
+        round.Advance(10);
+        round.RegisterMeal();
+        round.Advance(6);
+        round.RegisterMeal();
+        Assert.That(round.Frenzied, Is.False, "The first meal is outside the window.");
+        round.RegisterMeal();
+        Assert.That(round.FrenzyRemaining, Is.EqualTo(8));
+        Assert.That(round.SpeedMultiplier, Is.EqualTo(1.2f));
+        Assert.That(round.DamageMultiplier, Is.EqualTo(1.25f));
+        round.Advance(7);
+        round.RegisterMeal();
+        Assert.That(round.FrenzyRemaining, Is.EqualTo(1));
+        round.Advance(1);
+        Assert.That(round.Frenzied, Is.False);
+        Assert.That(round.SpeedMultiplier, Is.EqualTo(1));
+        Assert.That(round.DamageMultiplier, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void TimeoutEndsTheRoundEvenWhenRespawnIsPending()
+    {
+        var round = new RampageRound(Rules, true);
+        round.Digest(1.5f);
+        round.Advance(599);
+        round.Die();
+        Assert.That(round.Advance(1f), Is.False);
+        Assert.That(round.Outcome, Is.EqualTo(RampageRound.Result.Timeout));
+        Assert.That(round.Score, Is.EqualTo(50));
+        round.Digest(4);
+        Assert.That(round.Outcome, Is.EqualTo(RampageRound.Result.Timeout));
+    }
+
+    [UnityTest]
+    public IEnumerator BothMenuSpeciesCanFinishARealFeedingLoopAndReplay()
+    {
+        yield return new EnterPlayMode();
+        Dive dive = Object.FindFirstObjectByType<Dive>();
+        Assert.That(dive, Is.Not.Null);
+        yield return null;
+
+        foreach (string speciesName in new[] { "Clownfish", "Grouper" })
+        {
+            Type speciesType = typeof(Dive).GetNestedType("PlayerSpecies", BindingFlags.NonPublic);
+            Write(dive, "highlightedSpecies", Enum.Parse(speciesType, speciesName));
+            Call(dive, "BeginHighlighted");
+            var round = (RampageRound)Read(dive, "rampage");
+            var profile = (SpeciesDefinition)Property(dive, "PlayerProfile");
+            var food = (FoodSystem)Read(dive, "food");
+            var hero = (Transform)Read(dive, "hero");
+            var renderer = (MeshRenderer)Read(dive, "heroRenderer");
+            var session = (GameSession)Read(dive, "session");
+            var diet = speciesName == "Clownfish" ? SpeciesDefinition.Food.Plankton : SpeciesDefinition.Food.Flesh;
+            Assert.That(session.Current, Is.EqualTo(GameSession.State.Dive));
+            PlaceForFeeding(hero);
+            food.Clear();
+
+            for (int meal = 0; meal < 4; meal++) Feed(dive, food, hero, profile, diet);
+            Assert.That(round.Stage, Is.EqualTo(2));
+            Assert.That(round.Frenzied, Is.True);
+            int fishCount = ((IList)Read(dive, "school")).Count;
+
+            Write(dive, "health", 0f);
+            Call(dive, "BeginRampageRespawn");
+            Assert.That(round.Respawning, Is.True);
+            Assert.That(renderer.enabled, Is.False);
+            float time = round.Remaining;
+            session.TogglePause();
+            Call(dive, "Update");
+            Assert.That(round.Remaining, Is.EqualTo(time));
+            session.TogglePause();
+            Call(dive, "AdvanceRampageClock", 3f, 0f);
+            Assert.That(renderer.enabled, Is.True);
+            Assert.That(Read(dive, "health"), Is.EqualTo(profile.playerHealth));
+            Assert.That(((IList)Read(dive, "school")).Count, Is.EqualTo(fishCount));
+            Assert.That(round.Nutrition, Is.EqualTo(.45f).Within(.0001f));
+            Assert.That(round.Score, Is.EqualTo(25));
+
+            PlaceForFeeding(hero);
+            for (int meal = 0; meal < 24 && round.Outcome == RampageRound.Result.Playing; meal++)
+                Feed(dive, food, hero, profile, diet);
+            Assert.That(round.Outcome, Is.EqualTo(RampageRound.Result.Won));
+            Call(dive, "AdvanceRampageClock", .05f, .05f);
+            Assert.That(session.Current, Is.EqualTo(GameSession.State.Won));
+            Assert.That(round.Score, Is.EqualTo(100));
+
+            session.StartRound();
+            var replay = (RampageRound)Read(dive, "rampage");
+            Assert.That(replay, Is.Not.SameAs(round));
+            Assert.That(replay.Remaining, Is.EqualTo(600f));
+            Assert.That(replay.Score, Is.Zero);
+            Call(dive, "AdvanceRampageClock", 600f, .05f);
+            Assert.That(session.Current, Is.EqualTo(GameSession.State.Dead));
+            Assert.That(replay.Outcome, Is.EqualTo(RampageRound.Result.Timeout));
+            session.ShowSpeciesPicker();
+        }
+
+        yield return new ExitPlayMode();
+    }
+
+    static void PlaceForFeeding(Transform hero) =>
+        hero.SetPositionAndRotation(new Vector3(0, -1.25f, -12), Quaternion.identity);
+
+    static void Feed(Dive dive, FoodSystem food, Transform hero, SpeciesDefinition profile, SpeciesDefinition.Food diet)
+    {
+        food.Drop(BiteResolver.Mouth(hero, profile) + .08f * hero.forward, diet);
+        Call(dive, "SelectMeal");
+        Call(dive, "Eat");
+        Assert.That(Read(dive, "gut"), Is.EqualTo(FoodSystem.PortionAmount));
+        Call(dive, "AdvanceDigestion", 2f, false);
+    }
+
+    static object Read(object owner, string name) => owner.GetType().GetField(name, Members).GetValue(owner);
+    static void Write(object owner, string name, object value) => owner.GetType().GetField(name, Members).SetValue(owner, value);
+    static object Property(object owner, string name) => owner.GetType().GetProperty(name, Members).GetValue(owner);
+    static object Call(object owner, string name, params object[] args) =>
+        owner.GetType().GetMethod(name, Members).Invoke(owner, args);
+}
