@@ -54,6 +54,10 @@ public sealed class Dive : MonoBehaviour {
     const float DenHoldRequired=12f, DenRadius=2.4f;
     float GrowthThreshold => PlayerProfile.NutritionForStage(level + 1);
     GameSession session;
+    RampageRules rampageRules;
+    RampageRound rampage;
+    bool rampageSelected = true;
+    bool isRampage;
     Mode mode => session.Current;
     enum PlayerSpecies{Clownfish=1,Grouper=3}
     PlayerSpecies playerSpecies=PlayerSpecies.Clownfish;
@@ -91,6 +95,7 @@ public sealed class Dive : MonoBehaviour {
             SpeciesDefinition.LoadNursery("Grouper")
         };
         juvenileChromis = SpeciesDefinition.LoadNursery("JuvenileChromis");
+        rampageRules = Resources.Load<RampageRules>("NurseryRules/Rampage");
         LagoonWorld.Create();
         for(int i=0;i<4;i++)models[i]=ReefMesh.Fish(i);
         var chunk=new ReefMesh();chunk.Limb(Vector3.down*.10f,Vector3.up*.11f,.17f,.07f,LagoonWorld.Tint("A92E44"),LagoonWorld.Tint("FFAC87"));
@@ -165,9 +170,9 @@ public sealed class Dive : MonoBehaviour {
         food.Clear();
         plumePool.Clear();
         ClearBrood();
-        player.Reset(RaisesBrood ? StartPoint : HuntStart, PlayerProfile, models[PlayerProfile.prototypeMesh]);
-        health=PlayerProfile.playerHealth;stamina=100;gut=digested=cooldown=ouch=0;level=1;kills=0;wholePrey=null;nearFood=null;
-        bite.Reset();bitePunch=damageTime=0;SetJaw(heroRenderer,0);
+        rampage = isRampage ? new RampageRound(rampageRules, RaisesBrood) : null;
+        ResetPlayer();
+        digested=0;kills=0;
         firstGoal=FirstGoal.FindFood;firstCatch=null;
         scavenger=denGuard=null;
         heardScavenger=guardRetreated=visitedOuterSchool=false;denHoldTime=0;
@@ -199,7 +204,7 @@ public sealed class Dive : MonoBehaviour {
             if(i==67&&!RaisesBrood)position=denPoint+new Vector3(1.5f,.28f,.65f);
             Animal fish=Spawn(k,position,juvenile);
             if(i==66)scavenger=fish;
-            if(i==67&&!RaisesBrood)denGuard=fish;
+            if(i==67&&!RaisesBrood&&!isRampage)denGuard=fish;
             if(juvenile){
                 fish.phase=i*.22f;
                 fish.model.rotation=Quaternion.LookRotation(HuntingLane-HuntStart);
@@ -208,10 +213,74 @@ public sealed class Dive : MonoBehaviour {
         }
         food.Drop(LagoonWorld.FindOpenWater(StartPoint+new Vector3(-.25f,0,1.35f),.25f),FoodKind.Plankton);
         for(int i=0;i<5;i++)DropForage();
+    }
+
+    float RampageSizeNutrition => rampage.SizeProgress * PlayerProfile.NutritionForStage(int.MaxValue);
+
+    void ResetPlayer()
+    {
+        float nutrition = rampage == null ? 0 : RampageSizeNutrition;
+        player.Reset(RaisesBrood ? StartPoint : HuntStart, PlayerProfile, models[PlayerProfile.prototypeMesh], nutrition);
+        health = PlayerProfile.playerHealth;
+        stamina = 100;
+        level = rampage?.Stage ?? 1;
+        gut = cooldown = ouch = damageTime = bitePunch = 0;
+        wholePrey = null;
+        nearFood = null;
+        bite.Reset();
+        heroRenderer.enabled = true;
+        SetJaw(heroRenderer, 0);
         if (!RaisesBrood) player.FaceOnSpawn(HuntingLane);
         chaseCamera.Reset(hero, BiteResolver.Mouth(hero, PlayerProfile));
     }
-    void Begin(PlayerSpecies selected){playerSpecies=selected;session.StartRound();}
+
+    void Begin(PlayerSpecies selected)
+    {
+        isRampage = false;
+        playerSpecies = selected;
+        session.StartRound();
+    }
+
+    void BeginHighlighted()
+    {
+        if (!rampageSelected)
+        {
+            Begin(highlightedSpecies);
+            return;
+        }
+        isRampage = true;
+        playerSpecies = highlightedSpecies;
+        session.StartRound();
+    }
+
+    bool AdvanceRampageClock(float elapsed, float simulationStep)
+    {
+        if (rampage == null) return true;
+        bool returned = rampage.Advance(elapsed);
+        if (rampage.Outcome != RampageRound.Result.Playing)
+        {
+            session.EndRound(rampage.Outcome == RampageRound.Result.Won);
+            return false;
+        }
+        if (returned) ResetPlayer();
+        if (!rampage.Respawning) return true;
+        MoveSchool(simulationStep);
+        MaintainRivals(simulationStep);
+        UpdateFood(simulationStep);
+        return false;
+    }
+
+    void BeginRampageRespawn()
+    {
+        if (!rampage.Die()) return;
+        heroRenderer.enabled = false;
+        level = rampage.Stage;
+        gut = damageTime = bitePunch = 0;
+        nearFood = null;
+        wholePrey = null;
+        bite.Reset();
+        SetJaw(heroRenderer, 0);
+    }
     void Update(){
         plumePool.Advance(Time.time);
         audioMix.SetMix(1-cam.transform.position.y,Mathf.Abs(player.Pace),health*100/PlayerProfile.playerHealth,mode!=Mode.Dive);
@@ -219,6 +288,7 @@ public sealed class Dive : MonoBehaviour {
         if(Input.GetKeyDown(KeyCode.Escape)){session.TogglePause();return;}
         if(mode!=Mode.Dive)return;
         float dt=Mathf.Min(Time.deltaTime,.05f);if(dt<=0)return;
+        if (!AdvanceRampageClock(Time.deltaTime, dt)) return;
         ouch-=dt;cooldown-=dt;damageTime-=dt;
         bite.Recover(dt);
         player.Look(Input.GetAxisRaw("Mouse X"), Input.GetAxisRaw("Mouse Y"), dt);
@@ -226,27 +296,49 @@ public sealed class Dive : MonoBehaviour {
         bool sprint=input>0&&Input.GetKey(KeyCode.LeftShift)&&stamina>1;
         float staminaRate=sprint?-20:bite.Active||bite.Recovery>0?0:12;
         stamina=Mathf.Clamp(stamina+staminaRate*dt,0,100);
+        player.SpeedMultiplier = rampage?.SpeedMultiplier ?? 1;
         player.Accelerate(input, sprint, dt);
         TryStartBite(Input.GetMouseButtonDown(0));
         player.Swim(bite.Lunge, dt);
         bitePunch=Mathf.MoveTowards(bitePunch,0,dt*5);
         chaseCamera.Follow(hero, BiteResolver.Mouth(hero, PlayerProfile), bitePunch, 1 - Mathf.Exp(-dt * 9));
         AdvanceDigestion(dt,sprint);
+        if (rampage?.Outcome == RampageRound.Result.Won)
+        {
+            session.EndRound(true);
+            return;
+        }
         MoveSchool(dt);
+        if (rampage != null && health <= 0)
+        {
+            BeginRampageRespawn();
+            return;
+        }
         MaintainRivals(dt);
         UpdateBite(dt);
         UpdateFood(dt);
         SelectMeal();
         if(!bite.Active&&Input.GetMouseButton(1)&&cooldown<=0)Eat();
+        if (rampage != null) return;
         UpdateFirstGoal();
         if(health<=0)session.EndRound(false);
         else if(RaisesBrood)UpdateBrood(dt,Input.GetKeyDown(KeyCode.F));
         else UpdateDen(dt);
     }
     void AdvanceDigestion(float dt,bool sprint){
-        float rate = PlayerProfile.digestionPerSecond;
+        float rate = rampage?.DigestionRate ?? PlayerProfile.digestionPerSecond;
         float digest=Mathf.Min(gut,dt*rate*(sprint?.5f:1));
-        gut-=digest;digested+=digest;health=Mathf.Min(PlayerProfile.playerHealth,health+digest*11);
+        gut-=digest;health=Mathf.Min(PlayerProfile.playerHealth,health+digest*11);
+        if (rampage != null)
+        {
+            int previousStage = rampage.Stage;
+            rampage.Digest(digest);
+            level = rampage.Stage;
+            player.Grow(PlayerProfile.SizeAtNutrition(RampageSizeNutrition));
+            if (level > previousStage) audioMix.PlayGrowth();
+            return;
+        }
+        digested+=digest;
         player.Grow(PlayerProfile.SizeAtNutrition(digested));
         if(level<(RaisesBrood?2:3)&&digested>=GrowthThreshold){
             level++;
@@ -260,7 +352,7 @@ public sealed class Dive : MonoBehaviour {
     void UpdateSpeciesPreview(){
         if(Input.GetKeyDown(KeyCode.UpArrow)||Input.GetKeyDown(KeyCode.DownArrow))
             highlightedSpecies=highlightedSpecies==PlayerSpecies.Clownfish?PlayerSpecies.Grouper:PlayerSpecies.Clownfish;
-        if(Input.GetKeyDown(KeyCode.Return)){Begin(highlightedSpecies);return;}
+        if(Input.GetKeyDown(KeyCode.Return)){BeginHighlighted();return;}
         SpeciesDefinition preview = species[(int)highlightedSpecies];
         player.Preview(StartPoint + new Vector3(.26f, 0, .05f), models[preview.prototypeMesh],
             preview.previewScale, Time.unscaledTime);
@@ -436,7 +528,7 @@ public sealed class Dive : MonoBehaviour {
             if(a.portions==0)Remove(a);
             return;
         }
-        int strength = PlayerProfile.BiteDamageAtStage(level);
+        int strength = Mathf.RoundToInt(PlayerProfile.BiteDamageAtStage(level) * (rampage?.DamageMultiplier ?? 1));
         biteDamage=Mathf.Min(a.hp,strength);
         Strike(a,biteDamage);
         hitLocation=contact;
@@ -444,7 +536,7 @@ public sealed class Dive : MonoBehaviour {
         Blood(contact);
         if(a.Dead){
             kills++;
-            if(!RaisesBrood&&!a.profile.swallowAfterDeath&&firstGoal==FirstGoal.FindFood){
+            if(rampage==null&&!RaisesBrood&&!a.profile.swallowAfterDeath&&firstGoal==FirstGoal.FindFood){
                 firstCatch=a;firstGoal=FirstGoal.ScavengeCatch;
             }
         }
@@ -496,6 +588,11 @@ public sealed class Dive : MonoBehaviour {
         }
         cooldown = .35f;
         sound.PlayOneShot(swallow);
+        if (rampage != null)
+        {
+            rampage.RegisterMeal();
+            return;
+        }
         if(firstGoal==FirstGoal.FindFood&&RaisesBrood){
             firstGoal=FirstGoal.ReturnToShelter;
         }else if(firstGoal==FirstGoal.ScavengeCatch&&meal!=null&&ReferenceEquals(meal.Source,firstCatch)){
@@ -527,7 +624,7 @@ public sealed class Dive : MonoBehaviour {
         if(hunters<2)Spawn(3,new Vector3(hunters==0?-8:4,-4.8f,24));
     }
     void MoveSchool(float dt){
-        bool protectedAtNursery=RaisesBrood&&InShelter;
+        bool protectedAtNursery = rampage?.Protected ?? (RaisesBrood && InShelter);
         foreach(Animal animal in school){
             Transform fish=animal.model;
             SpeciesDefinition profile = animal.profile;
@@ -555,7 +652,7 @@ public sealed class Dive : MonoBehaviour {
             bool chasingCatch=animal==scavenger&&!RaisesBrood&&firstCatch!=null&&firstCatch.portions>0
                 &&(firstGoal==FirstGoal.ScavengeCatch||firstGoal==FirstGoal.ContestCatch)
                 &&(firstCatch.model.position-position).sqrMagnitude<225;
-            bool nurseryHunter=RaisesBrood&&animal==scavenger;
+            bool nurseryHunter=rampage==null&&RaisesBrood&&animal==scavenger;
             bool nestRaid=nurseryHunter&&(nest==Nest.Eggs||nest==Nest.Fry)&&!NearNursery(activeNest,ShelterRadius)
                 &&(position-activeNest).sqrMagnitude<144;
             float playerRange=hunter?8:profile.behaviour==Behaviour.Sentinel&&(animal.fear>0||!RaisesBrood)?5.5f:0;
@@ -841,11 +938,18 @@ public sealed class Dive : MonoBehaviour {
         Color speciesColor=gold?Mint:Amber;
         Text(x,top,cardWidth,26,"FISH UR FOOD",17,Mint,true);
         Text(x,top+32,cardWidth+60,67,"Choose your species",43,Pale,true);
-        SpeciesCard(new Rect(x,top+123,cardWidth,79),PlayerSpecies.Clownfish,"Forage for plankton and raise a brood",Mint);
-        SpeciesCard(new Rect(x,top+215,cardWidth,79),PlayerSpecies.Grouper,"Hunt fish and challenge other predators",Amber);
-        if(Action(new Rect(x,top+322,cardWidth,49),"Dive as "+species[(int)highlightedSpecies].displayName+"   ›",speciesColor,true))
-            Begin(highlightedSpecies);
-        Text(x,top+389,cardWidth,29,"↑  ↓   Select     •     Enter   Dive",14,SoftText);
+        float modeWidth = (cardWidth - 8) * .5f;
+        if (Action(new Rect(x, top + 98, modeWidth, 32), "Rampage", Mint, rampageSelected))
+            rampageSelected = true;
+        if (Action(new Rect(x + modeWidth + 8, top + 98, modeWidth, 32), "Nursery", Mint, !rampageSelected))
+            rampageSelected = false;
+        SpeciesCard(new Rect(x,top+144,cardWidth,79),PlayerSpecies.Clownfish,
+            rampageSelected ? "Forage for plankton" : "Forage for plankton and raise a brood",Mint);
+        SpeciesCard(new Rect(x,top+231,cardWidth,79),PlayerSpecies.Grouper,"Hunt fish and challenge other predators",Amber);
+        if(Action(new Rect(x,top+325,cardWidth,49),"Dive as "+species[(int)highlightedSpecies].displayName+"   ›",speciesColor,true))
+            BeginHighlighted();
+        Text(x,top+384,cardWidth,24,rampageSelected ? "Reach stage 4 before the timer ends" : "↑  ↓   Select     •     Enter   Dive",14,SoftText);
+        if (Action(new Rect(x, top + 421, 108, 32), "Exit", Mint, false)) Application.Quit();
 
         Rect detail=new Rect(width-358,height-114,321,79);
         Rounded(detail,new Color(.024f,.065f,.077f,.82f));
@@ -854,6 +958,11 @@ public sealed class Dive : MonoBehaviour {
     }
     void DrawPause(float width,float height){
         Backdrop(width,height);
+        if (rampage != null)
+        {
+            DrawRampagePause(height);
+            return;
+        }
         float x=46,y=height*.24f;
         Color speciesColor=RaisesBrood?Mint:Amber;
         string heading=mode==Mode.Dead?"Dive ended":mode==Mode.Won?(RaisesBrood?"Brood raised":"Den claimed"):"Paused";
@@ -886,6 +995,42 @@ public sealed class Dive : MonoBehaviour {
             }
         }
     }
+    void DrawRampagePause(float height)
+    {
+        const float x = 46;
+        float y = height * .24f;
+        bool paused = mode == Mode.Paused;
+        string heading = paused ? "Paused" : rampage.Outcome == RampageRound.Result.Won ? "Stage 4 reached" : "Time's up";
+        Text(x, y, 440, 31, PlayerName, 19, Mint, true);
+        Text(x, y + 35, 520, 70, heading, 48, Pale, true);
+        Text(x, y + 114, 500, 32, $"{rampage.Score} pts  •  Stage {rampage.HighestStage}/4  •  {rampage.Deaths} deaths", 18, SoftText);
+        if (Action(new Rect(x, y + 172, 208, 44), paused ? "Resume dive" : "Play again", Mint, true))
+        {
+            if (paused) session.ResumeOrRetry();
+            else session.StartRound();
+        }
+        if (Action(new Rect(x, y + 227, 208, 44), "Choose species", Mint, false))
+        {
+            highlightedSpecies = playerSpecies;
+            session.ShowSpeciesPicker();
+        }
+        if (paused) Text(x, y + 287, 500, 28, "W / S Swim   Shift Sprint   LMB Bite   RMB Eat", 15, SoftText);
+    }
+
+    void DrawRampageHud(float width, float height)
+    {
+        const float size = 195;
+        float x = width - size - 22;
+        int seconds = Mathf.CeilToInt(rampage.Remaining);
+        Rounded(new Rect(x, 20, size, 43), DeepGlass, 10);
+        Text(x + 12, 21, 70, 41, $"{seconds / 60:00}:{seconds % 60:00}", 22, Pale, true);
+        Text(x + 86, 21, 104, 41, $"Stage {level}/4  ·  {rampage.Score}", 14, Mint, true);
+        if (rampage.Frenzied)
+            Text(x + 3, 68, size, 25, $"Frenzy  {Mathf.CeilToInt(rampage.FrenzyRemaining)}s", 15, Amber, true);
+        if (rampage.Respawning)
+            Text(30, height - 60, 260, 38, $"Respawn in {Mathf.CeilToInt(rampage.RespawnRemaining)}", 19, Pale, true);
+    }
+
     void Meter(float x,float y,float value,Color color){
         Rounded(new Rect(x,y,51,4),new Color(.71f,.85f,.87f,.21f),2);
         if(value>0)Rounded(new Rect(x,y,51*Mathf.Clamp01(value),4),color,2);
@@ -901,10 +1046,11 @@ public sealed class Dive : MonoBehaviour {
         Meter(x+151,y+10,gut/FoodSystem.StomachCapacity,Amber);
         float progress=RaisesBrood||level==1?digested/GrowthThreshold:
             level==2?Mathf.InverseLerp(PlayerProfile.NutritionForStage(2),GrowthThreshold,digested):denHoldTime/DenHoldRequired;
-        if(RaisesBrood&&nest==Nest.Eggs)progress=1-eggTime/HatchDuration;
+        if (rampage != null) progress = rampage.StageProgress;
+        else if(RaisesBrood&&nest==Nest.Eggs)progress=1-eggTime/HatchDuration;
         else if(RaisesBrood&&level>=3)progress=broodFed/3f;
         Meter(x+212,y+10,progress,nestUnderThreat?Amber:new Color(.71f,.74f,1f));
-        if(RaisesBrood&&level>=2&&nest>=Nest.Eggs){
+        if(rampage==null&&RaisesBrood&&level>=2&&nest>=Nest.Eggs){
             for(int i=0;i<3;i++)
                 Rounded(new Rect(x+3+i*11,y-15,7,9),i<broodFed?Mint:new Color(.82f,.95f,.91f,.40f),3.5f);
         }
@@ -916,6 +1062,7 @@ public sealed class Dive : MonoBehaviour {
             DrawObjectiveMarker(mealPosition,width,height,mealColor);
             return;
         }
+        if (rampage != null && !RaisesBrood) return;
         if(RaisesBrood){
             if(firstGoal==FirstGoal.FindFood&&nearFood==null){
                 Morsel foodPatch=food.FirstPlankton();
@@ -949,6 +1096,8 @@ public sealed class Dive : MonoBehaviour {
         if(mode!=Mode.Dive){DrawPause(width,height);return;}
 
         if(Event.current.type!=EventType.Repaint)return;
+        if (rampage != null) DrawRampageHud(width, height);
+        if (rampage?.Respawning == true) return;
         DrawDiveGoals(width,height);
         DrawBiteFeedback(width,height);
         DrawVitals(height);
