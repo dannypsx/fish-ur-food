@@ -14,7 +14,7 @@ public sealed class Dive : MonoBehaviour {
         public Animal opponent;
         public SpeciesDefinition profile;
         public int hp,portions;
-        public float timer,fear,phase,windup,carcassLife,gut;
+        public float timer,fear,phase,windup,carcassLife,gut,playerThreat;
         public bool aimingAtPlayer, removed;
         public Vector3 home,recoil;
         public bool Dead => removed || hp <= 0;
@@ -56,8 +56,10 @@ public sealed class Dive : MonoBehaviour {
     GameSession session;
     RampageRules rampageRules;
     RampageRound rampage;
-    bool rampageSelected = true;
-    bool isRampage;
+    enum DiveMode { FreeSwim, Timed, Nursery }
+    DiveMode selectedMode;
+    DiveMode activeMode = DiveMode.Nursery;
+    float preyRefillTime, freshStartTime;
     Mode mode => session.Current;
     enum PlayerSpecies{Clownfish=1,Grouper=3}
     PlayerSpecies playerSpecies=PlayerSpecies.Clownfish;
@@ -170,7 +172,10 @@ public sealed class Dive : MonoBehaviour {
         food.Clear();
         plumePool.Clear();
         ClearBrood();
-        rampage = isRampage ? new RampageRound(rampageRules, RaisesBrood) : null;
+        rampage = activeMode == DiveMode.Nursery ? null
+            : new RampageRound(rampageRules, RaisesBrood, activeMode == DiveMode.FreeSwim);
+        preyRefillTime = rampageRules.preyRefillSeconds;
+        freshStartTime = 0;
         ResetPlayer();
         digested=0;kills=0;
         firstGoal=FirstGoal.FindFood;firstCatch=null;
@@ -204,7 +209,7 @@ public sealed class Dive : MonoBehaviour {
             if(i==67&&!RaisesBrood)position=denPoint+new Vector3(1.5f,.28f,.65f);
             Animal fish=Spawn(k,position,juvenile);
             if(i==66)scavenger=fish;
-            if(i==67&&!RaisesBrood&&!isRampage)denGuard=fish;
+            if(i==67&&!RaisesBrood&&activeMode==DiveMode.Nursery)denGuard=fish;
             if(juvenile){
                 fish.phase=i*.22f;
                 fish.model.rotation=Quaternion.LookRotation(HuntingLane-HuntStart);
@@ -220,7 +225,8 @@ public sealed class Dive : MonoBehaviour {
     void ResetPlayer()
     {
         float nutrition = rampage == null ? 0 : RampageSizeNutrition;
-        player.Reset(RaisesBrood ? StartPoint : HuntStart, PlayerProfile, models[PlayerProfile.prototypeMesh], nutrition);
+        player.Reset(RaisesBrood ? StartPoint : HuntStart, PlayerProfile, models[PlayerProfile.prototypeMesh], nutrition,
+            rampage?.ExtraSizeMultiplier ?? 1);
         health = PlayerProfile.playerHealth;
         stamina = 100;
         level = rampage?.Stage ?? 1;
@@ -236,19 +242,19 @@ public sealed class Dive : MonoBehaviour {
 
     void Begin(PlayerSpecies selected)
     {
-        isRampage = false;
+        activeMode = DiveMode.Nursery;
         playerSpecies = selected;
         session.StartRound();
     }
 
     void BeginHighlighted()
     {
-        if (!rampageSelected)
+        if (selectedMode == DiveMode.Nursery)
         {
             Begin(highlightedSpecies);
             return;
         }
-        isRampage = true;
+        activeMode = selectedMode;
         playerSpecies = highlightedSpecies;
         session.StartRound();
     }
@@ -288,6 +294,7 @@ public sealed class Dive : MonoBehaviour {
         if(Input.GetKeyDown(KeyCode.Escape)){session.TogglePause();return;}
         if(mode!=Mode.Dive)return;
         float dt=Mathf.Min(Time.deltaTime,.05f);if(dt<=0)return;
+        freshStartTime = Mathf.Max(0, freshStartTime - Time.deltaTime);
         if (!AdvanceRampageClock(Time.deltaTime, dt)) return;
         ouch-=dt;cooldown-=dt;damageTime-=dt;
         bite.Recover(dt);
@@ -311,10 +318,16 @@ public sealed class Dive : MonoBehaviour {
         MoveSchool(dt);
         if (rampage != null && health <= 0)
         {
-            BeginRampageRespawn();
+            if (rampage.FreeSwim)
+            {
+                session.StartRound();
+                freshStartTime = 2.5f;
+            }
+            else BeginRampageRespawn();
             return;
         }
         MaintainRivals(dt);
+        if (rampage?.FreeSwim == true) RefillPrey(dt);
         UpdateBite(dt);
         UpdateFood(dt);
         SelectMeal();
@@ -334,7 +347,7 @@ public sealed class Dive : MonoBehaviour {
             int previousStage = rampage.Stage;
             rampage.Digest(digest);
             level = rampage.Stage;
-            player.Grow(PlayerProfile.SizeAtNutrition(RampageSizeNutrition));
+            player.Grow(PlayerProfile.SizeAtNutrition(RampageSizeNutrition) * rampage.ExtraSizeMultiplier);
             if (level > previousStage) audioMix.PlayGrowth();
             return;
         }
@@ -531,6 +544,7 @@ public sealed class Dive : MonoBehaviour {
         int strength = Mathf.RoundToInt(PlayerProfile.BiteDamageAtStage(level) * (rampage?.DamageMultiplier ?? 1));
         biteDamage=Mathf.Min(a.hp,strength);
         Strike(a,biteDamage);
+        if (rampage?.FreeSwim == true) a.playerThreat = rampageRules.retaliationSeconds;
         hitLocation=contact;
         damageTime=DamageDuration;
         Blood(contact);
@@ -623,6 +637,43 @@ public sealed class Dive : MonoBehaviour {
         foreach(Animal animal in school)if(animal.profile.behaviour==Behaviour.Hunter&&!animal.Dead)hunters++;
         if(hunters<2)Spawn(3,new Vector3(hunters==0?-8:4,-4.8f,24));
     }
+    void RefillPrey(float dt)
+    {
+        preyRefillTime -= dt;
+        if (preyRefillTime > 0) return;
+        preyRefillTime = rampageRules.preyRefillSeconds;
+
+        SpeciesDefinition prey = species[0];
+        int livingPrey = 0;
+        foreach (Animal fish in school)
+            if (!fish.Dead && (fish.profile == prey || fish.profile == juvenileChromis)) livingPrey++;
+        if (livingPrey >= rampageRules.preyRefillFloor) return;
+
+        Vector3 origin = hero.position;
+        for (int attempt = 0; attempt < 12; attempt++)
+        {
+            float angle = Random.Range(0, Mathf.PI * 2);
+            float distance = Random.Range(13f, 21f);
+            float x = Mathf.Clamp(origin.x + Mathf.Cos(angle) * distance, -37, 37);
+            float z = Mathf.Clamp(origin.z + Mathf.Sin(angle) * distance, -37, 37);
+            float y = Mathf.Clamp(origin.y + Random.Range(-1.5f, 1.5f), LagoonWorld.Bed(x, z) + 1.2f, -1.1f);
+            var candidate = new Vector3(x, y, z);
+            if ((candidate - origin).sqrMagnitude < 12 * 12 || IsNearCameraView(candidate)) continue;
+            if (!LagoonWorld.CanFit(candidate, Vector3.forward, prey.spawnScale)) continue;
+            Spawn(0, candidate);
+            return;
+        }
+    }
+
+    bool IsNearCameraView(Vector3 position)
+    {
+        Vector3 point = cam.WorldToViewportPoint(position);
+        return point.z > 0 && point.x >= -.15f && point.x <= 1.15f
+            && point.y >= -.15f && point.y <= 1.15f;
+    }
+
+    bool CanTargetPlayer(Animal animal) => rampage?.FreeSwim != true || animal.playerThreat > 0;
+
     void MoveSchool(float dt){
         bool protectedAtNursery = rampage?.Protected ?? (RaisesBrood && InShelter);
         foreach(Animal animal in school){
@@ -641,7 +692,7 @@ public sealed class Dive : MonoBehaviour {
                 if(LagoonWorld.CanFit(fish.position,rest*Vector3.forward,fish.localScale.x))fish.rotation=rest;
                 continue;
             }
-            animal.timer-=dt;animal.fear-=dt;
+            animal.timer-=dt;animal.fear-=dt;animal.playerThreat-=dt;
             animal.gut = Mathf.Max(0, animal.gut - dt * profile.digestionPerSecond);
             Vector3 toPlayer=hero.position-position;
             float playerDistance=toPlayer.magnitude;
@@ -658,7 +709,7 @@ public sealed class Dive : MonoBehaviour {
             float playerRange=hunter?8:profile.behaviour==Behaviour.Sentinel&&(animal.fear>0||!RaisesBrood)?5.5f:0;
             if(nurseryHunter&&firstGoal==FirstGoal.FindFood)playerRange=0;
             if(chasingCatch||nestRaid)playerRange=3.6f;
-            bool attacksPlayer=!protectedAtNursery&&!retreating&&(!isGuard||defending)
+            bool attacksPlayer=CanTargetPlayer(animal)&&!protectedAtNursery&&!retreating&&(!isGuard||defending)
                 &&playerDistance<playerRange&&!LagoonWorld.BlocksSight(position,hero.position);
             Animal opponent=Carnivore(profile)&&!isGuard&&!chasingCatch&&!nurseryHunter
                 ?FindOpponent(animal,position,attacksPlayer?playerDistance:float.PositiveInfinity):null;
@@ -938,17 +989,21 @@ public sealed class Dive : MonoBehaviour {
         Color speciesColor=gold?Mint:Amber;
         Text(x,top,cardWidth,26,"FISH UR FOOD",17,Mint,true);
         Text(x,top+32,cardWidth+60,67,"Choose your species",43,Pale,true);
-        float modeWidth = (cardWidth - 8) * .5f;
-        if (Action(new Rect(x, top + 98, modeWidth, 32), "Rampage", Mint, rampageSelected))
-            rampageSelected = true;
-        if (Action(new Rect(x + modeWidth + 8, top + 98, modeWidth, 32), "Nursery", Mint, !rampageSelected))
-            rampageSelected = false;
+        float modeWidth = (cardWidth - 16) / 3;
+        if (Action(new Rect(x, top + 98, modeWidth, 32), "Free Swim", Mint, selectedMode == DiveMode.FreeSwim))
+            selectedMode = DiveMode.FreeSwim;
+        if (Action(new Rect(x + modeWidth + 8, top + 98, modeWidth, 32), "Timed", Mint, selectedMode == DiveMode.Timed))
+            selectedMode = DiveMode.Timed;
+        if (Action(new Rect(x + (modeWidth + 8) * 2, top + 98, modeWidth, 32), "Nursery", Mint, selectedMode == DiveMode.Nursery))
+            selectedMode = DiveMode.Nursery;
         SpeciesCard(new Rect(x,top+144,cardWidth,79),PlayerSpecies.Clownfish,
-            rampageSelected ? "Forage for plankton" : "Forage for plankton and raise a brood",Mint);
+            selectedMode == DiveMode.Nursery ? "Forage for plankton and raise a brood" : "Forage for plankton",Mint);
         SpeciesCard(new Rect(x,top+231,cardWidth,79),PlayerSpecies.Grouper,"Hunt fish and challenge other predators",Amber);
         if(Action(new Rect(x,top+325,cardWidth,49),"Dive as "+species[(int)highlightedSpecies].displayName+"   ›",speciesColor,true))
             BeginHighlighted();
-        Text(x,top+384,cardWidth,24,rampageSelected ? "Reach stage 4 before the timer ends" : "↑  ↓   Select     •     Enter   Dive",14,SoftText);
+        string goal = selectedMode == DiveMode.FreeSwim ? "Explore and grow at your own pace"
+            : selectedMode == DiveMode.Timed ? "Reach stage 4 before the timer ends" : "↑  ↓   Select     •     Enter   Dive";
+        Text(x,top+384,cardWidth,24,goal,14,SoftText);
         if (Action(new Rect(x, top + 421, 108, 32), "Exit", Mint, false)) Application.Quit();
 
         Rect detail=new Rect(width-358,height-114,321,79);
@@ -1003,7 +1058,9 @@ public sealed class Dive : MonoBehaviour {
         string heading = paused ? "Paused" : rampage.Outcome == RampageRound.Result.Won ? "Stage 4 reached" : "Time's up";
         Text(x, y, 440, 31, PlayerName, 19, Mint, true);
         Text(x, y + 35, 520, 70, heading, 48, Pale, true);
-        Text(x, y + 114, 500, 32, $"{rampage.Score} pts  •  Stage {rampage.HighestStage}/4  •  {rampage.Deaths} deaths", 18, SoftText);
+        string summary = rampage.FreeSwim ? $"Free Swim  ·  Stage {rampage.Stage}"
+            : $"{rampage.Score} pts  •  Stage {rampage.HighestStage}/4  •  {rampage.Deaths} deaths";
+        Text(x, y + 114, 500, 32, summary, 18, SoftText);
         if (Action(new Rect(x, y + 172, 208, 44), paused ? "Resume dive" : "Play again", Mint, true))
         {
             if (paused) session.ResumeOrRetry();
@@ -1015,10 +1072,23 @@ public sealed class Dive : MonoBehaviour {
             session.ShowSpeciesPicker();
         }
         if (paused) Text(x, y + 287, 500, 28, "W / S Swim   Shift Sprint   LMB Bite   RMB Eat", 15, SoftText);
+        if (paused && rampage.FreeSwim && Action(new Rect(x, y + 327, 208, 38), "Exit game", Mint, false))
+            Application.Quit();
     }
 
     void DrawRampageHud(float width, float height)
     {
+        if (rampage.FreeSwim)
+        {
+            const float stageWidth = 106;
+            float stageX = width - stageWidth - 22;
+            Rounded(new Rect(stageX, 20, stageWidth, 33), DeepGlass, 9);
+            Text(stageX + 12, 20, stageWidth - 24, 33, $"Stage {level}", 17, Pale, true);
+            if (freshStartTime > 0)
+                Text(25, height - 68, 220, 23, "Starting over", 15, Pale, true);
+            return;
+        }
+
         const float size = 195;
         float x = width - size - 22;
         int seconds = Mathf.CeilToInt(rampage.Remaining);
