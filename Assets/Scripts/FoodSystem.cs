@@ -1,17 +1,18 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using Kind = SpeciesDefinition.Food;
 
-internal sealed class FoodSystem
+internal sealed class FoodSystem : IDisposable
 {
     internal sealed class Piece
     {
         internal readonly Transform Model;
         internal readonly Kind FoodKind;
-        internal readonly Transform Source;
+        internal readonly object Source;
         internal float Life = 65;
 
-        internal Piece(Transform model, Kind kind, Transform source)
+        internal Piece(Transform model, Kind kind, object source)
         {
             Model = model;
             FoodKind = kind;
@@ -24,29 +25,35 @@ internal sealed class FoodSystem
     readonly List<Piece> pieces = new List<Piece>();
     readonly Mesh fleshMesh;
     readonly Mesh planktonMesh;
-    readonly Material material;
+    readonly ModelPool models;
 
     internal int Count => pieces.Count;
+    internal int ModelCount => models.CountAll;
 
     internal FoodSystem(Mesh fleshMesh, Mesh planktonMesh, Material material)
     {
         this.fleshMesh = fleshMesh;
         this.planktonMesh = planktonMesh;
-        this.material = material;
+        models = new ModelPool(material, 96);
     }
 
     internal void Clear()
     {
-        foreach (Piece piece in pieces) Object.Destroy(piece.Model.gameObject);
+        foreach (Piece piece in pieces) models.Release(piece.Model);
         pieces.Clear();
     }
 
-    internal void Drop(Vector3 position, Kind kind, Transform source = null)
+    public void Dispose()
+    {
+        Clear();
+        models.Dispose();
+    }
+
+    internal void Drop(Vector3 position, Kind kind, object source = null)
     {
         bool plankton = kind == Kind.Plankton;
-        Transform model = LagoonWorld.Model(plankton ? "Zooplankton patch" : "Edible flesh",
-            plankton ? planktonMesh : fleshMesh, material).transform;
-        model.position = position;
+        Transform model = models.Rent(plankton ? "Zooplankton patch" : "Edible flesh",
+            plankton ? planktonMesh : fleshMesh, position);
         pieces.Add(new Piece(model, kind, source));
     }
 
@@ -60,7 +67,7 @@ internal sealed class FoodSystem
             if (piece.Life <= 0)
             {
                 pieces.RemoveAt(i);
-                Object.Destroy(piece.Model.gameObject);
+                models.Release(piece.Model);
                 continue;
             }
             if (piece.FoodKind == Kind.Plankton)
@@ -78,7 +85,7 @@ internal sealed class FoodSystem
 
     internal Piece FirstPlankton() => pieces.Find(piece => piece.FoodKind == Kind.Plankton);
 
-    internal bool HasPieceFrom(Transform source) =>
+    internal bool HasPieceFrom(object source) =>
         pieces.Exists(piece => ReferenceEquals(piece.Source, source));
 
     internal Piece FindNear(Transform fish, SpeciesDefinition profile)
@@ -114,10 +121,10 @@ internal sealed class FoodSystem
         if (LagoonWorld.BlocksSight(fish.position, mouth) || !CanReachPiece(fish, mouth, piece, 1.15f, out _))
             return false;
 
-        // Unity destroys the model at frame end. Remove the piece before granting food.
+        // Only the active piece is claimable, even if its model has already been reused.
         pieces.RemoveAt(index);
         gut += PortionAmount;
-        Object.Destroy(piece.Model.gameObject);
+        models.Release(piece.Model);
         return true;
     }
 
@@ -135,10 +142,10 @@ internal sealed class FoodSystem
         return BiteResolver.TryGetBiteContact(consumer, consumerProfile, mouth, mouth, prey, preyProfile, out distanceSquared, out _);
     }
 
-    internal bool TryTear(Transform carcass, ref int portions, Vector3 position)
+    internal bool TryTear(Transform carcass, object source, ref int portions, Vector3 position)
     {
         if (portions <= 0) return false;
-        Drop(position, Kind.Flesh, carcass);
+        Drop(position, Kind.Flesh, source);
         RemovePortion(carcass, ref portions);
         return true;
     }
