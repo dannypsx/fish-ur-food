@@ -210,7 +210,111 @@ public sealed class LagoonWorld {
         Place(kit[1],reefMaterial,parent,13.2f,19.4f,2.6f,1.68f,random);
         Place(kit[0],reefMaterial,parent,12.3f,19.6f,2.2f,3.08f,random);
         Place(kit[3],coralMaterials[0],parent,12.5f,19.1f,1.32f,4.2f,random);
+        BuildReefLandmarks(parent,reefMaterial,coralMaterials);
         BuildReefGlow(formations);
+    }
+
+    static void BuildReefLandmarks(Transform parent, Material rockMaterial, Material[] coralMaterials)
+    {
+        var random = new System.Random(5561);
+        // Cliffs frame the sandy hunting corridor. Their bases stay outside the first-meal route.
+        AddLimestoneRidge(parent, rockMaterial, new Vector2(-9.6f,-1.2f), new Vector2(2.6f,3.3f), 4.4f, -.74f, random);
+        AddLimestoneRidge(parent, rockMaterial, new Vector2(-12.2f,3.1f), new Vector2(3.4f,2.9f), 5.4f, .48f, random);
+        AddLimestoneRidge(parent, rockMaterial, new Vector2(9.4f,4.2f), new Vector2(2.8f,3.6f), 5.0f, -.55f, random);
+        AddLimestoneRidge(parent, rockMaterial, new Vector2(13.8f,8.5f), new Vector2(3.9f,2.8f), 6.1f, .77f, random);
+        AddLimestoneRidge(parent, rockMaterial, new Vector2(-16.4f,17.1f), new Vector2(3.7f,3.3f), 7.6f, .33f, random);
+        AddLimestoneRidge(parent, rockMaterial, new Vector2(9.6f,24.6f), new Vector2(3.4f,4.6f), 8.2f, -.79f, random);
+        AddLimestoneRidge(parent, rockMaterial, new Vector2(2.0f,32.4f), new Vector2(3.7f,3.1f), 7.0f, .66f, random);
+
+        var fanSites = new[]
+        {
+            new Vector3(-5.9f,.12f,-7.2f), new Vector3(5.6f,.09f,-7.7f),
+            new Vector3(-7.8f,.12f,-2.3f), new Vector3(7.2f,.18f,-1.9f),
+            new Vector3(7.6f,.38f,3.9f), new Vector3(-8.6f,.17f,5.2f),
+            new Vector3(-10.4f,.31f,9.7f), new Vector3(10.4f,.24f,11.6f),
+            new Vector3(-14.0f,.28f,16.2f), new Vector3(8.2f,.23f,21.9f)
+        };
+        for (int i = 0; i < fanSites.Length; i++)
+        {
+            Vector3 site = fanSites[i];
+            site.y += Bed(site.x,site.z);
+            GameObject fan = Model("Branching sea fan",MakeSeaFan(Range(random,.85f,1.7f),random),
+                coralMaterials[(i * 2 + 3) % coralMaterials.Length],parent);
+            fan.transform.localPosition = site;
+            fan.transform.localRotation = Quaternion.Euler(0,Range(random,-53,53),Range(random,-13,13));
+            AddReefCollider(fan);
+        }
+    }
+
+    static void AddLimestoneRidge(Transform parent, Material material, Vector2 site, Vector2 radius, float height,
+        float lean, System.Random random)
+    {
+        var rock = new ReefMesh();
+        const int rings = 12, sides = 20;
+        float[] profile = { .91f, 1, .82f, .90f, .72f, .77f, .59f, .72f, .62f, .63f, .44f, .28f };
+        float[] ribs = new float[sides];
+        for (int side = 0; side < sides; side++) ribs[side] = Range(random,.71f,1.27f);
+        float phase = Range(random,0,Mathf.PI * 2);
+        Color baseColor = Tint("435057"), warm = Tint("9A8C78"), pale = Tint("A9B5A7");
+        for (int ring = 0; ring < rings; ring++)
+        {
+            float t = ring / (float)(rings - 1);
+            Color stratum = Color.Lerp(baseColor,ring % 3 == 1 ? warm : pale,.27f + .62f * t);
+            for (int side = 0; side < sides; side++)
+            {
+                float angle = side * Mathf.PI * 2 / sides;
+                float outline = profile[ring] * ribs[side] * (1 + .13f * Mathf.Sin(angle * 3 + phase + ring * .82f));
+                float x = Mathf.Cos(angle) * outline * radius.x + lean * t;
+                float z = Mathf.Sin(angle) * outline * radius.y + Mathf.Sin(phase) * t * .66f;
+                float y = t * height + Mathf.Sin(angle + phase) * Mathf.Sin(t * 2) * .45f;
+                rock.Vertex(new Vector3(x,y,z),stratum * Range(random,.86f,1.09f));
+                if (ring > 0)
+                {
+                    int next = (side + 1) % sides;
+                    rock.Quad((ring-1)*sides+side,ring*sides+side,ring*sides+next,(ring-1)*sides+next);
+                }
+            }
+        }
+        int crown = rock.Vertex(new Vector3(lean,height+.16f,Mathf.Sin(phase)*.66f),pale);
+        for (int side = 0; side < sides; side++)
+            rock.Tri((rings-1)*sides+side,crown,(rings-1)*sides+(side+1)%sides);
+
+        GameObject ridge = Model("Layered Andaman limestone",rock.Finish("Layered limestone"),material,parent);
+        ridge.transform.localPosition = new Vector3(site.x,Bed(site.x,site.y)-.47f,site.y);
+        ridge.transform.localRotation = Quaternion.Euler(0,Range(random,-38,38),0);
+        AddReefCollider(ridge);
+    }
+
+    static Mesh MakeSeaFan(float size, System.Random random)
+    {
+        var fan = new ReefMesh();
+        Color rootTint = Tint("684055"), tipTint = Tint("FDC4A0");
+        Vector3 root = Vector3.zero, fork = new Vector3(.07f,.31f,0)*size;
+        fan.Limb(root,fork,size*.075f,size*.047f,rootTint,tipTint,7);
+        for (int branch = -3; branch <= 3; branch++)
+        {
+            float spread = branch / 3f;
+            Vector3 elbow = fork + new Vector3(spread*.42f,.30f,Range(random,-.15f,.15f))*size;
+            Vector3 end = fork + new Vector3(spread*.83f,.87f-.30f*Mathf.Abs(spread),Range(random,-.17f,.17f))*size;
+            fan.Limb(fork,elbow,size*.041f,size*.025f,rootTint,tipTint,6);
+            fan.Limb(elbow,end,size*.025f,size*.010f,rootTint,tipTint,6);
+            for (int twig = 1; twig <= 4; twig++)
+            {
+                Vector3 joint = Vector3.Lerp(elbow,end,twig*.19f);
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    Vector3 tip = joint + new Vector3(side*(.20f-twig*.024f),.22f-twig*.021f,Range(random,-.06f,.08f))*size;
+                    fan.Limb(joint,tip,size*.014f,size*.004f,rootTint,tipTint,5);
+                }
+            }
+        }
+        return fan.Finish("Sea fan branches");
+    }
+
+    static void AddReefCollider(GameObject solid)
+    {
+        solid.layer = ReefLayer;
+        solid.AddComponent<MeshCollider>().sharedMesh = solid.GetComponent<MeshFilter>().sharedMesh;
     }
 
     static void BuildReefGlow(Vector2[] formations){
@@ -248,8 +352,7 @@ public sealed class LagoonWorld {
             }else{
                 var filter=renderer.GetComponent<MeshFilter>();
                 if(!filter||!filter.sharedMesh)continue;
-                renderer.gameObject.layer=ReefLayer;
-                renderer.gameObject.AddComponent<MeshCollider>().sharedMesh=filter.sharedMesh;
+                AddReefCollider(renderer.gameObject);
             }
         }
     }
@@ -265,20 +368,6 @@ public sealed class LagoonWorld {
         }
         Model("Refracted water surface",surface.Finish("Nursery water surface"),new Material(Resources.Load<Shader>("WaterSurface")));
 
-        var shafts=new ReefMesh();
-        var random=new System.Random(393);
-        Vector3 acrossSun = Vector3.Cross(Vector3.up,ReefSunDirection).normalized;
-        for(int i=0;i<66;i++){
-            var top=i<23?new Vector3(Range(random,-17,5),.88f,Range(random,-17,12)):
-                new Vector3(Range(random,-37,37),.88f,Range(random,-37,37));
-            var bottom = top - ReefSunDirection * Range(random,12,20);
-            Vector3 width = acrossSun * Range(random,.26f,1.38f);
-            Color strength = Color.white * Range(random,.55f,1f);
-            int left=shafts.Vertex(top-width,Color.black),mid=shafts.Vertex(top,strength),right=shafts.Vertex(top+width,Color.black);
-            int lo=shafts.Vertex(bottom-width*1.8f,Color.black),center=shafts.Vertex(bottom,strength),hi=shafts.Vertex(bottom+width*1.8f,Color.black);
-            shafts.Quad(left,mid,center,lo);shafts.Quad(mid,right,hi,center);
-        }
-        Model("Filtered sunlight",shafts.Finish("Light shafts"),new Material(Resources.Load<Shader>("SunColumns")));
     }
 
     static void AddMarineSnow(){

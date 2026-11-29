@@ -368,8 +368,7 @@ public sealed partial class Dive : MonoBehaviour {
         if(!bite.Active&&Input.GetMouseButton(1)&&cooldown<=0)Eat();
         if (rampage != null)
         {
-            if (FreeSwimClownfish && firstMealComplete && !returnedToShelter && InShelter)
-                returnedToShelter = true;
+            UpdateShelterVisit();
             return;
         }
         UpdateFirstGoal();
@@ -377,6 +376,12 @@ public sealed partial class Dive : MonoBehaviour {
         else if(RaisesBrood)UpdateBrood(dt,Input.GetKeyDown(KeyCode.F));
         else UpdateDen(dt);
     }
+    void UpdateShelterVisit()
+    {
+        if (FreeSwimClownfish && firstMealComplete && !returnedToShelter && InShelter)
+            returnedToShelter = true;
+    }
+
     void AdvanceDigestion(float dt,bool sprint){
         float rate = rampage?.DigestionRate ?? PlayerProfile.digestionPerSecond;
         float digest=Mathf.Min(gut,dt*rate*(sprint?.5f:1));

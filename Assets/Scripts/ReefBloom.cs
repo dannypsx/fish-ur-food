@@ -3,6 +3,9 @@ using UnityEngine;
 [RequireComponent(typeof(Camera))]
 public sealed class ReefBloom : MonoBehaviour {
     Material material;
+    Camera view;
+
+    void Awake() => view = GetComponent<Camera>();
 
     void OnRenderImage(RenderTexture source, RenderTexture destination) {
         if (!material) {
@@ -31,6 +34,11 @@ public sealed class ReefBloom : MonoBehaviour {
             material.SetVector("_BlurAxis",new Vector4(0,1,0,0));
             Graphics.Blit(softened,highlights,material,1);
             material.SetTexture("_ReefBloomTex",highlights);
+            float vertical = Mathf.Tan(view.fieldOfView * Mathf.Deg2Rad * .5f);
+            material.SetVector("_ReefViewRight", transform.right * (vertical * view.aspect));
+            material.SetVector("_ReefViewUp", transform.up * vertical);
+            material.SetVector("_ReefViewForward", transform.forward);
+            material.SetVector("_ReefViewPosition", transform.position);
             Graphics.Blit(source,destination,material,2);
         } finally {
             RenderTexture.ReleaseTemporary(softened);
