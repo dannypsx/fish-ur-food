@@ -9,6 +9,7 @@ class UCameraComponent;
 class UCapsuleComponent;
 class UStaticMeshComponent;
 class USpringArmComponent;
+class AStaticMeshActor;
 
 UCLASS()
 class NURSERYPREVIEW_API ANurserySwimmer : public APawn
@@ -49,4 +50,17 @@ public:
 protected:
     virtual void BeginPlay() override;
     virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
+    virtual void Tick(float DeltaSeconds) override;
+
+private:
+    struct FReefFish
+    {
+        TWeakObjectPtr<AStaticMeshActor> Actor;
+        FVector Home;
+        FVector Heading;
+        float Phase;
+        int32 School;
+    };
+    TArray<FReefFish> ReefFish;
+    void AdvanceSchool(float DeltaSeconds, const FVector* Player);
 };

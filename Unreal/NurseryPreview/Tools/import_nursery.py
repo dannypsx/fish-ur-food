@@ -94,7 +94,7 @@ def surface(name, color, roughness):
     return finish(material)
 
 
-def wave_normal(material, code, animated=False):
+def uv_pattern(material, property_name, code, animated=False):
     output = EDITOR.create_material_expression(material, unreal.MaterialExpressionCustom)
     output.set_editor_property("code", code)
     output.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
@@ -111,31 +111,35 @@ def wave_normal(material, code, animated=False):
         node = EDITOR.create_material_expression(material, kind)
         if not EDITOR.connect_material_expressions(node, "", output, name):
             raise RuntimeError(f"Could not connect wave input {name}")
-    if not EDITOR.connect_material_property(output, "", unreal.MaterialProperty.MP_NORMAL):
-        raise RuntimeError(f"Could not connect normal on {material.get_name()}")
+    if not EDITOR.connect_material_property(output, "", property_name):
+        raise RuntimeError(f"Could not connect {property_name} on {material.get_name()}")
+
+
+def wave_normal(material, code, animated=False):
+    uv_pattern(material, unreal.MaterialProperty.MP_NORMAL, code, animated)
 
 
 def water_surface():
-    package = f"{MATERIALS}/M_NurseryWater"
+    package = f"{MATERIALS}/M_NurseryWaterReef"
     if ASSETS.does_asset_exist(package):
         return ASSETS.load_asset(package)
-    material = new_material("M_NurseryWater")
+    material = new_material("M_NurseryWaterReef")
     material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_SINGLE_LAYER_WATER)
     material.set_editor_property("two_sided", True)
-    wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.065)
-    wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_OPACITY, r=.18)
+    wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.083)
+    wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_OPACITY, r=.13)
     wave_normal(material, """
-        float phaseA = dot(UV, float2(154, 79)) - PhaseTime * 1.6;
-        float phaseB = dot(UV, float2(-103, 184)) + PhaseTime * 1.2;
-        float phaseC = dot(UV, float2(241, -101)) - PhaseTime * 2.2;
+        float phaseA = dot(UV, float2(253, 141)) - PhaseTime * 1.6;
+        float phaseB = dot(UV, float2(-157, 313)) + PhaseTime * 1.2;
+        float phaseC = dot(UV, float2(391, -165)) - PhaseTime * 2.2;
         return normalize(float3(.14*cos(phaseA) - .09*cos(phaseB) + .04*cos(phaseC),
                                 .07*cos(phaseA) + .13*cos(phaseB) - .03*cos(phaseC), 1));
     """, animated=True)
     output = EDITOR.create_material_expression(material, unreal.MaterialExpressionSingleLayerWaterMaterialOutput)
     inputs = {
-        "Scattering Coefficients": (.00025, .0012, .0024),
-        "Absorption Coefficients": (.0062, .0023, .0013),
-        "Color Scale Behind Water": (.62, .92, 1.0),
+        "Scattering Coefficients": (.00022, .00115, .0022),
+        "Absorption Coefficients": (.0068, .0022, .0011),
+        "Color Scale Behind Water": (.57, .84, .94),
     }
     for input_name, rgb in inputs.items():
         expression = EDITOR.create_material_expression(material, unreal.MaterialExpressionConstant3Vector)
@@ -166,8 +170,8 @@ def fish_surface(label, normal, roughness):
 
 def main():
     fish = import_static(FISH / "amphiprion_ocellaris.fbx", "/Game/Imported/Fish", nanite=False)
-    import_static(REEF / "LimestoneBoulder.fbx", "/Game/Imported/Reef", nanite=True)
-    import_static(REEF / "Staghorn.fbx", "/Game/Imported/Reef", nanite=True)
+    for name in ("LimestoneBoulder", "LimestoneShelf", "Staghorn", "PlateCoral", "TubeSponges", "Seagrass", "Kelp"):
+        import_static(REEF / f"{name}.fbx", "/Game/Imported/Reef", nanite=True)
 
     materials = {
         "skin": fish_surface("Skin", True, .31),
@@ -183,14 +187,40 @@ def main():
         fish.set_material(index, materials[matches[0]])
     ASSETS.save_loaded_asset(fish)
 
-    sand = surface("M_NurserySand", (.38, .32, .21), .81)
+    sand = surface("M_NurseryReefSand", (.34, .265, .17), .84)
     wave_normal(sand, """
-        float phase = dot(UV, float2(206, 351)) + sin(UV.x * 33) * 2.2;
-        return normalize(float3(.05*cos(phase), .13*cos(phase), 1));
+        float phase = dot(UV, float2(1039, 1330)) + sin(UV.x * 115) * 3.2;
+        float micro = dot(UV, float2(4896,-4192)) + cos(UV.y * 971);
+        return normalize(float3(.063*cos(phase)+.022*cos(micro), .14*cos(phase)-.015*cos(micro), 1));
     """)
+    uv_pattern(sand, unreal.MaterialProperty.MP_BASE_COLOR, """
+        float dark = sin(UV.x * 79 + sin(UV.y * 193)) * cos(UV.y * 112);
+        float ripple = sin(dot(UV,float2(1039,1330)) + sin(UV.x * 115)*3.2);
+        float2 cell = floor(UV*2910);
+        float speck = frac(sin(dot(cell,float2(81.34,29.17)))*18939.4);
+        float3 sandTint = lerp(float3(.21,.17,.107),float3(.42,.34,.227),.5+.32*dark);
+        return sandTint * (.87+.10*ripple+.13*speck);
+    """)
+    uv_pattern(sand, unreal.MaterialProperty.MP_EMISSIVE_COLOR, """
+        float2 P = UV*122;
+        float2 R = sin(float2(dot(P,float2(2.1,.6)),dot(P,float2(-.65,2.2)))
+                         + sin(P.yx*1.4+PhaseTime*.47)*1.45);
+        float web = pow(saturate(1-abs(R.x+R.y)*1.85),4);
+        float fade = 1-smoothstep(.54,.85,UV.x);
+        return float3(.039,.085,.108)*web*fade;
+    """, animated=True)
     finish(sand)
-    surface("M_NurseryCoralWarm", (.59, .095, .055), .52)
-    surface("M_NurseryCoralViolet", (.30, .08, .48), .52)
+    surface("M_NurseryCoralWarm", (.71, .145, .076), .48)
+    surface("M_NurseryCoralViolet", (.29, .084, .49), .50)
+    surface("M_NurseryCoralAqua", (.065, .47, .55), .48)
+    surface("M_NurseryKelp", (.095, .31, .090), .56)
+    limestone = surface("M_NurseryLimestone", (.27, .30, .27), .87)
+    wave_normal(limestone, """
+        float strata = UV.y * 120 + sin(UV.x * 28) * 2.4;
+        float fracture = UV.x * 242 + cos(UV.y * 143);
+        return normalize(float3(.16*cos(fracture), .20*cos(strata)+.06*cos(fracture), 1));
+    """)
+    finish(limestone)
     water_surface()
     unreal.log("NURSERY_ASSETS_READY")
 
