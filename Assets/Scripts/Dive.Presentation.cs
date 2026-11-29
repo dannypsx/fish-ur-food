@@ -104,6 +104,20 @@ public sealed partial class Dive
         Rounded(new Rect(x-2,y-2,4,4),color,2);
     }
 
+    bool TryProjectFirstMeal(Vector3 location, out Vector3 point)
+    {
+        point = cam.WorldToViewportPoint(location);
+        return point.z > 0 && point.x >= .04f && point.x <= .96f && point.y >= .08f && point.y <= .92f
+            && !LagoonWorld.BlocksSight(cam.transform.position, location);
+    }
+
+    void DrawFirstMealMarker(Vector3 point, float width, float height)
+    {
+        float x = point.x * width, y = (1 - point.y) * height - 18;
+        Framed(new Rect(x - 7, y - 7, 14, 14), DeepGlass, Mint, 7);
+        Rounded(new Rect(x - 1, y + 7, 2, 5), Mint, 1);
+    }
+
     static readonly Color DeepGlass = new Color(.025f, .055f, .071f, .96f);
     static readonly Color Pale = new Color(.93f, .97f, .98f);
     static readonly Color SoftText = new Color(.63f, .77f, .80f);
@@ -300,16 +314,14 @@ public sealed partial class Dive
         Vital(x + 240, y + 6, "Growth", growth, nestUnderThreat ? Amber : GrowthColor);
     }
 
-    bool TryFindFirstMealFocus(out Vector3 focus, out Animal target)
+    bool TryFindFirstMealFocus(out Vector3 marker, out Animal target)
     {
-        focus = default;
+        marker = default;
         target = null;
         if (RaisesBrood)
         {
             Morsel patch = food.FindGuidePlankton(hero.position, 8);
-            if (patch == null) return false;
-            focus = patch.Model.position;
-            return true;
+            return patch != null && TryProjectFirstMeal(patch.Model.position, out marker);
         }
 
         float best = 8 * 8;
@@ -318,9 +330,10 @@ public sealed partial class Dive
             if (fish.Dead || fish.profile != juvenileChromis) continue;
             Vector3 point = fish.model.position;
             float distance = (point - hero.position).sqrMagnitude;
-            if (distance >= best || LagoonWorld.BlocksSight(hero.position, point)) continue;
+            if (distance >= best || LagoonWorld.BlocksSight(hero.position, point)
+                || !TryProjectFirstMeal(point, out Vector3 projected)) continue;
             target = fish;
-            focus = point;
+            marker = projected;
             best = distance;
         }
         return target != null;
@@ -331,12 +344,12 @@ public sealed partial class Dive
         if (firstMealFeedback > 0) return "First meal";
         if (firstMealComplete || firstMealHintTime <= 0 || freshStartTime > 0 || bite.Active) return null;
         if (nearFood != null || wholePrey != null)
-            return FoodSystem.CanStore(gut, SelectedMealAmount) ? "RMB   Eat" : "Stomach full";
-        if (RaisesBrood) return "Find a plankton patch";
-        if (target == null) return "Look for small chromis";
+            return FoodSystem.CanStore(gut, SelectedMealAmount) ? "Right click   Eat" : "Stomach full";
+        if (RaisesBrood) return "W   Swim toward plankton";
+        if (target == null) return "Mouse   Look for small chromis";
         Vector3 mouth = BiteResolver.Mouth(hero, PlayerProfile);
         return BiteResolver.TryGetBiteContact(hero, PlayerProfile, mouth, mouth, target.model, target.profile, out _, out _)
-            ? "LMB   Bite" : "Swim close behind a small chromis";
+            ? "Left click   Bite" : "W   Swim toward the marked fish";
     }
 
     void DrawFirstMeal(float height, Animal target)
@@ -353,14 +366,18 @@ public sealed partial class Dive
         if(!bite.Active&&(nearFood!=null||wholePrey!=null)){
             Vector3 mealPosition=nearFood!=null?nearFood.Model.position:wholePrey.model.position;
             Color mealColor=FoodSystem.CanStore(gut, SelectedMealAmount)?Mint:SoftText;
-            DrawObjectiveMarker(mealPosition,width,height,mealColor);
+            if (rampage?.FreeSwim == true && !firstMealComplete && firstMealHintTime > 0 &&
+                TryProjectFirstMeal(mealPosition, out Vector3 mealMarker))
+                DrawFirstMealMarker(mealMarker, width, height);
+            else
+                DrawObjectiveMarker(mealPosition, width, height, mealColor);
             return;
         }
         if (rampage?.FreeSwim == true)
         {
             if (!firstMealComplete && firstMealHintTime > 0 && !bite.Active &&
-                TryFindFirstMealFocus(out Vector3 focus, out guideTarget))
-                DrawObjectiveMarker(focus, width, height, Mint);
+                TryFindFirstMealFocus(out Vector3 marker, out guideTarget))
+                DrawFirstMealMarker(marker, width, height);
             return;
         }
         if (rampage != null && !RaisesBrood) return;
