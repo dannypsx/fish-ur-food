@@ -10,6 +10,7 @@ internal sealed class NurseryAiBenchmark : MonoBehaviour
     const int FishCount = 80;
     const int WarmupFrames = 180;
     const int CaptureFrames = 900;
+    const int DiagnosticFrames = 180;
     string destination;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -46,37 +47,46 @@ internal sealed class NurseryAiBenchmark : MonoBehaviour
         dive.PrepareAiBenchmark(FishCount);
         for (int frame = 0; frame < WarmupFrames; frame++) yield return null;
 
+        // Keep binary trace I/O outside the timed sample. The trace still uses the same live run.
+        var timings = new double[CaptureFrames];
+        int lastStep = dive.BenchmarkStep;
+        for (int frame = 0; frame < timings.Length; frame++)
+        {
+            yield return null;
+            if (dive.BenchmarkFishCount != FishCount || dive.BenchmarkStep != lastStep + 1)
+            {
+                Debug.LogError($"Nursery AI sample {frame + 1} expected {FishCount} fish and step {lastStep + 1}, " +
+                    $"but got {dive.BenchmarkFishCount} fish and step {dive.BenchmarkStep}.");
+                Application.Quit(2);
+                yield break;
+            }
+            lastStep = dive.BenchmarkStep;
+            timings[frame] = dive.BenchmarkStepMilliseconds;
+        }
+
         Profiler.maxUsedMemory = 32 * 1024 * 1024;
         Profiler.logFile = Path.Combine(destination, "NurseryAI.raw");
         Profiler.enableBinaryLog = true;
         Profiler.enabled = true;
         try
         {
-            using var output = new StreamWriter(Path.Combine(destination, "NurseryAI.csv"));
-            output.WriteLine("sample,calls,cpu_ms");
-            int lastStep = dive.BenchmarkStep;
-            for (int frame = 1; frame <= CaptureFrames; frame++)
-            {
-                yield return null;
-                if (dive.BenchmarkFishCount != FishCount || dive.BenchmarkStep != lastStep + 1)
-                {
-                    Debug.LogError($"Nursery AI sample {frame} expected {FishCount} fish and step {lastStep + 1}, " +
-                        $"but got {dive.BenchmarkFishCount} fish and step {dive.BenchmarkStep}.");
-                    Application.Quit(2);
-                    yield break;
-                }
-                lastStep = dive.BenchmarkStep;
-                output.WriteLine(FormattableString.Invariant($"{frame},1,{dive.BenchmarkStepMilliseconds:F6}"));
-            }
-
-            Debug.Log($"Nursery AI benchmark recorded {CaptureFrames} frames with {FishCount} fish " +
-                $"at {Screen.width}x{Screen.height} on {SystemInfo.processorType} and {SystemInfo.graphicsDeviceName}.");
+            for (int frame = 0; frame < DiagnosticFrames; frame++) yield return null;
         }
         finally
         {
             Profiler.enabled = false;
             Profiler.logFile = "";
         }
+
+        using (var output = new StreamWriter(Path.Combine(destination, "NurseryAI.csv")))
+        {
+            output.WriteLine("sample,calls,cpu_ms");
+            for (int i = 0; i < timings.Length; i++)
+                output.WriteLine(FormattableString.Invariant($"{i + 1},1,{timings[i]:F6}"));
+        }
+        Debug.Log($"Nursery AI benchmark recorded {timings.Length} frames with {FishCount} fish " +
+            $"at {Screen.width}x{Screen.height}, using {SystemInfo.graphicsDeviceType}, " +
+            $"on {SystemInfo.processorType} and {SystemInfo.graphicsDeviceName}.");
         Application.Quit();
     }
 }

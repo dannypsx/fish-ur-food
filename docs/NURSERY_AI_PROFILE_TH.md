@@ -1,5 +1,26 @@
 # C13 · ผลวัด CPU ของ AI ใน Nursery
 
+## ผลหลังรวม C14 และลดการตรวจชน
+
+ระบบ AI รวมกับพูลจาก main ที่คอมมิต 5686da7 แล้ว เทสต์ Unity ผ่าน 19 เคส รวมการนำโมเดลกลับมาใช้กับปลาตัวใหม่ การเอาปลาตัวเก่าออกจากตาราง และการชนแนวหินข้ามช่องตาราง บิลด์ Windows ผ่านการตรวจโหลดฉากด้วย Direct3D 11
+
+จาก trace 1080p ก่อนปรับ เฟรม AI ที่ช้าที่สุดในช่วงบันทึกใช้ 7.74 ms โดย 6.85 ms อยู่ในการกวาดตรวจชน CapsuleCast ระบบจึงจำผลการตรวจกล่องน้ำต่อช่องไว้ระหว่างอัปเดตฝูงหนึ่งเฟรม ข้ามการกวาดได้เมื่อทั้งตัวปลาและเส้นทางอยู่ในกล่องที่ตรวจแล้วว่าโล่ง ส่วนใกล้หินและการขยับพ้นกล่องยังใช้การตรวจชนเดิม
+
+trace ที่ 1080p ก่อนปรับเรียก CapsuleCast เฉลี่ย 83.60 ครั้งต่อเฟรม หลังปรับวัดได้ 45.03 และ 47.59 ครั้งต่อเฟรมในสองรอบ
+
+วัด AI 80 ตัวในฉาก Nursery บนเครื่องเดิม วอร์ม 180 เฟรมและเก็บเวลาบน main thread 900 เฟรมต่อรอบ จากนั้นจึงบันทึก Unity Profiler อีก 180 เฟรม ผลช่วงจับเวลามีดังนี้
+
+| เงื่อนไข | เฟรม | เฉลี่ย (ms) | P95 (ms) | สูงสุด (ms) | เฟรมตั้งแต่ 4 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1080p ก่อนลดการตรวจชน | 900 | 1.703 | 6.095 | 30.962 | 86 |
+| 1080p หลังลดการตรวจชน | 1,800 | 0.908 | 1.515 | 6.983 | 1 |
+| ปิดกราฟิกก่อนลดการตรวจชน | 2,700 | 0.854 | 1.745 | 8.165 | 6 |
+| ปิดกราฟิกหลังลดการตรวจชน | 1,800 | 0.990 | 1.897 | 9.034 | 31 |
+
+ผล 1080p ดีขึ้นในรอบที่วัด ส่วนรอบปิดกราฟิกล่าสุดยังมีเฟรมตั้งแต่ 4 ms เพิ่มขึ้น เกณฑ์ต่ำกว่า 4 ms ทุกเฟรมจึงยังเปิดอยู่
+
+## ประวัติผลวัดก่อนรวม C14
+
 การวัดใช้ marker `FishUrFood.SchoolAI` บน main thread จับตั้งแต่ต้นจนจบการอัปเดตฝูง รวมการค้นหาเป้าหมาย การว่าย การชน การกัดของ AI และการจัดการซาก รายการนี้อยู่นอกเวลาเรนเดอร์และระบบผู้เล่น
 
 ทดสอบ Windows Development Build จาก Unity `6000.3.0f1` แบบปิดกราฟิกบน Intel Core i5-13450HX และตั้งเป้า 60 เฟรมต่อวินาที ใช้ฝูง Nursery 68 ตัวแล้วเพิ่มตามตำแหน่งเดิมทุกครั้งอีก 12 ตัว รวมเป็น 80 ตัว ให้ฝูงและปลาผู้เล่นมี HP สูงขึ้นเฉพาะตอนวัดเพื่อให้จำนวนปลาคงที่ และให้ผู้เล่นอยู่ที่จุดเริ่มรอบปลากะรัง วอร์ม 180 เฟรมแล้วเก็บ 900 เฟรม
@@ -21,10 +42,11 @@
 
 ## ทำซ้ำในเครื่องทีม
 
-ใน Unity ใช้เมนู **FISH UR FOOD → Build AI Benchmark** แล้วเปิด PowerShell ที่รากโปรเจกต์
+ใน Unity ใช้เมนู **FISH UR FOOD → Build AI Benchmark** แล้วเปิด PowerShell ที่รากโปรเจกต์ ใช้โฟลเดอร์ผลคนละชื่อสำหรับแต่ละรอบ
 
 ```powershell
-.\Build\AiBenchmark\FishUrFood.exe -batchmode -nographics -nursery-ai-benchmark "$PWD\Logs\AiBenchmark"
+.\Build\AiBenchmark\FishUrFood.exe -batchmode -force-d3d11 -screen-fullscreen 0 -screen-width 1920 -screen-height 1080 -nursery-ai-benchmark "$PWD\Logs\AiD3D11"
+.\Build\AiBenchmark\FishUrFood.exe -batchmode -nographics -nursery-ai-benchmark "$PWD\Logs\AiHeadless"
 ```
 
-ไฟล์ `NurseryAI.csv` เก็บเวลาต่อเฟรมด้วย Stopwatch ในช่วงเดียวกับ marker เปิด `NurseryAI.raw` ด้วยปุ่ม Load ในหน้าต่าง Profiler แล้วค้น marker `FishUrFood.SchoolAI` ใน CPU Usage [Unity Profiler binary log](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Profiling.Profiler-logFile.html)
+ไฟล์ `NurseryAI.csv` เก็บเวลาจาก Stopwatch เฉพาะช่วงที่ยังไม่ได้เขียน trace เปิด `NurseryAI.raw` ใน Unity Profiler เพื่อดูช่วงตรวจสอบตามหลัง โดยค้น `FishUrFood.SchoolAI`, `FishUrFood.FishAI.Swim` และ `Physics.CapsuleCast` ใน CPU Usage [Unity Profiler binary log](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Profiling.Profiler-logFile.html)

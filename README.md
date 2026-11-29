@@ -1,10 +1,10 @@
 # FISH UR FOOD
 โปรเจกต์ Unity สำหรับ Windows PC · ผู้เล่นคนเดียว · Built-in Render Pipeline
 
-อ่าน [ข้อตกลงการทำงานของทีม](CONTRIBUTING.md) ก่อนเริ่มแก้โปรเจกต์ และดู [สเปกระบบอันดามัน](ANDAMAN_GAME_DESIGN_TH.md) สำหรับแผนพัฒนาเกม
+อ่าน [ข้อตกลงการทำงานของทีม](CONTRIBUTING.md) ก่อนเริ่มแก้โปรเจกต์ ใช้ [แผนพัฒนาสำหรับทีมและ Milestones](docs/DEVELOPMENT_ROADMAP_TH.md) เพื่อจัดลำดับงาน และใช้ [สเปกอันดามัน](ANDAMAN_GAME_DESIGN_TH.md) เป็นข้อมูลฉาก สายพันธุ์ และโหมดชีวิต
 
 ## เปิดเล่นครั้งแรก
-1. โคลนรีโปหรือแตก ZIP แล้วเลือกโฟลเดอร์โปรเจกต์ที่มี Assets, Packages และ ProjectSettings
+1. ตั้งค่า Git LFS ด้วย `git lfs install` ก่อนโคลนรีโป ใช้ `git lfs pull` หลังสลับ branch หรือถ้าไฟล์โมเดลยังเป็น pointer แล้วเลือกโฟลเดอร์ที่มี Assets, Packages และ ProjectSettings
 2. เปิด Unity Hub เลือก Installs และติดตั้ง Unity 6.3 LTS รุ่น 6000.3.x หาก Hub ถามให้อัปเกรดจาก 6000.3.0f1 ไปแพตช์ใหม่ในสายเดียวกันให้เลือกเปิดด้วยรุ่นที่ติดตั้ง
 3. ใน Projects เลือก Add project from disk แล้วเลือกโฟลเดอร์โปรเจกต์ รอให้ Editor นำเข้าไฟล์เสร็จ
 4. ดับเบิลคลิก Assets/Scenes/Nursery.unity แล้วกด Play เลือก Ocellaris clownfish หรือ Peacock grouper ในหน้าต่าง Game แล้วกด Dive ฉากแนวปะการังและโมเดลสร้างตอนเริ่มเล่น
@@ -26,7 +26,7 @@
 เปิด `ArtSource/NurseryReef.blend` ใน Blender เพื่อแก้หินปูน ปะการัง ฟองน้ำ หญ้าทะเล และเคลป์ ชุดที่ Unity ใช้อยู่ใน `Assets/Resources/ReefKit` เมื่อต้องการแทนโมเดล ให้ส่งออกเฉพาะวัตถุที่เลือกเป็น FBX ด้วยชื่อไฟล์เดิม ตั้งแกนขึ้นเป็น Y และเก็บ vertex colors ไว้ วางวัตถุที่จุดกำเนิดก่อนส่งออก เพราะไฟล์ Blender จัดวางโมเดลแยกกันเพื่อให้เลือกแก้ได้ง่าย
 
 `LagoonWorld.cs` จัดตำแหน่งแนวหินและสร้างพื้นทะเล `ReefEnvironment.shader` สร้างลายทรายและแสงหักเหที่ตกบนพื้น `WaterSurface.shader` ควบคุมผิวน้ำเมื่อมองจากด้านล่าง `ReefOptics.cginc` ควบคุมการลดทอนสีและความคมชัดตามระยะใต้น้ำ `ReefMesh.cs` ยังสร้างโมเดลปลาที่ใช้ในเดโมและ `Dive.cs` ควบคุมเกมกับ HUD
-ดู Design_TH.md สำหรับเป้าหมายทั้งเกมและระบบที่วางแผนไว้ ฉบับนี้เน้นรอบล่า–กิน–โตและเล่นออฟไลน์
+สเปกต้นแบบเดิมอยู่ใน [Design_TH.md](Design_TH.md) ส่วนขั้นตอนใน README นี้อ้างอิงเดโม Nursery ปัจจุบัน
 
 ## เช็กรอบแรกใน Editor
 

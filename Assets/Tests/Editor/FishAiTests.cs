@@ -75,6 +75,32 @@ public sealed class FishAiTests
     }
 
     [Test]
+    public void ClearWaterShortcutFallsBackForNearbyReefAndForLongSweeps()
+    {
+        var clearance = new ReefClearance();
+        var start = new Vector3(3.2f, -1.5f, -12.5f);
+        Vector3 shortMove = start + Vector3.right * 1.1f;
+        Assert.That(clearance.IsClear(start, shortMove, 1), Is.True);
+        Assert.That(LagoonWorld.Swim(start, shortMove, Vector3.right, 1, clearance),
+            Is.EqualTo(LagoonWorld.Swim(start, shortMove, Vector3.right, 1)));
+        Assert.That(clearance.IsClear(start, start + Vector3.right * 8, 1), Is.False);
+        Assert.That(clearance.IsClear(start, shortMove, 6), Is.False);
+
+        var wall = Fixture("Reef across a cell boundary");
+        wall.layer = 8;
+        wall.transform.position = start + Vector3.right * 1.3f;
+        wall.AddComponent<BoxCollider>().size = new Vector3(.1f, 2, 2);
+        Physics.SyncTransforms();
+        clearance.BeginFrame();
+
+        Assert.That(clearance.IsClear(start, shortMove, 1), Is.False);
+        Vector3 blocked = LagoonWorld.Swim(start, shortMove, Vector3.right, 1, clearance);
+        Assert.That(blocked, Is.EqualTo(LagoonWorld.Swim(start, shortMove, Vector3.right, 1)));
+        Assert.That(blocked.x, Is.LessThan(shortMove.x));
+        Assert.That(LagoonWorld.CanFit(blocked, Vector3.right, 1), Is.True);
+    }
+
+    [Test]
     public void DamageAndDeathUpdateOnlyTheStruckFish()
     {
         FishAI hunter = Spawn("Grouper", Vector3.zero, 0);

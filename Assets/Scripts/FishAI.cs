@@ -1,7 +1,9 @@
 using UnityEngine;
+using Unity.Profiling;
 
 internal sealed class FishAI
 {
+    static readonly ProfilerMarker SwimMarker = new ProfilerMarker("FishUrFood.FishAI.Swim");
     const float AttackWindup = .24f;
 
     internal readonly Transform model;
@@ -15,7 +17,8 @@ internal sealed class FishAI
     internal bool aimingAtPlayer;
     internal Vector3 recoil;
 
-    internal bool Dead => hp <= 0;
+    bool retired;
+    internal bool Dead => retired || hp <= 0;
 
     internal FishAI(Transform model, SpeciesDefinition profile, int spawnOrder, float phase)
     {
@@ -43,7 +46,7 @@ internal sealed class FishAI
         gut = Mathf.Max(0, gut - dt * profile.digestionPerSecond);
     }
 
-    internal void Sink(float dt, Vector3 recoilOffset)
+    internal void Sink(float dt, Vector3 recoilOffset, ReefClearance clearance)
     {
         carcassLife -= dt;
         if (carcassLife <= 0)
@@ -55,34 +58,36 @@ internal sealed class FishAI
         Vector3 position = model.position;
         Vector3 desired = position + recoilOffset + Vector3.down * (.25f * dt);
         float scale = model.localScale.x;
-        model.position = LagoonWorld.Swim(position, desired, model.forward, scale);
+        model.position = LagoonWorld.Swim(position, desired, model.forward, scale, clearance);
         Quaternion rest = Quaternion.Slerp(model.rotation, Quaternion.Euler(0, model.eulerAngles.y, 83), dt * 3);
-        TryTurn(model.position, rest, scale);
+        TryTurn(model.position, rest, scale, clearance);
     }
 
-    internal void Swim(Vector3 direction, float speed, float dt, Vector3 recoilOffset)
+    internal void Swim(Vector3 direction, float speed, float dt, Vector3 recoilOffset, ReefClearance clearance)
     {
+        using var measurement = SwimMarker.Auto();
         Vector3 position = model.position;
         float scale = model.localScale.x;
         if (direction.sqrMagnitude > .001f)
         {
             Quaternion turn = Quaternion.RotateTowards(model.rotation, Quaternion.LookRotation(direction), dt * profile.npcTurnSpeed);
-            TryTurn(position, turn, scale);
+            TryTurn(position, turn, scale, clearance);
         }
 
         Vector3 forward = model.forward;
-        Vector3 moved = LagoonWorld.Swim(position, position + recoilOffset + forward * (speed * dt), forward, scale);
+        Vector3 moved = LagoonWorld.Swim(position, position + recoilOffset + forward * (speed * dt), forward, scale, clearance);
         if ((moved - position).sqrMagnitude < .09f * speed * speed * dt * dt)
         {
             Vector3 flank = (model.right * (Mathf.Sin(phase) > 0 ? 1 : -1) + Vector3.up * .55f).normalized;
-            moved = LagoonWorld.Swim(position, position + flank * (speed * .8f * dt), forward, scale);
+            moved = LagoonWorld.Swim(position, position + flank * (speed * .8f * dt), forward, scale, clearance);
         }
         model.position = moved;
     }
 
-    void TryTurn(Vector3 position, Quaternion facing, float scale)
+    void TryTurn(Vector3 position, Quaternion facing, float scale, ReefClearance clearance)
     {
-        if (LagoonWorld.CanFit(position, facing * Vector3.forward, scale)) model.rotation = facing;
+        if (clearance.IsClear(position, position, scale) || LagoonWorld.CanFit(position, facing * Vector3.forward, scale))
+            model.rotation = facing;
     }
 
     internal bool ApplyDamage(int damage)
@@ -93,6 +98,13 @@ internal sealed class FishAI
         CancelAttack();
         carcassLife = 85;
         return true;
+    }
+
+    internal void Retire()
+    {
+        retired = true;
+        portions = 0;
+        CancelAttack();
     }
 
     internal void CancelAttack()

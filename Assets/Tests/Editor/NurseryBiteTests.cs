@@ -187,7 +187,7 @@ public sealed class NurseryBiteTests
             Assert.That(Read(dive, "damageTime"), Is.EqualTo(0f), "Tearing a corpse does not report damage.");
         }
 
-        Assert.That(food.HasPieceFrom(prey), Is.True, "Objective still sees pieces after the carcass is removed.");
+        Assert.That(food.HasPieceFrom(chromis), Is.True, "Objective still sees pieces after the carcass is removed.");
         Assert.That(school.Contains(chromis), Is.False);
         bite.Recover(1);
         Call(dive, "TryStartBite", true);
