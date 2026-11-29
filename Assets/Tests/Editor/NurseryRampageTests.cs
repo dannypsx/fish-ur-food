@@ -220,6 +220,69 @@ public sealed class NurseryRampageTests
         yield return new ExitPlayMode();
     }
 
+    [UnityTest]
+    public IEnumerator FreeSwimClownfishCanReturnToShelterWithoutChangingTimedMode()
+    {
+        yield return new EnterPlayMode();
+        Dive dive = Object.FindFirstObjectByType<Dive>();
+        Assert.That(dive, Is.Not.Null);
+        yield return null;
+
+        Call(dive, "BeginHighlighted");
+        var hero = (Transform)Read(dive, "hero");
+        var session = (GameSession)Read(dive, "session");
+        var school = (IList)Read(dive, "school");
+        Vector3 shelter = (Vector3)Property(dive, "PrimaryShelter");
+        Assert.That(LagoonWorld.CanFit(shelter, Vector3.forward, hero.localScale.x), Is.True);
+
+        hero.position = shelter + Vector3.up * 2.5f;
+        Assert.That(Property(dive, "ProtectedFromPredators"), Is.False);
+        object[] guide = { Vector3.zero, false };
+        Assert.That(CallWithResult(dive, "TryGetShelterGuide", guide), Is.False, "No optional guide before a meal.");
+        Write(dive, "firstMealComplete", true);
+        Assert.That(CallWithResult(dive, "TryGetShelterGuide", guide), Is.True);
+        Assert.That(guide[0], Is.EqualTo(shelter));
+        Assert.That(guide[1], Is.False);
+
+        object predator = school[school.Count - 1];
+        while (school.Count > 1) Call(dive, "Remove", school[0]);
+        var hunter = (Transform)Read(predator, "model");
+        var predatorProfile = (SpeciesDefinition)Read(predator, "profile");
+        var playerProfile = (SpeciesDefinition)Property(dive, "PlayerProfile");
+        hunter.SetPositionAndRotation(hero.position - predatorProfile.mouthOffset * hunter.localScale.x, Quaternion.identity);
+        Vector3 mouth = BiteResolver.Mouth(hunter, predatorProfile);
+        Assert.That(BiteResolver.TryGetBiteContact(hunter, predatorProfile, mouth, mouth, hero, playerProfile, out _, out _), Is.True);
+        Assert.That(CallWithResult(dive, "CanTargetPlayer", predator), Is.False);
+        Write(predator, "playerThreat", 3f);
+        Call(dive, "MoveSchool", 0f);
+        Assert.That(CallWithResult(dive, "TryGetShelterGuide", guide), Is.True);
+        Assert.That(guide[1], Is.True);
+        Write(predator, "windup", .01f);
+        Write(predator, "aimingAtPlayer", true);
+        Call(dive, "AdvancePredatorBite", predator, true, null, false, .02f);
+        Assert.That((float)Read(dive, "health"), Is.LessThan(playerProfile.playerHealth));
+
+        hero.position = shelter;
+        Assert.That(Property(dive, "ProtectedFromPredators"), Is.True);
+        float healthBeforeCover = (float)Read(dive, "health");
+        Write(predator, "windup", .01f);
+        Call(dive, "MoveSchool", .02f);
+        Assert.That(Read(dive, "health"), Is.EqualTo(healthBeforeCover));
+        yield return null;
+        hero.position = shelter + Vector3.up * 2.5f;
+        Assert.That(CallWithResult(dive, "TryGetShelterGuide", guide), Is.False, "A safe return completes the optional guide.");
+
+        session.ShowSpeciesPicker();
+        Type diveMode = typeof(Dive).GetNestedType("DiveMode", BindingFlags.NonPublic);
+        Write(dive, "selectedMode", Enum.Parse(diveMode, "Timed"));
+        Call(dive, "BeginHighlighted");
+        hero.position = (Vector3)Property(dive, "PrimaryShelter");
+        Assert.That(Property(dive, "ProtectedFromPredators"), Is.False);
+        Assert.That(CallWithResult(dive, "TryGetShelterGuide", guide), Is.False);
+
+        yield return new ExitPlayMode();
+    }
+
     static object CallWithResult(object owner, string name, params object[] args) =>
         owner.GetType().GetMethod(name, Members).Invoke(owner, args);
 
