@@ -268,7 +268,8 @@ public sealed class NurseryRampageTests
         Write(predator, "windup", .01f);
         Call(dive, "MoveSchool", .02f);
         Assert.That(Read(dive, "health"), Is.EqualTo(healthBeforeCover));
-        yield return null;
+        Call(dive, "UpdateShelterVisit");
+        Assert.That(Read(dive, "returnedToShelter"), Is.True);
         hero.position = shelter + Vector3.up * 2.5f;
         Assert.That(CallWithResult(dive, "TryGetShelterGuide", guide), Is.False, "A safe return completes the optional guide.");
 
