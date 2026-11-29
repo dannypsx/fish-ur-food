@@ -9,8 +9,8 @@ public sealed class ReefMesh {
     readonly List<Vector2> weights=new List<Vector2>();
     readonly List<Vector2> jawWeights=new List<Vector2>();
     readonly List<int> faces=new List<int>();
-    public int Vertex(Vector3 p,Color c,float swing=0,float gloss=0,float jaw=0){
-        points.Add(p); colors.Add(c); weights.Add(new Vector2(swing,gloss)); jawWeights.Add(new Vector2(jaw,0)); return points.Count-1;
+    public int Vertex(Vector3 p,Color c,float swing=0,float gloss=0,float jaw=0,float pattern=0){
+        points.Add(p); colors.Add(c); weights.Add(new Vector2(swing,gloss)); jawWeights.Add(new Vector2(jaw,pattern)); return points.Count-1;
     }
     public void Tri(int a,int b,int c){faces.Add(a);faces.Add(b);faces.Add(c);}
     public void Quad(int a,int b,int c,int d){Tri(a,b,c);Tri(a,c,d);}
@@ -34,8 +34,8 @@ public sealed class ReefMesh {
     public static Mesh Fish(int kind){
         var m=new ReefMesh(); const int rings=25,sides=28,lipRings=4;
         int[,] lowerLip=new int[lipRings,2];
-        Color back=Hex(new[]{"246B79","164967","703627","304C60"}[kind]);
-        Color side=Hex(new[]{"9EE0CD","ECB34F","ED8062","89ABB6"}[kind]);
+        Color back=Hex(new[]{"246B79","164967","703627","793A32"}[kind]);
+        Color side=Hex(new[]{"9EE0CD","ECB34F","ED8062","DC8062"}[kind]);
         float depth=new[]{.24f,.43f,.46f,.28f}[kind];
         for(int j=0;j<=rings;j++){float t=j/(float)rings;
             float rad=Mathf.Max(.014f,Mathf.Pow(Mathf.Sin(Mathf.PI*t),.68f)*Mathf.Lerp(1.38f,.70f,t));
@@ -46,7 +46,7 @@ public sealed class ReefMesh {
                 c=Color.Lerp(c,back,stripe*(kind==1?.58f:.27f)*Mathf.Sin(t*Mathf.PI));
                 if(Mathf.Abs(y-.06f)<.10f)c=Color.Lerp(c,Hex("E7DCA4"),.42f);
                 float jaw=k>sides/2?Mathf.SmoothStep(1,0,j/(float)lipRings):0;
-                m.Vertex(new Vector3(Mathf.Cos(a)*rad*.23f,y*rad*depth,1-2*t),c,t*t*t*.22f,1,jaw);
+                m.Vertex(new Vector3(Mathf.Cos(a)*rad*.23f,y*rad*depth,1-2*t),c,t*t*t*.22f,1,jaw,kind==3?1:0);
             }}
         for(int j=0;j<lipRings;j++){
             float jaw=Mathf.SmoothStep(1,0,j/(float)lipRings);

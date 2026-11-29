@@ -88,21 +88,8 @@ Shader "Abyssborne/Lagoon Textured" {
                 tangentNormal.xy*=_BumpScale;
                 float3 normal=normalize(tangentNormal.x*i.tangent+tangentNormal.y*i.bitangent+tangentNormal.z*i.normal)*side;
                 float3 view=normalize(_WorldSpaceCameraPos-i.world);
-                float3 light=normalize(_ReefSunDirection);
-                float shade=SHADOW_ATTENUATION(i);
-                float depth=max(0,1-i.world.y);
-                float daylight=exp(-depth*.052)*shade;
-                float2 p=(i.world.xz+depth*light.xz/light.y)*1.28;
-                float time=_Time.y*.42;
-                float net=sin(p.x*2.1+sin(p.y*1.5+time))+sin(p.y*2.5+cos(p.x*.9-time));
-                float caustic=pow(saturate(1-abs(net)*2.2),4)*saturate(normal.y+.15);
-                float rim=pow(1-saturate(dot(normal,view)),3);
-                float3 halfVector=normalize(light+view);
-                float specular=pow(saturate(dot(normal,halfVector)),34)*_Gloss;
                 float3 albedo=tex2D(_MainTex,i.uv).rgb*_Color.rgb;
-                float3 rgb=albedo*(float3(.33,.45,.57)+saturate(dot(normal,light))*daylight*float3(1.01,1.06,1.06));
-                rgb+=daylight*(caustic*float3(.18,.29,.31)+specular*float3(.55,.63,.67));
-                rgb+=rim*_Gloss*float3(.04,.12,.18);
+                float3 rgb=ReefFishLighting(albedo,normal,view,i.world,_Gloss,SHADOW_ATTENUATION(i));
                 return float4(ThroughWater(rgb,i.world),1);
             }
             ENDCG
