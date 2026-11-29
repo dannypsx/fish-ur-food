@@ -85,6 +85,22 @@ internal sealed class FoodSystem : IDisposable
 
     internal Piece FirstPlankton() => pieces.Find(piece => piece.FoodKind == Kind.Plankton);
 
+    internal Piece FindGuidePlankton(Vector3 position, float range)
+    {
+        Piece closest = null;
+        float best = range * range;
+        foreach (Piece piece in pieces)
+        {
+            if (piece.FoodKind != Kind.Plankton) continue;
+            Vector3 target = piece.Model.position;
+            float distance = (target - position).sqrMagnitude;
+            if (distance >= best || LagoonWorld.BlocksSight(position, target)) continue;
+            best = distance;
+            closest = piece;
+        }
+        return closest;
+    }
+
     internal bool HasPieceFrom(object source) =>
         pieces.Exists(piece => ReferenceEquals(piece.Source, source));
 
