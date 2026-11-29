@@ -33,6 +33,31 @@ namespace
         return LoadObject<UStaticMesh>(nullptr, Fallback);
     }
 
+    FVector MeshSize(const UStaticMesh* Mesh)
+    {
+        return Mesh->GetBounds().BoxExtent * 2;
+    }
+
+    double ScaleToLength(const UStaticMesh* Mesh, double Length)
+    {
+        const FVector Size = MeshSize(Mesh);
+        return Length / FMath::Max(.01, FMath::Max(Size.X, Size.Y));
+    }
+
+    FVector ScaleToSize(const UStaticMesh* Mesh, const FVector& Size)
+    {
+        const FVector Bounds = MeshSize(Mesh);
+        return FVector(Size.X / FMath::Max(.01, Bounds.X),
+                       Size.Y / FMath::Max(.01, Bounds.Y),
+                       Size.Z / FMath::Max(.01, Bounds.Z));
+    }
+
+    double FishYaw(const UStaticMesh* Mesh)
+    {
+        const FVector Size = MeshSize(Mesh);
+        return Size.Y > Size.X ? -90 : 180;
+    }
+
     AStaticMeshActor* PlaceMesh(UWorld* World, UStaticMesh* Mesh, const FVector& Location,
         const FVector& Scale, const FRotator& Rotation = FRotator::ZeroRotator, bool bSolid = true)
     {
@@ -83,8 +108,8 @@ void ANurserySwimmer::BeginPlay()
     Super::BeginPlay();
     UStaticMesh* Imported = LoadObject<UStaticMesh>(nullptr, ClownfishPath);
     Fish->SetStaticMesh(Imported ? Imported : FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere")));
-    Fish->SetRelativeScale3D(Imported ? FVector(.72) : FVector(.76,.29,.46));
-    Fish->SetRelativeRotation(Imported ? FRotator(0,90,0) : FRotator::ZeroRotator);
+    Fish->SetRelativeScale3D(Imported ? FVector(ScaleToLength(Imported, 136)) : FVector(.76,.29,.46));
+    Fish->SetRelativeRotation(Imported ? FRotator(0,FishYaw(Imported),0) : FRotator::ZeroRotator);
 }
 
 void ANurserySwimmer::SetupPlayerInputComponent(UInputComponent* Input)
@@ -117,7 +142,7 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     AddActorWorldOffset(Move, true);
     SetActorRotation(FRotator(0,Aim.Yaw,0));
     FRotator FishPose = Fish->GetRelativeRotation();
-    FishPose.Pitch = FMath::Clamp(FRotator::NormalizeAxis(Aim.Pitch), -55.f, 55.f);
+    FishPose.Pitch = -FMath::Clamp(FRotator::NormalizeAxis(Aim.Pitch), -55.f, 55.f);
     Fish->SetRelativeRotation(FishPose);
     const float Depth = FMath::GetMappedRangeValueClamped(FVector2D(310,-700), FVector2D(0,1), Position.Z);
     Camera->PostProcessSettings.ColorGain = FVector4(1.-Depth*.23, 1.-Depth*.06, 1.+Depth*.13, 1.);
@@ -161,9 +186,9 @@ void ANurseryPreviewMode::BeginPlay()
     UStaticMesh* Coral = FindMesh(TEXT("/Game/Imported/Reef/Staghorn.Staghorn"),
         TEXT("/Engine/BasicShapes/Cone.Cone"));
 
-    AStaticMeshActor* Sand = PlaceMesh(World, Cube, FVector(-750,0,-220), FVector(30,24,1));
+    AStaticMeshActor* Sand = PlaceMesh(World, Cube, FVector(-1925,0,-220), FVector(53.5,122,1));
     ApplyMaterial(Sand, TEXT("/Game/Imported/Materials/M_NurserySand.M_NurserySand"));
-    AStaticMeshActor* Drop = PlaceMesh(World, Cube, FVector(2300,0,-850), FVector(31,24,1));
+    AStaticMeshActor* Drop = PlaceMesh(World, Cube, FVector(2250,0,-850), FVector(125,125,1));
     ApplyMaterial(Drop, TEXT("/Game/Imported/Materials/M_NurserySand.M_NurserySand"));
 
     for (int32 Index = 0; Index < 10; ++Index)
@@ -172,8 +197,10 @@ void ANurseryPreviewMode::BeginPlay()
         const float Side = Index % 2 ? -1.f : 1.f;
         const float Y = Side * (345.f + (Index % 3) * 70.f);
         const float Bed = X < 750 ? -170 : -800;
-        PlaceMesh(World, Rock, FVector(X,Y,Bed+75), FVector(2.1,1.6,2.5+Index*.21), FRotator(0,Index*31,0));
-        AStaticMeshActor* Fan = PlaceMesh(World, Coral, FVector(X-65,Y-Side*100,Bed+18), FVector(.75,.75,1.05),
+        const FVector RockScale = ScaleToSize(Rock, FVector(220,170,280+Index*19));
+        const FVector CoralScale = ScaleToSize(Coral, FVector(106,82,128));
+        PlaceMesh(World, Rock, FVector(X,Y,Bed+75), RockScale, FRotator(0,Index*31,0));
+        AStaticMeshActor* Fan = PlaceMesh(World, Coral, FVector(X-65,Y-Side*116,Bed+6), CoralScale,
             FRotator(0,Index*48,0));
         ApplyMaterial(Fan, Index%2 ? TEXT("/Game/Imported/Materials/M_NurseryCoralWarm.M_NurseryCoralWarm")
                                  : TEXT("/Game/Imported/Materials/M_NurseryCoralViolet.M_NurseryCoralViolet"));
@@ -183,7 +210,8 @@ void ANurseryPreviewMode::BeginPlay()
     for (int32 Index = 0; Index < 8; ++Index)
     {
         FVector Point(-375 + (Index / 4)*100, (Index % 4 - 1.5f)*84, 0 + (Index % 3)*31);
-        AStaticMeshActor* Target = PlaceMesh(World, Prey, Point, FVector(.34), FRotator(0,90,0), false);
+        AStaticMeshActor* Target = PlaceMesh(World, Prey, Point, FVector(ScaleToLength(Prey, 42)),
+            FRotator(0,FishYaw(Prey) + 18 * (Index % 3),0), false);
         Target->Tags.Add(PreyTag);
         UStaticMeshComponent* Query = Target->GetStaticMeshComponent();
         Query->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
@@ -192,7 +220,7 @@ void ANurseryPreviewMode::BeginPlay()
     }
 
     AStaticMeshActor* Water = PlaceMesh(World, FindMesh(TEXT("/Engine/BasicShapes/Plane.Plane")),
-        FVector(680,0,380), FVector(60,50,1), FRotator(180,0,0), false);
+        FVector(680,0,380), FVector(140,135,1), FRotator(180,0,0), false);
     Water->GetStaticMeshComponent()->SetCastShadow(false);
     ApplyMaterial(Water, TEXT("/Game/Imported/Materials/M_NurseryWater.M_NurseryWater"));
 
@@ -210,7 +238,7 @@ void ANurseryPreviewMode::BeginPlay()
 
     AExponentialHeightFog* FogActor = World->SpawnActor<AExponentialHeightFog>(FVector(0,0,380), FRotator::ZeroRotator);
     UExponentialHeightFogComponent* Fog = FogActor->GetComponent();
-    Fog->SetFogDensity(.045f);
+    Fog->SetFogDensity(.066f);
     Fog->SetFogHeightFalloff(.075f);
     Fog->SetFogInscatteringColor(FLinearColor(.013f,.122f,.191f));
     Fog->SetVolumetricFog(true);

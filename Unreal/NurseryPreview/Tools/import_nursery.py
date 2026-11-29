@@ -94,6 +94,27 @@ def surface(name, color, roughness):
     return finish(material)
 
 
+def wave_normal(material, code, animated=False):
+    output = EDITOR.create_material_expression(material, unreal.MaterialExpressionCustom)
+    output.set_editor_property("code", code)
+    output.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    sources = {"UV": unreal.MaterialExpressionTextureCoordinate}
+    if animated:
+        sources["PhaseTime"] = unreal.MaterialExpressionTime
+    inputs = []
+    for name in sources:
+        entry = unreal.CustomInput()
+        entry.set_editor_property("input_name", name)
+        inputs.append(entry)
+    output.set_editor_property("inputs", inputs)
+    for name, kind in sources.items():
+        node = EDITOR.create_material_expression(material, kind)
+        if not EDITOR.connect_material_expressions(node, "", output, name):
+            raise RuntimeError(f"Could not connect wave input {name}")
+    if not EDITOR.connect_material_property(output, "", unreal.MaterialProperty.MP_NORMAL):
+        raise RuntimeError(f"Could not connect normal on {material.get_name()}")
+
+
 def water_surface():
     material = new_material("M_NurseryWater")
     EDITOR.delete_all_material_expressions(material)
@@ -101,6 +122,13 @@ def water_surface():
     material.set_editor_property("two_sided", True)
     wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.065)
     wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_OPACITY, r=.18)
+    wave_normal(material, """
+        float phaseA = dot(UV, float2(154, 79)) - PhaseTime * 1.6;
+        float phaseB = dot(UV, float2(-103, 184)) + PhaseTime * 1.2;
+        float phaseC = dot(UV, float2(241, -101)) - PhaseTime * 2.2;
+        return normalize(float3(.14*cos(phaseA) - .09*cos(phaseB) + .04*cos(phaseC),
+                                .07*cos(phaseA) + .13*cos(phaseB) - .03*cos(phaseC), 1));
+    """, animated=True)
     output = EDITOR.create_material_expression(material, unreal.MaterialExpressionSingleLayerWaterMaterialOutput)
     inputs = {
         "Scattering Coefficients": (.00025, .0012, .0024),
@@ -153,7 +181,12 @@ def main():
         fish.set_material(index, materials[matches[0]])
     ASSETS.save_loaded_asset(fish)
 
-    surface("M_NurserySand", (.38, .32, .21), .81)
+    sand = surface("M_NurserySand", (.38, .32, .21), .81)
+    wave_normal(sand, """
+        float phase = dot(UV, float2(206, 351)) + sin(UV.x * 33) * 2.2;
+        return normalize(float3(.05*cos(phase), .13*cos(phase), 1));
+    """)
+    finish(sand)
     surface("M_NurseryCoralWarm", (.59, .095, .055), .52)
     surface("M_NurseryCoralViolet", (.30, .08, .48), .52)
     water_surface()
