@@ -21,25 +21,29 @@ public sealed class NurseryBiteTests
         fixtures.Clear();
     }
 
-    [TestCase(1.02f, .40f, .26f)]
-    [TestCase(.80f, .28f, .26f)]
-    public void DistantFishNeverProducesAContact(float playerScale, float preyScale, float bodyWidth)
+    [TestCase(1.02f, .40f, "Grouper", "Chromis")]
+    [TestCase(.80f, .28f, "Clownfish", "JuvenileChromis")]
+    public void DistantFishNeverProducesAContact(float playerScale, float preyScale, string playerSpecies, string preySpecies)
     {
         Transform player = MakeFish(new Vector3(0, -3.8f, -12), playerScale);
         Transform prey = MakeFish(new Vector3(25, -3, 20), preyScale);
-        Vector3 mouth = BiteResolver.Mouth(player);
+        SpeciesDefinition profile = SpeciesDefinition.LoadNursery(playerSpecies);
+        SpeciesDefinition target = SpeciesDefinition.LoadNursery(preySpecies);
+        Vector3 mouth = BiteResolver.Mouth(player, profile);
 
-        Assert.That(BiteResolver.TryGetBiteContact(player, mouth, mouth, prey, bodyWidth, out _, out _), Is.False);
+        Assert.That(BiteResolver.TryGetBiteContact(player, profile, mouth, mouth, prey, target, out _, out _), Is.False);
     }
 
     [Test]
     public void ReachableContactIsNearTheMouth()
     {
         Transform player = MakeFish(new Vector3(0, -3.8f, -12), 1.02f);
-        Vector3 mouth = BiteResolver.Mouth(player);
+        SpeciesDefinition profile = SpeciesDefinition.LoadNursery("Grouper");
+        SpeciesDefinition target = SpeciesDefinition.LoadNursery("Chromis");
+        Vector3 mouth = BiteResolver.Mouth(player, profile);
         Transform prey = MakeFish(mouth + Vector3.forward * .23f, .40f);
 
-        Assert.That(BiteResolver.TryGetBiteContact(player, mouth, mouth, prey, .26f, out _, out Vector3 contact), Is.True);
+        Assert.That(BiteResolver.TryGetBiteContact(player, profile, mouth, mouth, prey, target, out _, out Vector3 contact), Is.True);
         Assert.That(Vector3.Distance(mouth, contact), Is.LessThan(.25f));
     }
 
@@ -48,14 +52,16 @@ public sealed class NurseryBiteTests
     public void ReefBlocksBothSegmentsOfTheBite(float wallOffset)
     {
         Transform player = MakeFish(new Vector3(0, -3.8f, -12), 1.02f);
-        Vector3 mouth = BiteResolver.Mouth(player);
+        SpeciesDefinition profile = SpeciesDefinition.LoadNursery("Grouper");
+        SpeciesDefinition target = SpeciesDefinition.LoadNursery("Chromis");
+        Vector3 mouth = BiteResolver.Mouth(player, profile);
         Transform prey = MakeFish(player.position + Vector3.forward * 1.31f, .40f);
         var barrier = MakeFish(player.position + Vector3.forward * wallOffset, 1f).gameObject;
         barrier.layer = 8;
         barrier.AddComponent<BoxCollider>().size = new Vector3(1, 1, .02f);
         Physics.SyncTransforms();
 
-        Assert.That(BiteResolver.TryGetBiteContact(player, mouth, mouth, prey, .26f, out _, out _), Is.False);
+        Assert.That(BiteResolver.TryGetBiteContact(player, profile, mouth, mouth, prey, target, out _, out _), Is.False);
     }
 
     [UnityTest]
@@ -87,7 +93,7 @@ public sealed class NurseryBiteTests
         Assert.That(food.Count, Is.EqualTo(originalFoodCount));
 
         ((BiteResolver)Read(dive, "bite")).Recover(1);
-        prey.SetPositionAndRotation(BiteResolver.Mouth(hero) + Vector3.forward * .08f, hero.rotation);
+        prey.SetPositionAndRotation(BiteResolver.Mouth(hero, PlayerProfile(dive)) + Vector3.forward * .08f, hero.rotation);
         Call(dive, "TryStartBite", true);
         Call(dive, "UpdateBite", Frame);
         Call(dive, "UpdateBite", Frame);
@@ -158,7 +164,7 @@ public sealed class NurseryBiteTests
             ((Transform)Read(fish, "model")).position = new Vector3(25, -3, 20);
 
         hero.SetPositionAndRotation(new Vector3(0, -3.8f, -12), Quaternion.identity);
-        Vector3 mouth = BiteResolver.Mouth(hero);
+        Vector3 mouth = BiteResolver.Mouth(hero, PlayerProfile(dive));
         prey.SetPositionAndRotation(mouth + Vector3.forward * .08f, hero.rotation);
         for (int n = 0; n < 2; n++)
         {
@@ -193,8 +199,9 @@ public sealed class NurseryBiteTests
         Assert.That(piece, Is.Not.Null);
         rival.rotation = hero.rotation;
         rival.localScale = hero.localScale;
-        rival.position += piece.Model.position - BiteResolver.Mouth(rival);
-        Assert.That(food.FindNear(rival, BiteResolver.Mouth(rival), FoodSystem.Kind.Flesh), Is.SameAs(piece));
+        var rivalProfile = (SpeciesDefinition)Read(scavenger, "profile");
+        rival.position += piece.Model.position - BiteResolver.Mouth(rival, rivalProfile);
+        Assert.That(food.FindNear(rival, rivalProfile), Is.SameAs(piece));
         Write(dive, "gut", .50f);
         Call(dive, "Eat");
         Assert.That(Read(dive, "gut"), Is.EqualTo(.50f));
@@ -231,7 +238,7 @@ public sealed class NurseryBiteTests
             ((Transform)Read(fish, "model")).position = new Vector3(25, -3, 20);
         hero.SetPositionAndRotation(new Vector3(0, -3.8f, -12), Quaternion.identity);
         var prey = (Transform)Read(juvenile, "model");
-        prey.SetPositionAndRotation(BiteResolver.Mouth(hero) + Vector3.forward * .08f, hero.rotation);
+        prey.SetPositionAndRotation(BiteResolver.Mouth(hero, PlayerProfile(dive)) + Vector3.forward * .08f, hero.rotation);
 
         Call(dive, "SelectMeal");
         Call(dive, "Eat");
@@ -245,7 +252,7 @@ public sealed class NurseryBiteTests
         Call(dive, "SelectMeal");
         Call(dive, "Eat");
         Call(dive, "Eat");
-        Assert.That(Read(dive, "gut"), Is.EqualTo(FoodSystem.JuvenileAmount));
+        Assert.That(Read(dive, "gut"), Is.EqualTo(((SpeciesDefinition)Read(juvenile, "profile")).wholePreyNutrition));
         Assert.That(school.Contains(juvenile), Is.False);
 
         yield return new ExitPlayMode();
@@ -264,22 +271,22 @@ public sealed class NurseryBiteTests
         var hero = (Transform)Read(dive, "hero");
         var food = (FoodSystem)Read(dive, "food");
         food.Clear();
-        Vector3 spot = BiteResolver.Mouth(hero) + Vector3.up * .08f;
+        Vector3 spot = BiteResolver.Mouth(hero, PlayerProfile(dive)) + Vector3.up * .08f;
 
-        food.Drop(spot, FoodSystem.Kind.Flesh);
+        food.Drop(spot, SpeciesDefinition.Food.Flesh);
         Call(dive, "SelectMeal");
         Call(dive, "Eat");
         Assert.That(food.Count, Is.EqualTo(1));
         Assert.That(Read(dive, "gut"), Is.EqualTo(0f));
 
-        food.Drop(spot, FoodSystem.Kind.Plankton);
+        food.Drop(spot, SpeciesDefinition.Food.Plankton);
         Call(dive, "SelectMeal");
         Call(dive, "Eat");
         Assert.That(Read(dive, "gut"), Is.EqualTo(FoodSystem.PortionAmount));
         Assert.That(Read(dive, "firstGoal").ToString(), Is.EqualTo("ReturnToShelter"));
 
         Write(dive, "level", 2);
-        food.Drop(spot, FoodSystem.Kind.Plankton);
+        food.Drop(spot, SpeciesDefinition.Food.Plankton);
         Call(dive, "SelectMeal");
         Call(dive, "Eat");
         Assert.That(Read(dive, "provisions"), Is.EqualTo(1));
@@ -302,6 +309,9 @@ public sealed class NurseryBiteTests
         for (int frame = 0; frame < 12; frame++)
             Call(dive, "UpdateBite", Frame);
     }
+
+    static SpeciesDefinition PlayerProfile(Dive dive) =>
+        (SpeciesDefinition)typeof(Dive).GetProperty("PlayerProfile", InstanceMembers).GetValue(dive);
 
     static object Read(object owner, string field) =>
         owner.GetType().GetField(field, InstanceMembers).GetValue(owner);
