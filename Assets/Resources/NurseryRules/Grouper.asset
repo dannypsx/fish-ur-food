@@ -12,8 +12,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: a70d44b92dd549d8904d30b14651b26a, type: 3}
   m_Name: Grouper
   m_EditorClassIdentifier:
-  id: cephalopholis-argus
-  displayName: Peacock grouper
+  id: cephalopholis-miniata
+  displayName: Coral hind
   behaviour: 3
   prototypeMesh: 3
   diet: 1

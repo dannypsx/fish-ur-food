@@ -65,22 +65,25 @@ body, broad black fields or extra white patches.
 - **เตรียมขยับ** แยกตาและขากรรไกรล่าง ทำท่าว่ายประจำที่ด้วยครีบอกสลับเบา ๆ และท่าจิกอาหารเปิดปากสั้น ๆ ทดสอบตอนตัวโยกโดยให้แถบสีเคลื่อนตามหนังโดยไม่ยืดผิดรูป
 - **ตรวจภาพ** กล้องตามหลังต้องยังเห็นแถบโคนหางและขอบครีบสีเข้ม เปิดปากแล้วแถบหลังตาต้องอยู่ที่เดิม [Florida Museum](https://www.floridamuseum.ufl.edu/discover-fish/species-profiles/clown-anemonefish/)
 
-### 02 · ปลากะรังจุดฟ้า — Cephalopholis argus
+### 02 · ปลากะรังจุดฟ้า — Cephalopholis miniata
+
+ส่วนนี้เป็นบรีฟสั้นสำหรับทำภาพอ้างอิง ถ้าจะทำโมเดลใน Blender ให้ใช้ prompt ฉบับเต็มที่ [prompts/BLENDER_GROUPER_PROMPT.md](prompts/BLENDER_GROUPER_PROMPT.md)
 
 ```text
-Adult Cephalopholis argus, peacock hind reef grouper. Deep muscular torso,
-broad head, substantial cheek and gill cover, wide hinged mouth and rounded
-tail. Continuous dorsal silhouette with a low spiny front and softer rounded
-rear. Dark chocolate to umber skin with many small cyan-blue eyespots rimmed
-in dark pigment across the head and body, with faint pale bars toward the
-rear. Keep blue spots small and non-emissive. Add muted maroon fin accents and
-fine pale trim on selected rear fin margins. Preserve a wide adult grouper
-profile and a dark, believable mouth interior.
+Adult Cephalopholis miniata, coral hind reef grouper. Robust oblong body,
+large head, thick lips, large oblique mouth with the lower jaw slightly
+projecting, and a rounded tail. Continuous dorsal fin with a low notched
+spiny front and a taller rounded soft rear. Saturated orange-red to scarlet
+skin densely covered with small cyan-blue spots, each with a thin dark-blue
+ring, across the head, body, dorsal, anal and caudal fins, with thin blue fin
+margins. Plain orange-red pectoral and pelvic fins. Keep the spots small,
+crisp and non-emissive. Salmon-pink mouth interior with fine white needle
+teeth and visible gill arches.
 ```
 
 - **ขึ้นทรง** ให้หัวกว้างจากมุมบนและเห็นความหนาของริมฝีปากจากมุมเฉียง วาง loop รอบริมฝีปากและแก้ม ปั้นช่องปากและฟันตามภาพอ้างอิงสำหรับช็อตงับ วางจุดฟ้าให้เล็กและกระจายบนหัวกับลำตัว ความสว่างของจุดมาจากเม็ดสีและผิวสะท้อนแสง
 - **เตรียมขยับ** ทำท่ากลาง ปากเปิดเตรียมงับ ปิดงับ และคืนท่ากลาง ให้แก้มและฝาปิดเหงือกขยับตามจังหวะอ้าเล็กน้อย ตั้ง marker `Mouth` ที่แนวปากและทดสอบช่วงปากปิดกับคนทำระบบกัด
-- **ตรวจภาพ** ภาพมุมบนต้องเห็นหัวกว้าง ภาพฉากเงาต้องยังแยกปาก หาง และจุดเล็ก ๆ ได้ ทดลองงับจากกล้องเล่นจริงเพื่อตรวจริมฝีปาก ฟัน และเนื้อด้านในปากทะลุผ่านกัน [USGS](https://nas.er.usgs.gov/queries/factsheet.aspx?SpeciesID=964)
+- **ตรวจภาพ** ภาพมุมบนต้องเห็นหัวกว้าง ภาพฉากเงาต้องยังแยกปาก หาง และจุดเล็ก ๆ ได้ ทดลองงับจากกล้องเล่นจริงเพื่อตรวจริมฝีปาก ฟัน และเนื้อด้านในปากทะลุผ่านกัน [FishBase](https://www.fishbase.se/summary/Cephalopholis-miniata.html)
 
 ### 03 · ปลาขี้ตังเบ็ดลาย — Acanthurus triostegus
 
