@@ -63,13 +63,16 @@ public sealed partial class Dive : MonoBehaviour {
     DiveMode selectedMode;
     DiveMode activeMode = DiveMode.Nursery;
     float preyRefillTime, freshStartTime;
-    bool firstMealComplete;
+    bool firstMealComplete, returnedToShelter;
+    Vector3 freeSwimShelter;
+    Animal pursuingShelterThreat;
     float firstMealHintTime, firstMealFeedback;
     Mode mode => session.Current;
     enum PlayerSpecies{Clownfish=1,Grouper=3}
     PlayerSpecies playerSpecies=PlayerSpecies.Clownfish;
     PlayerSpecies highlightedSpecies=PlayerSpecies.Clownfish;
     bool RaisesBrood=>playerSpecies==PlayerSpecies.Clownfish;
+    bool FreeSwimClownfish => rampage?.FreeSwim == true && RaisesBrood;
     SpeciesDefinition PlayerProfile => species[(int)playerSpecies];
     string PlayerName => PlayerProfile.displayName;
     enum Nest{Empty,Eggs,Fry,Complete} Nest nest;
@@ -80,7 +83,10 @@ public sealed partial class Dive : MonoBehaviour {
     static readonly Vector3 OuterSchool=new Vector3(0,-3.3f,9f);
     const float ShelterRadius=1.65f;
     const float HatchDuration=14f, NestExposureLimit=5f, NestThreatRadius=4.2f;
-    bool InShelter=>NearNursery(NestPoint,ShelterRadius)||NearNursery(reserveNest,ShelterRadius);
+    Vector3 PrimaryShelter => FreeSwimClownfish ? freeSwimShelter : NestPoint;
+    bool InShelter => NearNursery(PrimaryShelter, ShelterRadius) || NearNursery(reserveNest, ShelterRadius);
+    bool ProtectedFromPredators => rampage?.Protected == true
+        || (rampage == null || FreeSwimClownfish) && RaisesBrood && InShelter;
     bool NearNursery(Vector3 site,float reach)=>(hero.position-site).sqrMagnitude<reach*reach
         &&!LagoonWorld.BlocksSight(hero.position,site);
     bool IsNestThreatened(Vector3 site)=>scavenger!=null&&!scavenger.Dead
@@ -189,7 +195,9 @@ public sealed partial class Dive : MonoBehaviour {
             : new RampageRound(rampageRules, RaisesBrood, activeMode == DiveMode.FreeSwim);
         preyRefillTime = rampageRules.preyRefillSeconds;
         freshStartTime = 0;
-        firstMealComplete = false;
+        firstMealComplete = returnedToShelter = false;
+        pursuingShelterThreat = null;
+        if (FreeSwimClownfish) freeSwimShelter = LagoonWorld.FindOpenWater(NestPoint, PlayerProfile.spawnScale);
         firstMealHintTime = 120;
         firstMealFeedback = 0;
         ResetPlayer();
@@ -351,7 +359,12 @@ public sealed partial class Dive : MonoBehaviour {
         UpdateFood(dt);
         SelectMeal();
         if(!bite.Active&&Input.GetMouseButton(1)&&cooldown<=0)Eat();
-        if (rampage != null) return;
+        if (rampage != null)
+        {
+            if (FreeSwimClownfish && firstMealComplete && !returnedToShelter && InShelter)
+                returnedToShelter = true;
+            return;
+        }
         UpdateFirstGoal();
         if(health<=0)session.EndRound(false);
         else if(RaisesBrood)UpdateBrood(dt,Input.GetKeyDown(KeyCode.F));
@@ -705,7 +718,9 @@ public sealed partial class Dive : MonoBehaviour {
     bool CanTargetPlayer(Animal animal) => rampage?.FreeSwim != true || animal.playerThreat > 0;
 
     void MoveSchool(float dt){
-        bool protectedAtNursery = rampage?.Protected ?? (RaisesBrood && InShelter);
+        bool protectedAtNursery = ProtectedFromPredators;
+        pursuingShelterThreat = null;
+        float closestPursuer = float.PositiveInfinity;
         foreach(Animal animal in school){
             Transform fish=animal.model;
             SpeciesDefinition profile = animal.profile;
@@ -760,6 +775,11 @@ public sealed partial class Dive : MonoBehaviour {
             }
             if(carcass!=null)opponent=null;
             if(opponent!=null)attacksPlayer=false;
+            if (FreeSwimClownfish && attacksPlayer && playerDistance < closestPursuer)
+            {
+                pursuingShelterThreat = animal;
+                closestPursuer = playerDistance;
+            }
             bool attacking=attacksPlayer||opponent!=null;
             float phase=Time.time*.37f+animal.phase;
             Vector3 roam=animal.home+new Vector3(Mathf.Sin(phase)*2,Mathf.Sin(phase*.7f)*.42f,Mathf.Cos(phase)*2);

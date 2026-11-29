@@ -352,15 +352,41 @@ public sealed partial class Dive
             ? "Left click   Bite" : "W   Swim toward the marked fish";
     }
 
-    void DrawFirstMeal(float height, Animal target)
+    void DrawDiveHint(float width, float height, Animal target)
     {
         string prompt = FirstMealPrompt(target);
+        Color color = firstMealFeedback > 0 ? Mint : Pale;
+        if (firstMealFeedback <= 0 && TryGetShelterGuide(out Vector3 shelter, out bool pursued)
+            && (pursued || prompt == null))
+        {
+            prompt = pursued ? "Predator nearby   Return to shelter" : "Return to shelter";
+            color = pursued ? Amber : Mint;
+            DrawObjectiveMarker(shelter, width, height, Mint, waypoint: true);
+            if (pursued) DrawObjectiveMarker(pursuingShelterThreat.model.position, width, height, Amber);
+        }
         if (prompt == null) return;
-        GUIStyle style = Font(15, firstMealFeedback > 0 ? Mint : Pale, true);
-        float width = style.CalcSize(new GUIContent(prompt)).x + 28;
-        Framed(new Rect(24, height - 114, width, 34), DeepGlass, Edge, 8);
-        GUI.Label(new Rect(38, height - 114, width - 28, 34), prompt, style);
+        GUIStyle style = Font(15, color, true);
+        float panelWidth = style.CalcSize(new GUIContent(prompt)).x + 28;
+        Framed(new Rect(24, height - 114, panelWidth, 34), DeepGlass, Edge, 8);
+        GUI.Label(new Rect(38, height - 114, panelWidth - 28, 34), prompt, style);
     }
+
+    bool TryGetShelterGuide(out Vector3 shelter, out bool pursued)
+    {
+        shelter = default;
+        pursued = pursuingShelterThreat != null && !pursuingShelterThreat.Dead;
+        if (!FreeSwimClownfish || bite.Active || freshStartTime > 0) return false;
+        if (!pursued && (!firstMealComplete || returnedToShelter)) return false;
+        if (InShelter) return false;
+
+        Vector3 position = hero.position;
+        float primaryDistance = (PrimaryShelter - position).sqrMagnitude;
+        float reserveDistance = (reserveNest - position).sqrMagnitude;
+        shelter = reserveDistance < primaryDistance ? reserveNest : PrimaryShelter;
+        const float localGuideRange = 9f;
+        return pursued || Mathf.Min(primaryDistance, reserveDistance) <= localGuideRange * localGuideRange;
+    }
+
     void DrawDiveGoals(float width,float height, out Animal guideTarget){
         guideTarget = null;
         if(!bite.Active&&(nearFood!=null||wholePrey!=null)){
@@ -426,7 +452,7 @@ public sealed partial class Dive
             DrawDiveGoals(width, height, out Animal target);
             DrawBiteFeedback(width, height);
             DrawVitals(height);
-            if (rampage?.FreeSwim == true) DrawFirstMeal(height, target);
+            if (rampage?.FreeSwim == true) DrawDiveHint(width, height, target);
         }
         finally { GUI.matrix = previous; }
     }
