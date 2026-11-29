@@ -7,7 +7,7 @@ using Mode = GameSession.State;
 using Morsel = FoodSystem.Piece;
 using Random = UnityEngine.Random;
 
-public sealed class Dive : MonoBehaviour {
+public sealed partial class Dive : MonoBehaviour {
     class Animal {
         public Transform model;
         public MeshRenderer renderer;
@@ -63,6 +63,8 @@ public sealed class Dive : MonoBehaviour {
     DiveMode selectedMode;
     DiveMode activeMode = DiveMode.Nursery;
     float preyRefillTime, freshStartTime;
+    bool firstMealComplete;
+    float firstMealHintTime, firstMealFeedback;
     Mode mode => session.Current;
     enum PlayerSpecies{Clownfish=1,Grouper=3}
     PlayerSpecies playerSpecies=PlayerSpecies.Clownfish;
@@ -187,6 +189,9 @@ public sealed class Dive : MonoBehaviour {
             : new RampageRound(rampageRules, RaisesBrood, activeMode == DiveMode.FreeSwim);
         preyRefillTime = rampageRules.preyRefillSeconds;
         freshStartTime = 0;
+        firstMealComplete = false;
+        firstMealHintTime = 90;
+        firstMealFeedback = 0;
         ResetPlayer();
         digested=0;kills=0;
         firstGoal=FirstGoal.FindFood;firstCatch=null;
@@ -307,6 +312,8 @@ public sealed class Dive : MonoBehaviour {
         if(mode!=Mode.Dive)return;
         float dt=Mathf.Min(Time.deltaTime,.05f);if(dt<=0)return;
         freshStartTime = Mathf.Max(0, freshStartTime - Time.deltaTime);
+        firstMealHintTime = Mathf.Max(0, firstMealHintTime - Time.deltaTime);
+        firstMealFeedback = Mathf.Max(0, firstMealFeedback - Time.deltaTime);
         if (!AdvanceRampageClock(Time.deltaTime, dt)) return;
         ouch-=dt;cooldown-=dt;damageTime-=dt;
         bite.Recover(dt);
@@ -620,6 +627,11 @@ public sealed class Dive : MonoBehaviour {
         }
         cooldown = .35f;
         sound.PlayOneShot(swallow);
+        if (rampage?.FreeSwim == true && !firstMealComplete)
+        {
+            firstMealComplete = true;
+            firstMealFeedback = 2.4f;
+        }
         if (rampage != null)
         {
             rampage.RegisterMeal();
@@ -845,127 +857,6 @@ public sealed class Dive : MonoBehaviour {
         hunter.aimingAtPlayer=attacksPlayer;hunter.opponent=opponent;
         hunter.windup=.24f;hunter.timer=1.25f;
     }
-    readonly Dictionary<int,GUIStyle> labelStyles=new Dictionary<int,GUIStyle>();
-    GUIStyle Font(int size,Color color,bool bold){
-        int key=size*2+(bold?1:0);
-        if(!labelStyles.TryGetValue(key,out GUIStyle style)){
-            style=new GUIStyle(GUI.skin.label){fontSize=size,fontStyle=bold?FontStyle.Bold:FontStyle.Normal,
-                padding=new RectOffset(0,0,0,0),alignment=TextAnchor.MiddleLeft};
-            labelStyles.Add(key,style);
-        }
-        style.normal.textColor=color;
-        return style;
-    }
-    void Text(float x,float y,float w,float h,string val,int size,Color c,bool bold=false){GUI.Label(new Rect(x,y,w,h),val,Font(size,c,bold));}
-    void Fill(Rect r,Color c){GUI.color=c;GUI.DrawTexture(r,Texture2D.whiteTexture);GUI.color=Color.white;}
-    void DrawBiteFeedback(float width,float height){
-        if(!bite.Active&&damageTime<=0)return;
-
-        if(bite.Active){
-            Vector3 position=BiteResolver.Mouth(hero, PlayerProfile)+hero.forward*(.12f*hero.localScale.x);
-            Vector3 point=cam.WorldToViewportPoint(position);
-            if(point.z>0){
-                var centre=new Vector2(point.x*width,(1-point.y)*height);
-                float open=bite.Elapsed<BiteResolver.Windup?Mathf.SmoothStep(0,1,bite.Elapsed/BiteResolver.Windup)
-                    :1-Mathf.SmoothStep(0,1,(bite.Elapsed-BiteResolver.Windup)/.12f);
-                float fade=1-Mathf.SmoothStep(0,1,(bite.Elapsed-.27f)/.18f);
-                Color enamel=bitePunch>0?Amber:Pale;
-                enamel.a=fade*(bitePunch>0?1f:.68f);
-                float spread=Mathf.Lerp(3,18,open);
-                DrawTeeth(centre,spread,enamel);
-            }
-        }
-
-        if(damageTime<=0)return;
-        float progress=1-damageTime/DamageDuration;
-        Vector3 hit=cam.WorldToViewportPoint(hitLocation);
-        if(hit.z<=0||hit.x<0||hit.x>1||hit.y<0||hit.y>1)return;
-        float x=hit.x*width+16, y=(1-hit.y)*height-24-progress*32;
-        float fadeOut=Mathf.SmoothStep(0,1,damageTime/.23f);
-        Color damage=Amber;
-        damage.a=fadeOut;
-        Color shadow=new Color(.016f,.045f,.056f,.92f*fadeOut);
-        int size=24+Mathf.RoundToInt(7*(1-Mathf.SmoothStep(0,1,progress/.35f)));
-        string amount=biteDamage.ToString();
-        Text(x+1.5f,y+2,70,36,amount,size,shadow,true);
-        Text(x,y,70,36,amount,size,damage,true);
-    }
-
-    Texture2D tooth;
-    void DrawTeeth(Vector2 centre,float spread,Color color){
-        if(!tooth){
-            const int size=48;
-            tooth=new Texture2D(size,size,TextureFormat.RGBA32,false);
-            tooth.name="Bite enamel mask";
-            tooth.wrapMode=TextureWrapMode.Clamp;
-            var pixels=new Color[size*size];
-            for(int y=0;y<size;y++){
-                float height=(y+.5f)/size;
-                float halfWidth=Mathf.Lerp(.07f,.44f,Mathf.Pow(height,.72f));
-                float top=Mathf.InverseLerp(1,.86f,height);
-                for(int x=0;x<size;x++){
-                    float edge=halfWidth-Mathf.Abs((x+.5f)/size-.5f);
-                    pixels[y*size+x]=new Color(1,1,1,Mathf.Clamp01(edge*size*.8f)*top);
-                }
-            }
-            tooth.SetPixels(pixels);
-            tooth.Apply(false,true);
-        }
-        for(int side=-1;side<=1;side+=2){
-            Rect uv=side<0?new Rect(0,0,1,1):new Rect(0,1,1,-1);
-            for(int i=-2;i<=2;i++){
-                float x=centre.x+i*10+(side>0?3:0);
-                float y=centre.y+side*(spread+5-Mathf.Abs(i)*1.6f);
-                float length=Mathf.Abs(i)==2?12:9;
-                Rect toothRect=new Rect(x-4.5f,y-length*.5f,9,length);
-                GUI.color=new Color(.018f,.069f,.08f,color.a*.8f);
-                GUI.DrawTextureWithTexCoords(new Rect(toothRect.x-1,toothRect.y,toothRect.width+2,toothRect.height+2),tooth,uv);
-                GUI.color=color;
-                GUI.DrawTextureWithTexCoords(toothRect,tooth,uv);
-            }
-        }
-        GUI.color=Color.white;
-    }
-
-    void DrawObjectiveMarker(Vector3 location,float width,float height,Color color,bool waypoint=false){
-        Vector3 point=cam.WorldToViewportPoint(location);
-        bool obscured=LagoonWorld.BlocksSight(cam.transform.position,location);
-        if(waypoint){
-            if(point.z<=0){
-                point.x=point.x>.5f?.08f:.92f;
-                point.y=.50f;
-            }
-            point.x=Mathf.Clamp(point.x,.08f,.92f);
-            point.y=Mathf.Clamp(point.y,.12f,.9f);
-            if(obscured)color.a=.5f;
-        }else if(point.z<=0||point.x<.02f||point.x>.98f||point.y<.06f||point.y>.96f||obscured)return;
-        float x=point.x*width,y=(1-point.y)*height-13;
-        Rounded(new Rect(x-4,y-3,8,8),DeepGlass,4);
-        Rounded(new Rect(x-2,y-2,4,4),color,2);
-    }
-    static readonly Color DeepGlass=new Color(.024f,.065f,.077f,.94f);
-    static readonly Color Pale=new Color(.91f,.98f,.96f);
-    static readonly Color SoftText=new Color(.62f,.77f,.78f);
-    static readonly Color Mint=new Color(.57f,1f,.79f);
-    static readonly Color Amber=new Color(1f,.743f,.45f);
-    Texture2D backdrop;
-
-    void Rounded(Rect rect,Color color,float radius=12){
-        GUI.DrawTexture(rect,Texture2D.whiteTexture,ScaleMode.StretchToFill,true,0,color,0,radius);
-    }
-    void Backdrop(float width,float height){
-        if(!backdrop){
-            backdrop=new Texture2D(64,1,TextureFormat.RGBA32,false);
-            backdrop.wrapMode=TextureWrapMode.Clamp;
-            for(int i=0;i<64;i++){
-                float fade=1-Mathf.SmoothStep(0,1,i/63f);
-                backdrop.SetPixel(i,0,new Color(.009f,.035f,.042f,fade*.99f));
-            }
-            backdrop.Apply(false,true);
-        }
-        Fill(new Rect(0,0,width*.38f,height),new Color(.009f,.035f,.042f,.99f));
-        GUI.DrawTexture(new Rect(width*.38f,0,width*.30f,height),backdrop);
-    }
     void OnDestroy(){
         if (fishModels != null)
         {
@@ -976,218 +867,6 @@ public sealed class Dive : MonoBehaviour {
         }
         food?.Dispose();
         plumePool?.Dispose();
-        if(backdrop)Destroy(backdrop);
-        if(tooth)Destroy(tooth);
-    }
-
-    bool Action(Rect rect,string labelText,Color accent,bool primary){
-        bool hover=rect.Contains(Event.current.mousePosition);
-        Color bg=primary?Color.Lerp(accent,Color.white,hover?.20f:0)
-            :hover?new Color(.18f,.33f,.34f):new Color(.10f,.21f,.23f);
-        Rounded(rect,bg,9);
-        Text(rect.x+17,rect.y,rect.width-34,rect.height,labelText,16,primary?DeepGlass:Pale,true);
-        return GUI.Button(rect,GUIContent.none,GUIStyle.none);
-    }
-    void SpeciesCard(Rect rect,PlayerSpecies choice,string description,Color accent){
-        bool active=highlightedSpecies==choice;
-        bool hover=rect.Contains(Event.current.mousePosition);
-        Rounded(rect,active?new Color(.18f,.34f,.34f):new Color(.11f,.21f,.23f),11);
-        Rounded(new Rect(rect.x+1,rect.y+1,rect.width-2,rect.height-2),
-                active?new Color(.067f,.143f,.155f):hover?new Color(.057f,.12f,.13f):DeepGlass,10);
-        Rounded(new Rect(rect.x+13,rect.y+17,4,rect.height-34),active?accent:new Color(.22f,.36f,.36f),2);
-        Text(rect.x+30,rect.y+11,rect.width-45,30,species[(int)choice].displayName,23,Pale,true);
-        Text(rect.x+30,rect.y+44,rect.width-45,21,description,15,active?accent:SoftText);
-        if(GUI.Button(rect,GUIContent.none,GUIStyle.none))highlightedSpecies=choice;
-    }
-    void DrawSpeciesPicker(float width,float height){
-        Backdrop(width,height);
-        const float x=46;
-        float top=height*.135f,cardWidth=Mathf.Min(410,width*.42f);
-        bool gold=highlightedSpecies==PlayerSpecies.Clownfish;
-        Color speciesColor=gold?Mint:Amber;
-        Text(x,top,cardWidth,26,"FISH UR FOOD",17,Mint,true);
-        Text(x,top+32,cardWidth+60,67,"Choose your species",43,Pale,true);
-        float modeWidth = (cardWidth - 16) / 3;
-        if (Action(new Rect(x, top + 98, modeWidth, 32), "Free Swim", Mint, selectedMode == DiveMode.FreeSwim))
-            selectedMode = DiveMode.FreeSwim;
-        if (Action(new Rect(x + modeWidth + 8, top + 98, modeWidth, 32), "Timed", Mint, selectedMode == DiveMode.Timed))
-            selectedMode = DiveMode.Timed;
-        if (Action(new Rect(x + (modeWidth + 8) * 2, top + 98, modeWidth, 32), "Nursery", Mint, selectedMode == DiveMode.Nursery))
-            selectedMode = DiveMode.Nursery;
-        SpeciesCard(new Rect(x,top+144,cardWidth,79),PlayerSpecies.Clownfish,
-            selectedMode == DiveMode.Nursery ? "Forage for plankton and raise a brood" : "Forage for plankton",Mint);
-        SpeciesCard(new Rect(x,top+231,cardWidth,79),PlayerSpecies.Grouper,"Hunt fish and challenge other predators",Amber);
-        if(Action(new Rect(x,top+325,cardWidth,49),"Dive as "+species[(int)highlightedSpecies].displayName+"   ›",speciesColor,true))
-            BeginHighlighted();
-        string goal = selectedMode == DiveMode.FreeSwim ? "Explore and grow at your own pace"
-            : selectedMode == DiveMode.Timed ? "Reach stage 4 before the timer ends" : "↑  ↓   Select     •     Enter   Dive";
-        Text(x,top+384,cardWidth,24,goal,14,SoftText);
-        if (Action(new Rect(x, top + 421, 108, 32), "Exit", Mint, false)) Application.Quit();
-
-        Rect detail=new Rect(width-358,height-114,321,79);
-        Rounded(detail,new Color(.024f,.065f,.077f,.82f));
-        Text(detail.x+16,detail.y+8,detail.width-32,34,species[(int)highlightedSpecies].displayName,25,Pale,true);
-        Text(detail.x+16,detail.y+42,detail.width-32,25,gold?"Nursery forager":"Territorial reef predator",15,speciesColor);
-    }
-    void DrawPause(float width,float height){
-        Backdrop(width,height);
-        if (rampage != null)
-        {
-            DrawRampagePause(height);
-            return;
-        }
-        float x=46,y=height*.24f;
-        Color speciesColor=RaisesBrood?Mint:Amber;
-        string heading=mode==Mode.Dead?"Dive ended":mode==Mode.Won?(RaisesBrood?"Brood raised":"Den claimed"):"Paused";
-        Text(x,y,440,31,PlayerName,19,speciesColor,true);
-        Text(x,y+37,520,74,heading,54,Pale,true);
-        string summary=mode==Mode.Won?(RaisesBrood?"All three fry have been fed.":"You drove out or defeated the guard and held the den.")
-            :"Stage "+level+"  •  Catches "+kills;
-        Text(x,y+118,490,42,summary,18,SoftText);
-        if(Action(new Rect(x,y+194,214,47),mode==Mode.Dead?"Try again":"Resume dive",speciesColor,true)){
-            session.ResumeOrRetry();
-        }
-        if(Action(new Rect(x,y+254,214,45),"Choose species",speciesColor,false)){
-            highlightedSpecies=playerSpecies;session.ShowSpeciesPicker();
-        }
-        if(mode==Mode.Paused){
-            Text(x,y+321,505,27,"W / S   Swim     Shift   Sprint     LMB   Bite     RMB   Eat",15,SoftText);
-            if(RaisesBrood){
-                string hint=level<2?"Forage near cover. A scattered school can signal a hunter."
-                    :nest==Nest.Empty?"F at either safe nursery to lay eggs."
-                    :nest==Nest.Eggs?"Stay near the clutch if a hunter approaches."
-                    :"Bring plankton back to the nest and press F to feed each fry.";
-                Text(x,y+350,505,24,hint,15,SoftText);
-            }
-            else{
-                string hint=level>=3?"Dislodge the guard. Hold the marked den clear for 12 seconds."
-                    :firstGoal==FirstGoal.ContestCatch?"Stay with the catch or use the marked reef cover to break sight."
-                    :level==2?"Feed at the farther school to grow large enough to claim a den."
-                    :"Swallow tiny chromis whole. Bite larger catches to tear a piece.";
-                Text(x,y+350,505,24,hint,15,SoftText);
-            }
-        }
-    }
-    void DrawRampagePause(float height)
-    {
-        const float x = 46;
-        float y = height * .24f;
-        bool paused = mode == Mode.Paused;
-        string heading = paused ? "Paused" : rampage.Outcome == RampageRound.Result.Won ? "Stage 4 reached" : "Time's up";
-        Text(x, y, 440, 31, PlayerName, 19, Mint, true);
-        Text(x, y + 35, 520, 70, heading, 48, Pale, true);
-        string summary = rampage.FreeSwim ? $"Free Swim  ·  Stage {rampage.Stage}"
-            : $"{rampage.Score} pts  •  Stage {rampage.HighestStage}/4  •  {rampage.Deaths} deaths";
-        Text(x, y + 114, 500, 32, summary, 18, SoftText);
-        if (Action(new Rect(x, y + 172, 208, 44), paused ? "Resume dive" : "Play again", Mint, true))
-        {
-            if (paused) session.ResumeOrRetry();
-            else session.StartRound();
-        }
-        if (Action(new Rect(x, y + 227, 208, 44), "Choose species", Mint, false))
-        {
-            highlightedSpecies = playerSpecies;
-            session.ShowSpeciesPicker();
-        }
-        if (paused) Text(x, y + 287, 500, 28, "W / S Swim   Shift Sprint   LMB Bite   RMB Eat", 15, SoftText);
-        if (paused && rampage.FreeSwim && Action(new Rect(x, y + 327, 208, 38), "Exit game", Mint, false))
-            Application.Quit();
-    }
-
-    void DrawRampageHud(float width, float height)
-    {
-        if (rampage.FreeSwim)
-        {
-            const float stageWidth = 106;
-            float stageX = width - stageWidth - 22;
-            Rounded(new Rect(stageX, 20, stageWidth, 33), DeepGlass, 9);
-            Text(stageX + 12, 20, stageWidth - 24, 33, $"Stage {level}", 17, Pale, true);
-            if (freshStartTime > 0)
-                Text(25, height - 68, 220, 23, "Starting over", 15, Pale, true);
-            return;
-        }
-
-        const float size = 195;
-        float x = width - size - 22;
-        int seconds = Mathf.CeilToInt(rampage.Remaining);
-        Rounded(new Rect(x, 20, size, 43), DeepGlass, 10);
-        Text(x + 12, 21, 70, 41, $"{seconds / 60:00}:{seconds % 60:00}", 22, Pale, true);
-        Text(x + 86, 21, 104, 41, $"Stage {level}/4  ·  {rampage.Score}", 14, Mint, true);
-        if (rampage.Frenzied)
-            Text(x + 3, 68, size, 25, $"Frenzy  {Mathf.CeilToInt(rampage.FrenzyRemaining)}s", 15, Amber, true);
-        if (rampage.Respawning)
-            Text(30, height - 60, 260, 38, $"Respawn in {Mathf.CeilToInt(rampage.RespawnRemaining)}", 19, Pale, true);
-    }
-
-    void Meter(float x,float y,float value,Color color){
-        Rounded(new Rect(x,y,51,4),new Color(.71f,.85f,.87f,.21f),2);
-        if(value>0)Rounded(new Rect(x,y,51*Mathf.Clamp01(value),4),color,2);
-    }
-    void DrawVitals(float height){
-        float x=25,y=height-41;
-        Color healthColor=Color.Lerp(new Color(1,.54f,.55f),Color.white,Mathf.Clamp01(ouch*1.5f));
-        Rounded(new Rect(x,y,278,24),new Color(.028f,.082f,.098f,.74f),12);
-        Rounded(new Rect(x+15,y+11,9,2),healthColor,1);
-        Rounded(new Rect(x+18.5f,y+7.5f,2,9),healthColor,1);
-        Meter(x+29,y+10,health/PlayerProfile.playerHealth,healthColor);
-        Meter(x+90,y+10,stamina/100,Mint);
-        Meter(x+151,y+10,gut/FoodSystem.StomachCapacity,Amber);
-        float progress=RaisesBrood||level==1?digested/GrowthThreshold:
-            level==2?Mathf.InverseLerp(PlayerProfile.NutritionForStage(2),GrowthThreshold,digested):denHoldTime/DenHoldRequired;
-        if (rampage != null) progress = rampage.StageProgress;
-        else if(RaisesBrood&&nest==Nest.Eggs)progress=1-eggTime/HatchDuration;
-        else if(RaisesBrood&&level>=3)progress=broodFed/3f;
-        Meter(x+212,y+10,progress,nestUnderThreat?Amber:new Color(.71f,.74f,1f));
-        if(rampage==null&&RaisesBrood&&level>=2&&nest>=Nest.Eggs){
-            for(int i=0;i<3;i++)
-                Rounded(new Rect(x+3+i*11,y-15,7,9),i<broodFed?Mint:new Color(.82f,.95f,.91f,.40f),3.5f);
-        }
-    }
-    void DrawDiveGoals(float width,float height){
-        if(!bite.Active&&(nearFood!=null||wholePrey!=null)){
-            Vector3 mealPosition=nearFood!=null?nearFood.Model.position:wholePrey.model.position;
-            Color mealColor=FoodSystem.CanStore(gut, SelectedMealAmount)?Mint:SoftText;
-            DrawObjectiveMarker(mealPosition,width,height,mealColor);
-            return;
-        }
-        if (rampage != null && !RaisesBrood) return;
-        if(RaisesBrood){
-            if(firstGoal==FirstGoal.FindFood&&nearFood==null){
-                Morsel foodPatch=food.FirstPlankton();
-                if(foodPatch!=null)DrawObjectiveMarker(foodPatch.Model.position,width,height,Mint);
-            }else if(level>=2&&nest==Nest.Empty){
-                bool primaryThreat=IsNestThreatened(NestPoint);
-                bool reserveThreat=IsNestThreatened(reserveNest);
-                bool guideToReserve=primaryThreat&&!reserveThreat;
-                DrawObjectiveMarker(NestPoint,width,height,primaryThreat?Amber:Mint,!guideToReserve);
-                DrawObjectiveMarker(reserveNest,width,height,reserveThreat?Amber:Mint,guideToReserve);
-            }else if(nest==Nest.Eggs||nest==Nest.Fry){
-                DrawObjectiveMarker(activeNest,width,height,nestUnderThreat?Amber:Mint,true);
-            }else if(firstGoal==FirstGoal.ReturnToShelter){
-                DrawObjectiveMarker(NestPoint,width,height,Mint,true);
-            }
-        }else if(level>=3){
-            DrawObjectiveMarker(denPoint,width,height,guardRetreated||denGuard.Dead?Mint:Amber,true);
-        }else if(firstGoal==FirstGoal.ContestCatch){
-            DrawObjectiveMarker(hideout,width,height,Mint,true);
-        }else if(firstCatch!=null&&firstCatch.portions>0&&!bite.Active){
-            DrawObjectiveMarker(firstCatch.model.position,width,height,Amber);
-        }else if(level==2&&!visitedOuterSchool){
-            DrawObjectiveMarker(OuterSchool,width,height,Amber,true);
-        }
-    }
-    void OnGUI(){
-        float scale=Mathf.Min(Screen.width/1120f,Screen.height/640f);
-        GUI.matrix=Matrix4x4.Scale(new Vector3(scale,scale,1));
-        float width=Screen.width/scale,height=Screen.height/scale;
-        if(mode==Mode.Title){DrawSpeciesPicker(width,height);return;}
-        if(mode!=Mode.Dive){DrawPause(width,height);return;}
-
-        if(Event.current.type!=EventType.Repaint)return;
-        if (rampage != null) DrawRampageHud(width, height);
-        if (rampage?.Respawning == true) return;
-        DrawDiveGoals(width,height);
-        DrawBiteFeedback(width,height);
-        DrawVitals(height);
+        ReleasePresentation();
     }
 }
