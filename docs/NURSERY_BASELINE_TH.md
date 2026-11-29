@@ -34,3 +34,15 @@ powershell -NoProfile -File tools/Test-Nursery.ps1
 ```
 
 สคริปต์ใช้เวอร์ชันจาก `ProjectSettings/ProjectVersion.txt` และพิมพ์ตำแหน่งรายงาน XML กับ log ในโฟลเดอร์ `Logs` หากติดตั้ง Unity ที่อื่น ใช้พารามิเตอร์ `-UnityPath` ชุด EditMode มีกรณีหนึ่งที่เข้า Play Mode ชั่วคราวเพื่อเทสต์การกัดกับ `Dive` จริง
+
+## สร้างบิลด์และรันใน CI
+
+ปิด Unity Editor ของโปรเจกต์นี้ก่อน แล้วใช้คำสั่งด้านล่าง ไฟล์เกมอยู่ใน `Build/FishUrFood.exe` เวลาแจกให้ส่งโฟลเดอร์บิลด์ที่มีไฟล์และข้อมูลของเกมไปด้วยกัน
+
+```powershell
+powershell -NoProfile -File tools/Invoke-Unity.ps1 Build
+```
+
+GitHub Actions ใช้ workflow **Unity Editor compile and tests** สำหรับ PR จาก branch ในรีโปเดียวกัน เมื่อมี Secrets สำหรับ GameCI แล้ว งานนี้จะคอมไพล์และรัน EditMode หากขาด Secrets งานจะแจ้งว่าไม่ได้รัน ใช้ผลจากการรันจริงก่อนตั้งเป็น required check
+
+ตั้ง Secrets ใน GitHub ตามชนิดไลเซนส์ที่ทีมใช้อยู่และคู่มือ [GameCI Unity activation](https://game.ci/docs/github/activation/) เมื่อ workflow อยู่ใน `main` แล้วสามารถกดรันด้วยตนเองได้ ทดสอบให้มีผลคอมไพล์และรายงานเทสต์จริงก่อนตั้ง `Unity EditMode` เป็น required check สำหรับ `main`
