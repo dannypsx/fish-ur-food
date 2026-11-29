@@ -190,7 +190,7 @@ public sealed partial class Dive : MonoBehaviour {
         preyRefillTime = rampageRules.preyRefillSeconds;
         freshStartTime = 0;
         firstMealComplete = false;
-        firstMealHintTime = 90;
+        firstMealHintTime = 120;
         firstMealFeedback = 0;
         ResetPlayer();
         digested=0;kills=0;
