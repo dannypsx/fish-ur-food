@@ -116,8 +116,10 @@ def wave_normal(material, code, animated=False):
 
 
 def water_surface():
+    package = f"{MATERIALS}/M_NurseryWater"
+    if ASSETS.does_asset_exist(package):
+        return ASSETS.load_asset(package)
     material = new_material("M_NurseryWater")
-    EDITOR.delete_all_material_expressions(material)
     material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_SINGLE_LAYER_WATER)
     material.set_editor_property("two_sided", True)
     wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.065)
