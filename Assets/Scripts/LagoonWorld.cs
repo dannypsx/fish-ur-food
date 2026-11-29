@@ -2,8 +2,9 @@ using UnityEngine;
 
 public sealed class LagoonWorld {
     public const float Edge=40f;
-    const int ReefLayer=8, ReefMask=1<<ReefLayer;
-    const float ContactSkin=.025f;
+    const int ReefLayer=8;
+    internal const int ReefMask=1<<ReefLayer;
+    internal const float ContactSkin=.025f, CapsuleHalfSegment=.43f, CapsuleRadius=.35f;
     public static float Bed(float x,float z){return -7+1.4f*Mathf.Sin(.135f*x)+1.2f*Mathf.Cos(.17f*z)-Mathf.SmoothStep(0,5,Mathf.InverseLerp(4,30,z));}
     public static Color Tint(string hex){Color c;ColorUtility.TryParseHtmlString("#"+hex,out c);return c;}
     public static GameObject Model(string name,Mesh mesh,Material material,Transform parent=null){
@@ -20,8 +21,8 @@ public sealed class LagoonWorld {
     }
 
     static void Capsule(Vector3 centre,Vector3 forward,float scale,out Vector3 tail,out Vector3 head,out float radius){
-        Vector3 body=forward*(.43f*scale);
-        tail=centre-body;head=centre+body;radius=scale*.35f;
+        Vector3 body=forward*(CapsuleHalfSegment*scale);
+        tail=centre-body;head=centre+body;radius=scale*CapsuleRadius;
     }
 
     public static bool CanFit(Vector3 centre,Vector3 forward,float scale){
@@ -43,12 +44,16 @@ public sealed class LagoonWorld {
         return new Vector3(0,-3.8f,-12);
     }
 
-    public static Vector3 Swim(Vector3 position,Vector3 next,Vector3 forward,float scale){
+    public static Vector3 Swim(Vector3 position, Vector3 next, Vector3 forward, float scale) =>
+        Swim(position, next, forward, scale, null);
+
+    internal static Vector3 Swim(Vector3 position,Vector3 next,Vector3 forward,float scale,ReefClearance clearance){
         for(int i=0;i<3;i++){
             next.x=Mathf.Clamp(next.x,-39,39);next.z=Mathf.Clamp(next.z,-39,39);
             next.y=Mathf.Clamp(next.y,Bed(next.x,next.z)+.56f,-.55f);
             Vector3 motion=next-position;
             if(motion.sqrMagnitude<=.000001f)break;
+            if(clearance != null && clearance.IsClear(position, next, scale)) return next;
             Capsule(position,forward,scale,out Vector3 tail,out Vector3 head,out float radius);
             float distance=motion.magnitude;
             Vector3 direction=motion/distance;

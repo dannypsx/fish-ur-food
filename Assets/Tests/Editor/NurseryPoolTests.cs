@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Reflection;
 using NUnit.Framework;
 using UnityEngine;
@@ -41,6 +42,11 @@ public sealed class NurseryPoolTests
 
         object fresh = Call(dive, "Spawn", 3, hero.position + Vector3.left, false);
         Assert.That(Read(fresh, "model"), Is.SameAs(model));
+        var grid = (FishSpatialGrid)Read(dive, "schoolGrid");
+        var candidates = new List<FishAI>();
+        grid.Collect(model.position, 8, candidates);
+        Assert.That(candidates.Contains((FishAI)fresh), Is.True);
+        Assert.That(candidates.Contains((FishAI)old), Is.False);
         Assert.That(Read(fresh, "hp"), Is.EqualTo(profile.spawnHealth));
         Assert.That(model.localScale.x, Is.EqualTo(profile.spawnScale));
         Assert.That(model.rotation, Is.EqualTo(Quaternion.identity));
