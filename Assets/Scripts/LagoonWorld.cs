@@ -2,6 +2,7 @@ using UnityEngine;
 
 public sealed class LagoonWorld {
     public const float Edge=40f;
+    static readonly Vector3 ReefSunDirection = new Vector3(-.39f,.82f,.42f).normalized;
     const int ReefLayer=8, ReefMask=1<<ReefLayer;
     const float ContactSkin=.025f;
     public static float Bed(float x,float z){return -7+1.4f*Mathf.Sin(.135f*x)+1.2f*Mathf.Cos(.17f*z)-Mathf.SmoothStep(0,5,Mathf.InverseLerp(4,30,z));}
@@ -13,6 +14,7 @@ public sealed class LagoonWorld {
     public static void Create(){
         BuildSun();
         BuildSeabed();
+        BuildSeabedRubble();
         PlaceReef();
         Physics.SyncTransforms();
         BuildWater();
@@ -77,20 +79,19 @@ public sealed class LagoonWorld {
         => Physics.Linecast(start,end,ReefMask,QueryTriggerInteraction.Ignore);
 
     static void BuildSun(){
-        Vector3 towardSun=new Vector3(-.39f,.82f,.42f).normalized;
-        Shader.SetGlobalVector("_ReefSunDirection",towardSun);
+        Shader.SetGlobalVector("_ReefSunDirection",ReefSunDirection);
         var sun=new GameObject("Reef sunlight").AddComponent<Light>();
         sun.type=LightType.Directional;
-        sun.transform.rotation=Quaternion.LookRotation(-towardSun);
+        sun.transform.rotation=Quaternion.LookRotation(-ReefSunDirection);
         sun.shadows=LightShadows.Soft;
-        sun.shadowStrength=.85f;
+        sun.shadowStrength=.91f;
         sun.shadowBias=.08f;
         sun.shadowNormalBias=.25f;
         sun.renderMode=LightRenderMode.ForcePixel;
         QualitySettings.shadows=ShadowQuality.All;
         QualitySettings.shadowDistance=40;
         QualitySettings.shadowResolution=ShadowResolution.High;
-        QualitySettings.shadowCascades=2;
+        QualitySettings.shadowCascades=4;
     }
 
     static void BuildSeabed(){
@@ -112,6 +113,32 @@ public sealed class LagoonWorld {
         Model("Rippling sand flats",terrain.Finish("Nursery seabed"),sand);
     }
 
+    static void BuildSeabedRubble()
+    {
+        var rubble = new ReefMesh();
+        var random = new System.Random(842);
+        Color basalt = Tint("495660"), limestone = Tint("ADB7A6"), shell = Tint("DBBD9D");
+        for (int cluster = 0; cluster < 42; cluster++)
+        {
+            float centreX = Range(random,-33,33), centreZ = Range(random,-32,37);
+            for (int n = 0; n < 8; n++)
+            {
+                float angle = Range(random,0,Mathf.PI * 2);
+                float spread = Range(random,.25f,2.2f);
+                float x = centreX + Mathf.Cos(angle) * spread;
+                float z = centreZ + Mathf.Sin(angle) * spread;
+                float width = Range(random,.032f,.17f);
+                Vector3 root = new Vector3(x,Bed(x,z)-.057f,z);
+                Vector3 crest = root + new Vector3(width * .36f,width * .90f + .043f,0);
+                Color color = n == 0 ? shell : Color.Lerp(basalt,limestone,Range(random,.08f,.88f));
+                rubble.Limb(root,crest,width,width * .33f,color * .74f,color,5);
+            }
+        }
+        var material = new Material(Resources.Load<Shader>("ReefEnvironment"));
+        var fragments = Model("Sand rubble and shell fragments",rubble.Finish("Seabed rubble"),material);
+        fragments.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+    }
+
     static float Range(System.Random random,float low,float high){
         return Mathf.Lerp(low,high,(float)random.NextDouble());
     }
@@ -128,13 +155,13 @@ public sealed class LagoonWorld {
         var kelpMaterial=new Material(grassMaterial);
         kelpMaterial.SetFloat("_Current",1.9f);
         kelpMaterial.SetColor("_Tint",Tint("7EEBAF"));
-        var coralMaterials=new Material[3];
-        string[] coralColors={"FF689B","62DDE7","FFC76F"};
+        var coralMaterials=new Material[5];
+        string[] coralColors={"FF638C","68C5DF","FFC477","B18CF0","F48663"};
         for(int i=0;i<coralMaterials.Length;i++){
             coralMaterials[i]=new Material(reefMaterial);
             coralMaterials[i].SetColor("_Tint",Tint(coralColors[i]));
             coralMaterials[i].SetFloat("_Coral",1);
-            coralMaterials[i].SetFloat("_Glow",i==2?.25f:.36f);
+            coralMaterials[i].SetFloat("_Glow",i==1||i==3?.34f:.21f);
         }
         var parent=new GameObject("Nursery reef formations").transform;
         var random=new System.Random(731);
@@ -163,14 +190,14 @@ public sealed class LagoonWorld {
                     Place(kit[j%2],reefMaterial,formation,x,z,Range(random,.65f,1.25f)*size,-.19f,random);
                 }else{
                     int kind=j==7?5:2+(i+j)%3;
-                    Place(kit[kind],kind==5?grassMaterial:coralMaterials[(i+j)%3],formation,x,z,Range(random,.80f,1.55f)*size,-.10f,random);
+                    Place(kit[kind],kind==5?grassMaterial:coralMaterials[(i*3+j)%coralMaterials.Length],formation,x,z,Range(random,.80f,1.55f)*size,-.10f,random);
                 }
             }
             for(int j=0;j<8;j++){
                 float x=center.x+Range(random,-3,3)*size;
                 float z=center.y+Range(random,-3,3)*size;
                 int kind=j<5?5:2+(i+j)%3;
-                Place(kit[kind],kind==5?grassMaterial:coralMaterials[(i+j+1)%3],formation,x,z,Range(random,.48f,.91f)*size,-.04f,random);
+                Place(kit[kind],kind==5?grassMaterial:coralMaterials[(i+j*2+1)%coralMaterials.Length],formation,x,z,Range(random,.48f,.91f)*size,-.04f,random);
             }
             if(i%2==0)Place(kit[6],kelpMaterial,formation,center.x+1.3f,center.y+2,Range(random,.80f,1.15f),-.12f,random);
         }
@@ -229,20 +256,26 @@ public sealed class LagoonWorld {
 
     static void BuildWater(){
         var surface=new ReefMesh();
-        int a=surface.Vertex(new Vector3(-54,1,-54),Color.white),b=surface.Vertex(new Vector3(-54,1,54),Color.white);
-        int c=surface.Vertex(new Vector3(54,1,54),Color.white),d=surface.Vertex(new Vector3(54,1,-54),Color.white);
-        surface.Quad(a,b,c,d);
+        const int samples = 65;
+        for (int z = 0; z < samples; z++)
+        for (int x = 0; x < samples; x++)
+        {
+            int vertex = surface.Vertex(new Vector3(x * 108f / (samples - 1) - 54,1,z * 108f / (samples - 1) - 54),Color.white);
+            if (x > 0 && z > 0) surface.Quad(vertex-samples-1,vertex-1,vertex,vertex-samples);
+        }
         Model("Refracted water surface",surface.Finish("Nursery water surface"),new Material(Resources.Load<Shader>("WaterSurface")));
 
         var shafts=new ReefMesh();
         var random=new System.Random(393);
-        for(int i=0;i<54;i++){
-            var top=i<18?new Vector3(Range(random,-13,8),.94f,Range(random,-5,14)):
-                new Vector3(Range(random,-37,37),.94f,Range(random,-37,37));
-            var bottom=top+new Vector3(6.2f,-13,-6.65f);
-            var width=new Vector3(.70f,0,.64f)*Range(random,.25f,1.65f);
-            int left=shafts.Vertex(top-width,Color.black),mid=shafts.Vertex(top,Color.white),right=shafts.Vertex(top+width,Color.black);
-            int lo=shafts.Vertex(bottom-width*1.8f,Color.black),center=shafts.Vertex(bottom,Color.white),hi=shafts.Vertex(bottom+width*1.8f,Color.black);
+        Vector3 acrossSun = Vector3.Cross(Vector3.up,ReefSunDirection).normalized;
+        for(int i=0;i<66;i++){
+            var top=i<23?new Vector3(Range(random,-17,5),.88f,Range(random,-17,12)):
+                new Vector3(Range(random,-37,37),.88f,Range(random,-37,37));
+            var bottom = top - ReefSunDirection * Range(random,12,20);
+            Vector3 width = acrossSun * Range(random,.26f,1.38f);
+            Color strength = Color.white * Range(random,.55f,1f);
+            int left=shafts.Vertex(top-width,Color.black),mid=shafts.Vertex(top,strength),right=shafts.Vertex(top+width,Color.black);
+            int lo=shafts.Vertex(bottom-width*1.8f,Color.black),center=shafts.Vertex(bottom,strength),hi=shafts.Vertex(bottom+width*1.8f,Color.black);
             shafts.Quad(left,mid,center,lo);shafts.Quad(mid,right,hi,center);
         }
         Model("Filtered sunlight",shafts.Finish("Light shafts"),new Material(Resources.Load<Shader>("SunColumns")));

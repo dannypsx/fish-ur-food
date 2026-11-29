@@ -4,9 +4,9 @@ internal sealed class ChaseCamera
 {
     const float DiveFieldOfView = 69;
     static readonly int ReefWaterColor = Shader.PropertyToID("_ReefWaterColor");
-    static readonly Color ShallowWater = LagoonWorld.Tint("329FCB");
-    static readonly Color NurseryWater = LagoonWorld.Tint("429D8A");
-    static readonly Color DeepWater = LagoonWorld.Tint("18537D");
+    static readonly Color ShallowWater = LagoonWorld.Tint("237DAD");
+    static readonly Color NurseryWater = LagoonWorld.Tint("237D88");
+    static readonly Color DeepWater = LagoonWorld.Tint("123354");
 
     internal Camera View { get; }
 

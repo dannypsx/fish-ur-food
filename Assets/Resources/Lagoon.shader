@@ -49,6 +49,7 @@ Shader "Abyssborne/Lagoon" {
                 float4 color : COLOR;
                 SHADOW_COORDS(3)
                 float3 body : TEXCOORD4;
+                float pattern : TEXCOORD5;
             };
 
             Out vert(App v) {
@@ -61,6 +62,7 @@ Shader "Abyssborne/Lagoon" {
                 o.color=v.color;
                 o.gloss=v.uv.y;
                 o.body=body;
+                o.pattern=v.jaw.y;
                 TRANSFER_SHADOW(o);
                 return o;
             }
@@ -68,15 +70,6 @@ Shader "Abyssborne/Lagoon" {
             float4 frag(Out i, fixed facing : VFACE) : SV_Target {
                 float3 normal=i.normal*rsqrt(max(dot(i.normal,i.normal),.000001))*(facing<0?-1:1);
                 float3 view=normalize(_WorldSpaceCameraPos-i.world);
-                float3 light=normalize(_ReefSunDirection);
-                float shade=SHADOW_ATTENUATION(i);
-                float depth=max(0,1-i.world.y);
-                float daylight=exp(-depth*.052)*shade;
-                float2 p=(i.world.xz+depth*light.xz/light.y)*1.28;
-                float time=_Time.y*.42;
-                float net=sin(p.x*2.1+sin(p.y*1.5+time))+sin(p.y*2.5+cos(p.x*.9-time));
-                float caustic=pow(saturate(1-abs(net)*2.2),4)*saturate(normal.y+.15);
-                float rim=pow(1-saturate(dot(normal,view)),3);
                 float radius=max(.045,length(i.body.xy*float2(1.75,1)));
                 float latitude=i.body.y/radius;
                 float2 scales=float2(i.body.z*21,latitude*10);
@@ -87,13 +80,16 @@ Shader "Abyssborne/Lagoon" {
                 float detail=(1-smoothstep(2.8,6.2,distance(_WorldSpaceCameraPos,i.world)))*i.gloss;
                 detail*=1-smoothstep(.63,.96,abs(i.body.z));
                 detail*=1-smoothstep(.86,1,abs(latitude));
-                float3 halfVector=light+view;
-                halfVector*=rsqrt(max(dot(halfVector,halfVector),.000001));
-                float specular=pow(saturate(dot(normal,halfVector)),34)*i.gloss*(1-detail*edging*.30);
-                float3 albedo=i.color.rgb*(1+detail*(edging*.24-saturate(scaleShape)*.22));
-                float3 rgb=albedo*(float3(.33,.45,.57)+saturate(dot(normal,light))*daylight*float3(1.01,1.06,1.06));
-                rgb+=daylight*(caustic*float3(.18,.29,.31)+specular*float3(.55,.63,.67));
-                rgb+=rim*i.gloss*float3(.04,.12,.18);
+                float gloss=i.gloss*(1-detail*edging*.35);
+                float3 albedo=i.color.rgb*(1+detail*(edging*.30-saturate(scaleShape)*.23));
+                float2 spots = float2(i.body.z * 10, latitude * 6);
+                spots.x += frac(floor(spots.y)*.5);
+                float2 shift = sin(floor(spots) * float2(8.3,5.4) + floor(spots.yx)) * .12;
+                float spot = 1-smoothstep(.12,.23,length(frac(spots)-.5-shift));
+                float bodyMask = (1-smoothstep(.76,.98,abs(i.body.z))) * (1-smoothstep(.80,.96,abs(latitude)));
+                float patternFade = 1-smoothstep(6,15,distance(_WorldSpaceCameraPos,i.world));
+                albedo=lerp(albedo,float3(.21,.56,.66),spot*bodyMask*i.pattern*patternFade*.78);
+                float3 rgb=ReefFishLighting(albedo,normal,view,i.world,gloss,SHADOW_ATTENUATION(i));
                 return float4(ThroughWater(rgb,i.world),1);
             }
             ENDCG

@@ -17,7 +17,7 @@ Shader "Hidden/Abyssborne/ReefBloom" {
             float3 c=(tex2D(_MainTex,i.uv+d).rgb+tex2D(_MainTex,i.uv-d).rgb+
                       tex2D(_MainTex,i.uv+d*float2(-1,1)).rgb+tex2D(_MainTex,i.uv+d*float2(1,-1)).rgb)*.25;
             float peak=max(c.r,max(c.g,c.b));
-            return float4(c*smoothstep(.63,1.12,peak),1);
+            return float4(c*smoothstep(.76,1.30,peak),1);
         }
         float4 Blur(v2f_img i) : SV_Target {
             float2 axis=_BlurAxis*abs(_MainTex_TexelSize.xy);
@@ -29,8 +29,9 @@ Shader "Hidden/Abyssborne/ReefBloom" {
         float4 Composite(v2f_img i) : SV_Target {
             float3 base=tex2D(_MainTex,i.uv).rgb;
             float3 glow=tex2D(_ReefBloomTex,i.uv).rgb;
-            float3 exposed=base+glow*.28;
-            return float4(exposed/(1+max(0,exposed-.80)*.45),1);
+            float3 exposed=base+glow*.33;
+            float peak=max(exposed.r,max(exposed.g,exposed.b));
+            return float4(exposed/(1+max(0,peak-.71)*.57),1);
         }
         ENDCG
         Pass {

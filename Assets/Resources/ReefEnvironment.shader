@@ -68,14 +68,14 @@ Shader "Abyssborne/Reef Environment" {
                             lerp(hash2D(cell + float2(0,1)), hash2D(cell + 1), weight.x), weight.y);
             }
 
-            float caustic(float2 p, float time) {
-                float2 warp = float2(sin(p.y * 1.5 + time), sin(p.x * 1.3 - time * .82));
-                float a = sin(p.x * 2.2 + p.y * .6 + warp.x * 1.45 + time);
-                float b = sin(p.y * 2.4 - p.x * .72 + warp.y * 1.5 - time * .68);
-                return pow(saturate(1 - abs(a + b) * 1.9), 4) * (.35 + .65 * abs(a));
+            float surfacePores(float2 p)
+            {
+                float2 cell = floor(p);
+                float2 offset = float2(hash2D(cell), hash2D(cell + 12.4)) * .46 + .27;
+                return 1 - smoothstep(.075, .19, length(frac(p) - offset));
             }
 
-            fixed4 frag(Varyings input, fixed facing : VFACE) : SV_Target {
+            float4 frag(Varyings input, fixed facing : VFACE) : SV_Target {
                 float3 normal = normalize(input.normal);
                 if (facing < 0) normal = -normal;
                 float2 p = input.world.xz;
@@ -87,39 +87,50 @@ Shader "Abyssborne/Reef Environment" {
                 if (_Sand > .5) {
                     float broad = valueNoise(p * .32) * .66 + valueNoise(p * .94) * .34;
                     float sheltered = 1 - smoothstep(-7, 20, p.y + 3 * (broad - .5));
-                    float ripple = dot(p, float2(3.6, 8.1)) + valueNoise(p * .29) * 6 + sin(p.x * 1.8) * .35;
+                    float ripple = dot(p, float2(3.1, 7.2)) + valueNoise(p * .31) * 8 + sin(p.x * 1.25) * .52;
+                    float crossRipples = dot(p, float2(7.7,-2.4)) + broad * 8;
                     float crest = sin(ripple) * .5 + .5;
-                    float grain = (valueNoise(p * 85) - .5) * grainFade;
-                    float shell = step(.91, hash2D(floor(p * 22))) * grainFade;
-                    float3 openSand = lerp(float3(.42,.46,.46), float3(.77,.72,.62), broad);
-                    float3 nurserySand = lerp(float3(.47,.35,.20), float3(.99,.79,.46), broad);
+                    float rippleFade = 1 - smoothstep(10, 23, distanceToCamera);
+                    float grain = (valueNoise(p * 68) - .5) * grainFade;
+                    float fragments = surfacePores(p * 17) * grainFade;
+                    float patch = smoothstep(.36,.78,valueNoise(p * .59 + 19));
+                    float3 openSand = lerp(float3(.26,.34,.39), float3(.60,.65,.62), broad);
+                    float3 nurserySand = lerp(float3(.42,.31,.24), float3(.87,.71,.48), broad);
                     albedo = lerp(openSand, nurserySand, sheltered);
-                    albedo *= .83 + .18 * crest + grain * .19 + shell * .11;
-                    normal = normalize(normal + float3(.064,0,.125) * cos(ripple));
+                    albedo = lerp(albedo, albedo * float3(.56,.78,.82), patch * .55);
+                    albedo *= .83 + .18 * crest + grain * .24 + fragments * .14;
+                    normal = normalize(normal + rippleFade * (float3(.081,0,.166) * cos(ripple)
+                        + float3(.049,0,-.024) * cos(crossRipples)));
                 } else {
                     float2 stone = (p + input.world.y * float2(.6,.83)) * 7.2;
                     float sediment = valueNoise(stone);
                     float grain = valueNoise((p - input.world.y * .47) * 55) - .5;
-                    albedo = lerp(albedo * _Tint.rgb, _Tint.rgb * (.42 + .61 * max(albedo.r,albedo.g)), _Coral);
-                    albedo *= .77 + sediment * .42 + grain * grainFade * .18;
+                    float strata = sin(input.world.y * 17 + valueNoise(p * 1.7) * 6) * .5 + .5;
+                    float algae = smoothstep(.38,.74,valueNoise(stone * .16));
+                    float3 limestone = albedo * _Tint.rgb * lerp(float3(.66,.67,.81), float3(.78,1.03,.84), algae);
+                    float tips = smoothstep(.08,.92,input.height);
+                    float pores = surfacePores(stone * 2.45) * grainFade;
+                    float3 coral = _Tint.rgb * (.34 + .47 * tips + .32 * max(albedo.r,albedo.g));
+                    coral *= .98 - pores * .34;
+                    albedo = lerp(limestone * (.88 + .20 * strata), coral, _Coral);
+                    albedo *= .76 + sediment * .41 + grain * grainFade * .21;
                     float2 relief = float2(valueNoise(stone + float2(.29,0)), valueNoise(stone + float2(0,.29))) - sediment;
-                    normal = normalize(normal + float3(relief.x,0,relief.y) * (.65 * grainFade));
+                    normal = normalize(normal + float3(relief.x,0,relief.y) * (.89 * grainFade));
                 }
 
                 float3 lightDirection = normalize(_ReefSunDirection);
                 float lambert = saturate(dot(normal, lightDirection));
-                float attenuation = exp(-depth * .052);
                 float shadow = SHADOW_ATTENUATION(input);
-                float2 projection = p + depth * lightDirection.xz / lightDirection.y;
-                float caustics = .67 * caustic(projection * 1.57, _Time.y * .47);
-                caustics += .33 * caustic(projection.yx * 2.83 + 1.6, -_Time.y * .63);
-                caustics *= attenuation * (.23 + .77 * lambert);
-                float3 rgb = albedo * (float3(.33,.45,.56) + lambert * float3(1.04,1.10,1.05) * attenuation * shadow);
-                rgb += caustics * float3(.26,.39,.44) * shadow;
+                float3 sun = ReefSunlight(depth) * shadow;
+                float caustics = ReefCaustics(input.world, normal, depth);
+                float3 ambient = lerp(float3(.25,.32,.48), float3(.42,.56,.68), saturate(normal.y * .5 + .5));
+                float cavity = lerp(.72, 1, saturate(input.height * 2 + .30 + normal.y * .28));
+                float3 rgb = albedo * (ambient * lerp(cavity, 1, _Sand) + lambert * float3(1.13,1.18,1.15) * sun);
+                rgb += caustics * float3(.39,.57,.66) * sun;
                 float tip = smoothstep(.24,.87,input.height);
                 float polyp = smoothstep(.57,.94,valueNoise(p * 23 + input.world.y * 14));
                 rgb += _Tint.rgb * _Glow * tip * (.48 + .99 * polyp);
-                return fixed4(ThroughWater(rgb, input.world), 1);
+                return float4(ThroughWater(rgb, input.world), 1);
             }
             ENDCG
         }
