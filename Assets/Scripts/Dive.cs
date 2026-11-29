@@ -15,12 +15,14 @@ public sealed class Dive : MonoBehaviour {
         public SpeciesDefinition profile;
         public int hp,portions;
         public float timer,fear,phase,windup,carcassLife,gut;
-        public bool aimingAtPlayer;
+        public bool aimingAtPlayer, removed;
         public Vector3 home,recoil;
-        public bool Dead=>hp<=0;
+        public bool Dead => removed || hp <= 0;
     }
     readonly List<Animal> school=new List<Animal>();
     FoodSystem food;
+    ModelPool fishModels;
+    BloodPlumePool plumePool;
     readonly List<Transform> brood=new List<Transform>();
     readonly Mesh[] models=new Mesh[4];
     SpeciesDefinition[] species;
@@ -79,6 +81,8 @@ public sealed class Dive : MonoBehaviour {
         Random.InitState(731);Application.targetFrameRate=60;
         jawPose=new MaterialPropertyBlock();
         skin=new Material(Resources.Load<Shader>("Lagoon"));
+        fishModels = new ModelPool(skin, 128);
+        plumePool = new BloodPlumePool();
         species = new[]
         {
             SpeciesDefinition.LoadNursery("Chromis"),
@@ -149,17 +153,17 @@ public sealed class Dive : MonoBehaviour {
             portions = profile.carcassPortions,
             phase = Random.value * 6
         };
-        animal.model = LagoonWorld.Model(profile.displayName, models[profile.prototypeMesh], skin).transform;
+        animal.model = fishModels.Rent(profile.displayName, models[profile.prototypeMesh], position, profile.spawnScale);
         animal.renderer = animal.model.GetComponent<MeshRenderer>();
-        animal.model.position = position;
-        animal.model.localScale = Vector3.one * profile.spawnScale;
         school.Add(animal);
         return animal;
     }
     void ResetDive(){
         Random.InitState(731);
-        foreach(var a in school)Destroy(a.model.gameObject);school.Clear();
+        foreach (Animal animal in school) ReleaseAnimal(animal);
+        school.Clear();
         food.Clear();
+        plumePool.Clear();
         ClearBrood();
         player.Reset(RaisesBrood ? StartPoint : HuntStart, PlayerProfile, models[PlayerProfile.prototypeMesh]);
         health=PlayerProfile.playerHealth;stamina=100;gut=digested=cooldown=ouch=0;level=1;kills=0;wholePrey=null;nearFood=null;
@@ -209,6 +213,7 @@ public sealed class Dive : MonoBehaviour {
     }
     void Begin(PlayerSpecies selected){playerSpecies=selected;session.StartRound();}
     void Update(){
+        plumePool.Advance(Time.time);
         audioMix.SetMix(1-cam.transform.position.y,Mathf.Abs(player.Pace),health*100/PlayerProfile.playerHealth,mode!=Mode.Dive);
         if(mode==Mode.Title){UpdateSpeciesPreview();return;}
         if(Input.GetKeyDown(KeyCode.Escape)){session.TogglePause();return;}
@@ -262,7 +267,7 @@ public sealed class Dive : MonoBehaviour {
         chaseCamera.ShowPreview(hero.position);
     }
     void ClearBrood(){
-        foreach(var child in brood)Destroy(child.gameObject);
+        foreach (Transform child in brood) fishModels.Release(child);
         brood.Clear();
     }
     void DropForage(){
@@ -282,7 +287,7 @@ public sealed class Dive : MonoBehaviour {
         if(firstGoal==FirstGoal.ReturnToShelter&&(NearNursery(NestPoint,.9f)||NearNursery(reserveNest,.9f)))
             firstGoal=FirstGoal.Complete;
         if(firstCatch==null)return;
-        if(firstGoal==FirstGoal.ScavengeCatch&&firstCatch.portions<=0&&!food.HasPieceFrom(firstCatch.model)){
+        if(firstGoal==FirstGoal.ScavengeCatch&&firstCatch.portions<=0&&!food.HasPieceFrom(firstCatch)){
             firstCatch=null;
             firstGoal=FirstGoal.FindFood;
         }else if(firstGoal==FirstGoal.ContestCatch&&(firstCatch.portions<=0||ReachedHideout())){
@@ -343,10 +348,8 @@ public sealed class Dive : MonoBehaviour {
             if(eggTime<=0){
                 ClearBrood();
                 for(int i=0;i<3;i++){
-                    Transform fry=LagoonWorld.Model("Clownfish fry",models[species[(int)PlayerSpecies.Clownfish].prototypeMesh],skin).transform;
-                    fry.localScale=Vector3.one*.17f;
-                    fry.position=EggPosition(i);
-                    brood.Add(fry);
+                    Mesh mesh = models[species[(int)PlayerSpecies.Clownfish].prototypeMesh];
+                    brood.Add(fishModels.Rent("Clownfish fry", mesh, EggPosition(i), .17f));
                 }
                 nest=Nest.Fry;level=3;audioMix.PlayNestCue();
             }
@@ -366,9 +369,7 @@ public sealed class Dive : MonoBehaviour {
             else if(NearNursery(reserveNest,2.15f)&&!IsNestThreatened(reserveNest))activeNest=reserveNest;
             else return;
             for(int i=0;i<3;i++){
-                Transform egg=LagoonWorld.Model("Clownfish egg",eggMesh,skin).transform;
-                egg.position=EggPosition(i);
-                brood.Add(egg);
+                brood.Add(fishModels.Rent("Clownfish egg", eggMesh, EggPosition(i)));
             }
             nest=Nest.Eggs;eggTime=HatchDuration;audioMix.PlayNestCue();
         }else if(nest==Nest.Fry){
@@ -431,7 +432,7 @@ public sealed class Dive : MonoBehaviour {
         sound.PlayOneShot(snap);
         a.recoil=hero.forward*(a.Dead?.55f:1.15f)/Mathf.Max(a.model.localScale.x,.65f);
         if(a.Dead){
-            if (!food.TryTear(a.model, ref a.portions, contact + Vector3.up * .12f)) return;
+            if (!food.TryTear(a.model, a, ref a.portions, contact + Vector3.up * .12f)) return;
             if(a.portions==0)Remove(a);
             return;
         }
@@ -460,19 +461,22 @@ public sealed class Dive : MonoBehaviour {
         if(!victim.Dead)return;
         victim.windup=0;victim.opponent=null;victim.carcassLife=85;SetJaw(victim.renderer,0);
     }
-    void Blood(Vector3 p){
-        var g=new GameObject("Blood plume");g.transform.position=p;
-        var fx=g.AddComponent<ParticleSystem>();fx.Stop(true,ParticleSystemStopBehavior.StopEmittingAndClear);
-        var main=fx.main;main.loop=false;main.startLifetime=.66f;main.startSize=.12f;main.startSpeed=.48f;main.startColor=new Color(.57f,.055f,.12f,.68f);
-        var renderer=fx.GetComponent<ParticleSystemRenderer>();renderer.sharedMaterial=bloodMaterial;
-        var em=fx.emission;em.rateOverTime=0;fx.Play();fx.Emit(15);Destroy(g,1);
+    void Blood(Vector3 position) => plumePool.Emit(position);
+
+    void Remove(Animal animal)
+    {
+        if (!school.Remove(animal)) return;
+        ReleaseAnimal(animal);
+        if (wholePrey == animal) wholePrey = null;
     }
-    Material bloodMat;Material bloodMaterial{get{if(!bloodMat)bloodMat=new Material(Resources.Load<Shader>("Plume"));return bloodMat;}}
-    void Remove(Animal a){
-        school.Remove(a);
-        Destroy(a.model.gameObject);
-        if(wholePrey==a)wholePrey=null;
+
+    void ReleaseAnimal(Animal animal)
+    {
+        animal.removed = true;
+        animal.portions = 0;
+        fishModels.Release(animal.model);
     }
+
     float SelectedMealAmount => nearFood != null ? FoodSystem.PortionAmount : wholePrey != null
         ? wholePrey.profile.wholePreyNutrition : 0;
     void Eat()
@@ -494,7 +498,7 @@ public sealed class Dive : MonoBehaviour {
         sound.PlayOneShot(swallow);
         if(firstGoal==FirstGoal.FindFood&&RaisesBrood){
             firstGoal=FirstGoal.ReturnToShelter;
-        }else if(firstGoal==FirstGoal.ScavengeCatch&&meal!=null&&ReferenceEquals(meal.Source,firstCatch.model)){
+        }else if(firstGoal==FirstGoal.ScavengeCatch&&meal!=null&&ReferenceEquals(meal.Source,firstCatch)){
             firstGoal=FirstGoal.ContestCatch;
         }else if(RaisesBrood&&level>=2&&nest!=Nest.Complete){
             provisions=Mathf.Min(3,provisions+1);
@@ -797,6 +801,15 @@ public sealed class Dive : MonoBehaviour {
         GUI.DrawTexture(new Rect(width*.38f,0,width*.30f,height),backdrop);
     }
     void OnDestroy(){
+        if (fishModels != null)
+        {
+            foreach (Animal animal in school) ReleaseAnimal(animal);
+            school.Clear();
+            ClearBrood();
+            fishModels.Dispose();
+        }
+        food?.Dispose();
+        plumePool?.Dispose();
         if(backdrop)Destroy(backdrop);
         if(tooth)Destroy(tooth);
     }
