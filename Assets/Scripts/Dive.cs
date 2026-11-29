@@ -25,6 +25,9 @@ public sealed class Dive : MonoBehaviour {
     BloodPlumePool plumePool;
     readonly List<Transform> brood=new List<Transform>();
     readonly Mesh[] models=new Mesh[4];
+    readonly Material[][] modelMaterials=new Material[4][];
+    // Hand-made models in Resources/Creatures/<id>, indexed like models[]; others keep ReefMesh.Fish().
+    static readonly string[] creatureArt={null,"amphiprion_ocellaris",null,null};
     SpeciesDefinition[] species;
     SpeciesDefinition juvenileChromis;
     Material skin;Mesh eggMesh;Transform hero;MeshRenderer heroRenderer;PlayerController player;ChaseCamera chaseCamera; AudioSource sound; AudioClip snap,whiff,swallow;
@@ -99,7 +102,12 @@ public sealed class Dive : MonoBehaviour {
         juvenileChromis = SpeciesDefinition.LoadNursery("JuvenileChromis");
         rampageRules = Resources.Load<RampageRules>("NurseryRules/Rampage");
         LagoonWorld.Create();
-        for(int i=0;i<4;i++)models[i]=ReefMesh.Fish(i);
+        var texturedSkin=Resources.Load<Shader>("LagoonTextured");
+        for(int i=0;i<4;i++){
+            var art=creatureArt[i]!=null?CreatureArt.Load(creatureArt[i],texturedSkin):null;
+            models[i]=art!=null?art.mesh:ReefMesh.Fish(i);
+            modelMaterials[i]=art!=null?art.materials:new[]{skin};
+        }
         var chunk=new ReefMesh();chunk.Limb(Vector3.down*.10f,Vector3.up*.11f,.17f,.07f,LagoonWorld.Tint("A92E44"),LagoonWorld.Tint("FFAC87"));
         Mesh morselMesh=chunk.Finish("Morsel");
         var plankton=new ReefMesh();
@@ -118,6 +126,7 @@ public sealed class Dive : MonoBehaviour {
         eggMesh=egg.Finish("Clownfish egg");
         hero=LagoonWorld.Model("Player • " + PlayerName,models[PlayerProfile.prototypeMesh],skin).transform;
         heroRenderer=hero.GetComponent<MeshRenderer>();
+        DressHero(PlayerProfile);
         player = new PlayerController(hero);
         chaseCamera = new ChaseCamera();
         session = new GameSession(ResetDive);
@@ -160,7 +169,9 @@ public sealed class Dive : MonoBehaviour {
             portions = profile.carcassPortions,
             phase = Random.value * 6
         };
-        animal.model = fishModels.Rent(profile.displayName, models[profile.prototypeMesh], position, profile.spawnScale);
+        int prototype = profile.prototypeMesh;
+        animal.model = fishModels.Rent(profile.displayName, models[prototype], position, profile.spawnScale,
+            modelMaterials[prototype]);
         animal.renderer = animal.model.GetComponent<MeshRenderer>();
         school.Add(animal);
         return animal;
@@ -227,6 +238,7 @@ public sealed class Dive : MonoBehaviour {
         float nutrition = rampage == null ? 0 : RampageSizeNutrition;
         player.Reset(RaisesBrood ? StartPoint : HuntStart, PlayerProfile, models[PlayerProfile.prototypeMesh], nutrition,
             rampage?.ExtraSizeMultiplier ?? 1);
+        DressHero(PlayerProfile);
         health = PlayerProfile.playerHealth;
         stamina = 100;
         level = rampage?.Stage ?? 1;
@@ -369,6 +381,7 @@ public sealed class Dive : MonoBehaviour {
         SpeciesDefinition preview = species[(int)highlightedSpecies];
         player.Preview(StartPoint + new Vector3(.26f, 0, .05f), models[preview.prototypeMesh],
             preview.previewScale, Time.unscaledTime);
+        DressHero(preview);
         chaseCamera.ShowPreview(hero.position);
     }
     void ClearBrood(){
@@ -453,8 +466,9 @@ public sealed class Dive : MonoBehaviour {
             if(eggTime<=0){
                 ClearBrood();
                 for(int i=0;i<3;i++){
-                    Mesh mesh = models[species[(int)PlayerSpecies.Clownfish].prototypeMesh];
-                    brood.Add(fishModels.Rent("Clownfish fry", mesh, EggPosition(i), .17f));
+                    int prototype = species[(int)PlayerSpecies.Clownfish].prototypeMesh;
+                    brood.Add(fishModels.Rent("Clownfish fry", models[prototype], EggPosition(i), .17f,
+                        modelMaterials[prototype]));
                 }
                 nest=Nest.Fry;level=3;audioMix.PlayNestCue();
             }
@@ -484,6 +498,10 @@ public sealed class Dive : MonoBehaviour {
             audioMix.PlayNestCue();
             if(broodFed==brood.Count){nest=Nest.Complete;level=4;session.EndRound(true);}
         }
+    }
+    // PlayerController swaps the hero mesh; this keeps its materials in step with that mesh.
+    void DressHero(SpeciesDefinition profile){
+        heroRenderer.sharedMaterials=modelMaterials[profile.prototypeMesh];
     }
     void SetJaw(MeshRenderer renderer,float opening){
         jawPose.SetFloat(JawOpen,opening);
