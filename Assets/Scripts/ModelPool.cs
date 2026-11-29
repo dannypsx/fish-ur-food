@@ -9,20 +9,25 @@ internal sealed class ModelPool : IDisposable
     static readonly ProfilerMarker CreateMarker = new ProfilerMarker("FishUrFood.Pool.CreateModel");
     readonly ObjectPool<Transform> entries;
     readonly Material material;
+    readonly Material[] defaultMaterials;
 
     internal ModelPool(Material material, int maxInactive)
     {
         this.material = material;
+        defaultMaterials = new[] { material };
         entries = new ObjectPool<Transform>(Create, actionOnRelease: Hide, actionOnDestroy: Destroy,
             maxSize: maxInactive);
     }
 
-    internal Transform Rent(string name, Mesh mesh, Vector3 position, float scale = 1)
+    // materials: one per submesh of a textured creature model; null uses the pool's material.
+    internal Transform Rent(string name, Mesh mesh, Vector3 position, float scale = 1, Material[] materials = null)
     {
         Transform model = entries.Get();
         model.name = name;
         model.GetComponent<MeshFilter>().sharedMesh = mesh;
-        model.GetComponent<MeshRenderer>().SetPropertyBlock(null);
+        var renderer = model.GetComponent<MeshRenderer>();
+        renderer.sharedMaterials = materials ?? defaultMaterials;
+        renderer.SetPropertyBlock(null);
         model.SetPositionAndRotation(position, Quaternion.identity);
         model.localScale = Vector3.one * scale;
         model.gameObject.SetActive(true);
