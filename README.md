@@ -7,7 +7,7 @@
 1. ตั้งค่า Git LFS ด้วย `git lfs install` ก่อนโคลนรีโป ใช้ `git lfs pull` หลังสลับ branch หรือถ้าไฟล์โมเดลยังเป็น pointer แล้วเลือกโฟลเดอร์ที่มี Assets, Packages และ ProjectSettings
 2. เปิด Unity Hub เลือก Installs และติดตั้ง Unity 6.3 LTS รุ่น 6000.3.x หาก Hub ถามให้อัปเกรดจาก 6000.3.0f1 ไปแพตช์ใหม่ในสายเดียวกันให้เลือกเปิดด้วยรุ่นที่ติดตั้ง
 3. ใน Projects เลือก Add project from disk แล้วเลือกโฟลเดอร์โปรเจกต์ รอให้ Editor นำเข้าไฟล์เสร็จ
-4. ดับเบิลคลิก Assets/Scenes/Nursery.unity แล้วกด Play เลือกโหมด Free Swim, Timed หรือ Nursery และเลือก Ocellaris clownfish หรือ Peacock grouper ในหน้าต่าง Game แล้วกด Dive ฉากแนวปะการังและโมเดลสร้างตอนเริ่มเล่น
+4. ดับเบิลคลิก Assets/Scenes/Nursery.unity แล้วกด Play เลือกโหมด Free Swim, Timed หรือ Nursery และเลือก Ocellaris clownfish หรือ Coral hind ในหน้าต่าง Game แล้วกด Dive ฉากแนวปะการังและโมเดลสร้างตอนเริ่มเล่น
 5. สร้างไฟล์สำหรับเปิดเล่นนอก Editor ที่เมนู FISH UR FOOD → Build Windows Demo ผลอยู่ใน Build/FishUrFood.exe เวลาแจกให้นำโฟลเดอร์ Build ทั้งหมดไปด้วยกัน
 
 ## วิธีเล่น
