@@ -4,7 +4,7 @@
 อ่าน [ข้อตกลงการทำงานของทีม](CONTRIBUTING.md) ก่อนเริ่มแก้โปรเจกต์ ใช้ [แผนพัฒนาสำหรับทีมและ Milestones](docs/DEVELOPMENT_ROADMAP_TH.md) เพื่อจัดลำดับงาน และใช้ [สเปกอันดามัน](ANDAMAN_GAME_DESIGN_TH.md) เป็นข้อมูลฉาก สายพันธุ์ และโหมดชีวิต
 
 ## เปิดเล่นครั้งแรก
-1. โคลนรีโปหรือแตก ZIP แล้วเลือกโฟลเดอร์โปรเจกต์ที่มี Assets, Packages และ ProjectSettings
+1. ตั้งค่า Git LFS ด้วย `git lfs install` ก่อนโคลนรีโป ใช้ `git lfs pull` หลังสลับ branch หรือถ้าไฟล์โมเดลยังเป็น pointer แล้วเลือกโฟลเดอร์ที่มี Assets, Packages และ ProjectSettings
 2. เปิด Unity Hub เลือก Installs และติดตั้ง Unity 6.3 LTS รุ่น 6000.3.x หาก Hub ถามให้อัปเกรดจาก 6000.3.0f1 ไปแพตช์ใหม่ในสายเดียวกันให้เลือกเปิดด้วยรุ่นที่ติดตั้ง
 3. ใน Projects เลือก Add project from disk แล้วเลือกโฟลเดอร์โปรเจกต์ รอให้ Editor นำเข้าไฟล์เสร็จ
 4. ดับเบิลคลิก Assets/Scenes/Nursery.unity แล้วกด Play เลือก Ocellaris clownfish หรือ Peacock grouper ในหน้าต่าง Game แล้วกด Dive ฉากแนวปะการังและโมเดลสร้างตอนเริ่มเล่น
