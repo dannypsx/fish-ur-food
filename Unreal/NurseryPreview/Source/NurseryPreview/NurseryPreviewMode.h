@@ -111,7 +111,9 @@ private:
     float SwimPace = 0.f;
     float SwimPhase = 0.f;
     float TurnBend = 0.f;
-    float DesiredArmLength = 295.f;
+    float VisualPitch = 0.f;
+    float VisualRoll = 0.f;
+    float DesiredArmLength = 270.f;
     float BiteElapsed = -1.f;
     float BiteRecovery = 0.f;
     float BiteOpening = 0.f;
