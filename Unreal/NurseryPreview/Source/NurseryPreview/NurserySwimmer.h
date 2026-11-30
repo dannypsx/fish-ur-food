@@ -9,6 +9,7 @@ class UCameraComponent;
 class UCapsuleComponent;
 class UStaticMeshComponent;
 class USpringArmComponent;
+class UPointLightComponent;
 
 UCLASS()
 class NURSERYPREVIEW_API ANurserySwimmer : public APawn
@@ -17,6 +18,7 @@ class NURSERYPREVIEW_API ANurserySwimmer : public APawn
 
 public:
     ANurserySwimmer();
+    virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
 
     float GetHealth() const { return Health; }
     float GetMaxHealth() const { return MaxHealth; }
@@ -92,11 +94,15 @@ private:
     void ApplySpeciesAppearance();
     void ApplyGrowthScale();
     void AdvanceSwimPhase(float DeltaSeconds, float Rate);
+    void UpdateShowcase(float DeltaSeconds, bool bShowcase);
+    void UpdateUnderwaterGrade();
 
     UPROPERTY(VisibleAnywhere) TObjectPtr<UCapsuleComponent> Body;
     UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Fish;
     UPROPERTY(VisibleAnywhere) TObjectPtr<USpringArmComponent> Boom;
     UPROPERTY(VisibleAnywhere) TObjectPtr<UCameraComponent> Camera;
+    UPROPERTY(VisibleAnywhere) TObjectPtr<UPointLightComponent> ShowcaseLight;
+    float ShowcaseBlend = 0.f;
 
     EPlayerSpecies Species = EPlayerSpecies::CoralHind;
     FVector2D SwimInput = FVector2D::ZeroVector;

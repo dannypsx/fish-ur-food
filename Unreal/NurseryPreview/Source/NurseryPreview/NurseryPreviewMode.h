@@ -110,6 +110,8 @@ private:
     void AdvancePopups(float DeltaSeconds);
     void AdvanceTimedClock(float DeltaSeconds, ANurserySwimmer* Player);
     void BuildMarineSnow();
+    void BuildBubbleVents();
+    void AdvanceBubbleVents(float DeltaSeconds);
     void AdvanceMarineSnow(float DeltaSeconds, const ANurserySwimmer* Player);
     void AdvanceHeldPrey(float DeltaSeconds, ANurserySwimmer* Player);
     void PullSuctionFood(float DeltaSeconds, const ANurserySwimmer* Player);
@@ -175,6 +177,10 @@ private:
     TWeakObjectPtr<AStaticMeshActor> DenBeacon;
     TWeakObjectPtr<AStaticMeshActor> NestBeacon;
     TWeakObjectPtr<UInstancedStaticMeshComponent> MarineSnowMesh;
+    TWeakObjectPtr<UInstancedStaticMeshComponent> BubbleVentMesh;
+    TArray<FVector> BubbleVentOrigins;
+    TArray<FTransform> BubbleVentTransforms;
+    float BubbleVentTime = 0.f;
     TWeakObjectPtr<UDirectionalLightComponent> SunLightComp;
     TWeakObjectPtr<USkyLightComponent> SkyLightComp;
     TWeakObjectPtr<UExponentialHeightFogComponent> FogComp;
