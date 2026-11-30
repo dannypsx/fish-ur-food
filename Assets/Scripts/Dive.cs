@@ -27,7 +27,7 @@ public sealed partial class Dive : MonoBehaviour {
     readonly Mesh[] models=new Mesh[4];
     readonly Material[][] modelMaterials=new Material[4][];
     // Hand-made models in Resources/Creatures/<id>, indexed like models[]; others keep ReefMesh.Fish().
-    static readonly string[] creatureArt={null,"amphiprion_ocellaris",null,null};
+    static readonly string[] creatureArt={null,"amphiprion_ocellaris",null,"cephalopholis_miniata"};
     SpeciesDefinition[] species;
     SpeciesDefinition juvenileChromis;
     Material skin;Mesh eggMesh;Transform hero;MeshRenderer heroRenderer;PlayerController player;ChaseCamera chaseCamera; AudioSource sound; AudioClip snap,whiff,swallow;
