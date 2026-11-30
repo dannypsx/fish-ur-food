@@ -151,69 +151,64 @@ def water_surface():
 
 
 def add_fish_animation(material):
-    world_pos = EDITOR.create_material_expression(material, unreal.MaterialExpressionWorldPosition)
-    actor_pos = EDITOR.create_material_expression(material, unreal.MaterialExpressionActorPositionWS)
-    rel_world = EDITOR.create_material_expression(material, unreal.MaterialExpressionSubtract)
-    EDITOR.connect_material_expressions(world_pos, "", rel_world, "A")
-    EDITOR.connect_material_expressions(actor_pos, "", rel_world, "B")
-
-    to_local = EDITOR.create_material_expression(material, unreal.MaterialExpressionTransform)
-    to_local.set_editor_property("transform_source_type", unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD)
-    to_local.set_editor_property("transform_type", unreal.MaterialVectorCoordTransform.TRANSFORM_LOCAL)
-    EDITOR.connect_material_expressions(rel_world, "", to_local, "")
-
+    # Fish meshes are scaled to gameplay size after import. Shape the motion in
+    # normalized local coordinates so it follows the mesh instead of its units.
+    position = EDITOR.create_material_expression(material, unreal.MaterialExpressionPreSkinnedPosition)
+    bounds = EDITOR.create_material_expression(material, unreal.MaterialExpressionPreSkinnedLocalBounds)
     time_node = EDITOR.create_material_expression(material, unreal.MaterialExpressionTime)
-    swim_rate = EDITOR.create_material_expression(material, unreal.MaterialExpressionScalarParameter)
-    swim_rate.set_editor_property("parameter_name", "SwimRate")
-    swim_rate.set_editor_property("default_value", 6.5)
-
-    jaw_open = EDITOR.create_material_expression(material, unreal.MaterialExpressionScalarParameter)
-    jaw_open.set_editor_property("parameter_name", "JawOpen")
-    jaw_open.set_editor_property("default_value", 0.0)
 
     custom = EDITOR.create_material_expression(material, unreal.MaterialExpressionCustom)
     custom.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
     custom.set_editor_property("code", """
-        // Travelling body-tail swim wave + lower-jaw bite opening (matching Unity LagoonTextured.shader).
-        // amphiprion_ocellaris local bounds are roughly Y along body length, X lateral, Z vertical.
-        float phase = ActorPos.x * 0.016 + ActorPos.y * 0.010;
-        float along = clamp(LocalPos.y / 48.0, -1.2, 1.2);
-        float tailWeight = saturate(0.15 + 0.85 * saturate((0.45 - along) * 0.9));
-        float wave = sin(PhaseTime * SwimRate + phase + along * 3.4);
-        float3 offset = float3(tailWeight * tailWeight * 5.8 * wave, 0.0, 0.0);
+        // The Ocellaris mesh faces +Y, with X lateral and Z vertical.
+        float bodyLength = max(BoundsMax.y - BoundsMin.y, 0.001);
+        float bodyHeight = max(BoundsMax.z - BoundsMin.z, 0.001);
+        float along = saturate((LocalPos.y - BoundsMin.y) / bodyLength);
+        float height = saturate((LocalPos.z - BoundsMin.z) / bodyHeight);
+        float tailWeight = 1.0 - smoothstep(0.08, 0.70, along);
+        float phase = SwimPhase >= 0.0 ? SwimPhase : PhaseTime * SwimRate + SwimPhaseOffset;
+        float wave = sin(phase + along * 4.0);
+        float3 offset = float3(bodyLength * 0.055 * tailWeight * tailWeight * wave, 0.0, 0.0);
 
-        // Jaw opening: rotate front-lower mouth vertices downward around jaw hinge.
-        float jawMask = saturate((along - 0.25) * 2.2) * saturate((-LocalPos.z + 4.0) / 14.0);
-        float rot = JawOpen * jawMask * 0.65;
-        if (rot > 0.001)
-        {
-            float2 hinge = float2(18.0, -2.0);
-            float2 rel = float2(LocalPos.y, LocalPos.z) - hinge;
-            float s = sin(rot), c = cos(rot);
-            float2 rotated = float2(c * rel.x + s * rel.y, -s * rel.x + c * rel.y) + hinge;
-            offset.y += rotated.x - LocalPos.y;
-            offset.z += rotated.y - LocalPos.z;
-        }
+        float jawMask = smoothstep(0.76, 0.98, along) * (1.0 - smoothstep(0.25, 0.50, height));
+        float angle = JawOpen * jawMask * 0.50;
+        float2 hinge = lerp(BoundsMin.yz, BoundsMax.yz, float2(0.82, 0.43));
+        float2 mouth = LocalPos.yz - hinge;
+        float s = sin(angle), c = cos(angle);
+        offset.yz += float2(c * mouth.x + s * mouth.y, -s * mouth.x + c * mouth.y) - mouth;
         return offset;
     """)
+
+    sources = {
+        "LocalPos": (position, ""),
+        "BoundsMin": (bounds, "Min"),
+        "BoundsMax": (bounds, "Max"),
+        "PhaseTime": (time_node, ""),
+    }
+    for name, default in (("SwimRate", 6.5), ("SwimPhase", -1.0),
+                          ("SwimPhaseOffset", 0.0), ("JawOpen", 0.0)):
+        parameter = EDITOR.create_material_expression(material, unreal.MaterialExpressionScalarParameter)
+        parameter.set_editor_property("parameter_name", name)
+        parameter.set_editor_property("default_value", default)
+        sources[name] = (parameter, "")
+
     inputs = []
-    for name in ("LocalPos", "ActorPos", "PhaseTime", "SwimRate", "JawOpen"):
+    for name in sources:
         entry = unreal.CustomInput()
         entry.set_editor_property("input_name", name)
         inputs.append(entry)
     custom.set_editor_property("inputs", inputs)
-
-    EDITOR.connect_material_expressions(to_local, "", custom, "LocalPos")
-    EDITOR.connect_material_expressions(actor_pos, "", custom, "ActorPos")
-    EDITOR.connect_material_expressions(time_node, "", custom, "PhaseTime")
-    EDITOR.connect_material_expressions(swim_rate, "", custom, "SwimRate")
-    EDITOR.connect_material_expressions(jaw_open, "", custom, "JawOpen")
+    for name, (expression, output) in sources.items():
+        if not EDITOR.connect_material_expressions(expression, output, custom, name):
+            raise RuntimeError(f"Could not connect fish animation input {name} on {material.get_name()}")
 
     to_world = EDITOR.create_material_expression(material, unreal.MaterialExpressionTransform)
     to_world.set_editor_property("transform_source_type", unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_LOCAL)
     to_world.set_editor_property("transform_type", unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD)
-    EDITOR.connect_material_expressions(custom, "", to_world, "")
-    EDITOR.connect_material_property(to_world, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
+    if not EDITOR.connect_material_expressions(custom, "", to_world, "") or not EDITOR.connect_material_property(
+        to_world, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET
+    ):
+        raise RuntimeError(f"Could not connect fish animation on {material.get_name()}")
 
 
 def add_foliage_sway(material):

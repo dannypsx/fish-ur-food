@@ -80,6 +80,7 @@ private:
     void RequestRestart();
     void ApplySpeciesAppearance();
     void ApplyGrowthScale();
+    void AdvanceSwimPhase(float DeltaSeconds, float Rate);
 
     UPROPERTY(VisibleAnywhere) TObjectPtr<UCapsuleComponent> Body;
     UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Fish;
@@ -100,6 +101,7 @@ private:
     float BaseMeshScale = 1.f;
     float BaseMeshYaw = 0.f;
     float SwimPace = 0.f;
+    float SwimPhase = 0.f;
     float BiteElapsed = -1.f;
     float BiteRecovery = 0.f;
     float BiteOpening = 0.f;

@@ -232,6 +232,12 @@ void ANurserySwimmer::ApplyGrowthScale()
     Fish->SetRelativeScale3D(FVector(BaseMeshScale * Ratio));
 }
 
+void ANurserySwimmer::AdvanceSwimPhase(float DeltaSeconds, float Rate)
+{
+    SwimPhase = FMath::Fmod(SwimPhase + DeltaSeconds * Rate, UE_TWO_PI);
+    Fish->SetScalarParameterValueOnMaterials(TEXT("SwimPhase"), SwimPhase);
+}
+
 void ANurserySwimmer::SetupPlayerInputComponent(UInputComponent* Input)
 {
     Super::SetupPlayerInputComponent(Input);
@@ -454,7 +460,8 @@ void ANurserySwimmer::ResetToStart(const FVector& StartLocation, EPlayerSpecies 
     CurrentScale = NurseryRules::StageScale(1, Species);
     ApplyGrowthScale();
     Fish->SetScalarParameterValueOnMaterials(TEXT("JawOpen"), 0.f);
-    Fish->SetScalarParameterValueOnMaterials(TEXT("SwimRate"), 6.5f);
+    SwimPhase = 0.f;
+    AdvanceSwimPhase(0.f, 0.f);
 }
 
 void ANurserySwimmer::Tick(float DeltaSeconds)
@@ -467,7 +474,7 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
         {
             Fish->SetRelativeRotation(FRotator(-4.f, BaseMeshYaw + 26.f + 10.f * FMath::Sin(Now * 0.65), 0.f));
             Fish->SetScalarParameterValueOnMaterials(TEXT("JawOpen"), 0.f);
-            Fish->SetScalarParameterValueOnMaterials(TEXT("SwimRate"), 5.5f);
+            AdvanceSwimPhase(DeltaSeconds, 5.5f);
             const float Depth = FMath::GetMappedRangeValueClamped(FVector2D(-150, -1250), FVector2D(0, 1), GetActorLocation().Z);
             Camera->PostProcessSettings.ColorGain = FVector4(1. - Depth * .23, 1. - Depth * .06, 1. + Depth * .13, 1.);
             return;
@@ -557,7 +564,7 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     Fish->SetRelativeRotation(FishPose);
 
     Fish->SetScalarParameterValueOnMaterials(TEXT("JawOpen"), BiteOpening);
-    Fish->SetScalarParameterValueOnMaterials(TEXT("SwimRate"), bActiveSprint ? 13.5f : (SpeedFrac > 0.15f ? 9.5f : 6.0f));
+    AdvanceSwimPhase(DeltaSeconds, bActiveSprint ? 13.5f : FMath::Lerp(6.f, 9.5f, SpeedFrac));
 
     AdvanceDigestion(DeltaSeconds, bActiveSprint);
 
@@ -650,6 +657,7 @@ int32 ANurseryPreviewMode::SpawnFish(ENurserySpecies Species, const FVector& Loc
     AStaticMeshActor* Actor = PlaceMesh(GetWorld(), Mesh, ClampedPos, FVector(MeshScale),
         FRotator(0, FishYaw(Mesh), 0), false);
     ApplyMaterial(Actor, Profile.MaterialPath);
+    Actor->GetStaticMeshComponent()->SetScalarParameterValueOnMaterials(TEXT("SwimPhaseOffset"), Phase);
     Actor->Tags.Add(PreyTag);
 
     UStaticMeshComponent* Query = Actor->GetStaticMeshComponent();
