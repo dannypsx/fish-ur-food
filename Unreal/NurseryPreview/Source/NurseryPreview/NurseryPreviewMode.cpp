@@ -464,6 +464,8 @@ void ANurserySwimmer::ResetToStart(const FVector& StartLocation, EPlayerSpecies 
     SetActorLocation(StartLocation, false, nullptr, ETeleportType::TeleportPhysics);
     Health = MaxHealth;
     Stamina = 100.f;
+    bActiveSprint = false;
+    bSprintExhausted = false;
     Gut = 0.f;
     Digested = 0.f;
     Stage = 1;
@@ -501,10 +503,20 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
         if (Mode->GetSessionState() == ENurserySessionState::Paused)
             return;
     }
-    const bool bActiveSprint = bSprinting && SwimInput.X > 0.f && Stamina > 1.f;
+    constexpr float SprintDrainPerSecond = 20.f;
+    constexpr float StaminaRecoveryPerSecond = 25.f;
+    constexpr float SprintResumeStamina = 20.f;
     BiteRecovery = FMath::Max(0.f, BiteRecovery - DeltaSeconds);
     const bool bInBite = BiteElapsed >= 0.f || BiteRecovery > 0.f;
-    const float StaminaRate = bActiveSprint ? -20.f : (bInBite ? 0.f : 12.f);
+
+    // After depletion, refill enough for a usable burst before allowing sprint again.
+    if (Stamina <= 0.f)
+        bSprintExhausted = true;
+    else if (Stamina >= SprintResumeStamina)
+        bSprintExhausted = false;
+
+    bActiveSprint = bSprinting && SwimInput.X > 0.f && !bSprintExhausted;
+    const float StaminaRate = bActiveSprint ? -SprintDrainPerSecond : (bInBite ? 0.f : StaminaRecoveryPerSecond);
     Stamina = FMath::Clamp(Stamina + StaminaRate * DeltaSeconds, 0.f, 100.f);
     BitePunch = FMath::Max(0.f, BitePunch - DeltaSeconds * 5.f);
     OuchTime = FMath::Max(0.f, OuchTime - DeltaSeconds);

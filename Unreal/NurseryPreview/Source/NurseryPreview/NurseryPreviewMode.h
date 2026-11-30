@@ -36,7 +36,7 @@ public:
     int32 GetBiteDamage() const { return NurseryRules::BiteDamageForStage(Stage, Species); }
     float GetCurrentScale() const { return CurrentScale; }
     float GetGrowthBannerTime() const { return GrowthBannerTime; }
-    bool IsSprinting() const { return bSprinting; }
+    bool IsSprinting() const { return bActiveSprint; }
     bool IsHoldingBite() const { return bHoldingBite; }
     bool IsBiteActive() const { return BiteElapsed >= 0.f; }
     float GetBiteElapsed() const { return BiteElapsed; }
@@ -97,6 +97,8 @@ private:
     EPlayerSpecies Species = EPlayerSpecies::CoralHind;
     FVector2D SwimInput = FVector2D::ZeroVector;
     bool bSprinting = false;
+    bool bActiveSprint = false;
+    bool bSprintExhausted = false;
     bool bHoldingBite = false;
     float Health = 100.f;
     float MaxHealth = 100.f;
