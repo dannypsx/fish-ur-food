@@ -165,11 +165,11 @@ namespace NurseryRules
         };
         static const FSpeciesProfile CoralHind = {
             TEXT("Coral hind"), 122.f, 1.02f, 30.f, 100, 9, 0, false, 0.30f, 370.f, 370.f, 700.f, 0.f,
-            TEXT("/Game/Imported/Materials/M_NurseryCoralHind.M_NurseryCoralHind")
+            nullptr
         };
         static const FSpeciesProfile Rival = {
             TEXT("Rival grouper"), 176.f, 1.48f, 36.f, 140, 6, 0, false, 0.30f, 115.f, 260.f, 320.f, 29.f,
-            TEXT("/Game/Imported/Materials/M_NurseryRival.M_NurseryRival")
+            nullptr
         };
         static const FSpeciesProfile Clownfish = {
             TEXT("Ocellaris clownfish"), 96.f, 0.80f, 36.f, 100, 4, 0, false, 0.30f, 370.f, 370.f, 700.f, 0.f,

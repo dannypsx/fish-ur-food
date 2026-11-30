@@ -33,6 +33,7 @@ namespace
     constexpr TCHAR PreyTag[] = TEXT("NurseryPrey");
     constexpr TCHAR WaterPath[] = TEXT("/Game/Imported/Materials/M_NurseryWaterReef.M_NurseryWaterReef");
     constexpr TCHAR ClownfishPath[] = TEXT("/Game/Imported/Fish/amphiprion_ocellaris.amphiprion_ocellaris");
+    constexpr TCHAR CoralHindPath[] = TEXT("/Game/Imported/Fish/cephalopholis_miniata.cephalopholis_miniata");
     constexpr TCHAR FleshMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryFlesh.M_NurseryFlesh");
     constexpr TCHAR BeaconMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryBeacon.M_NurseryBeacon");
     constexpr TCHAR DenBeaconMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryDenBeacon.M_NurseryDenBeacon");
@@ -209,7 +210,9 @@ void ANurserySwimmer::ApplySpeciesAppearance()
 {
     const ENurserySpecies Kind = IsClownfish() ? ENurserySpecies::Clownfish : ENurserySpecies::CoralHind;
     const FSpeciesProfile& Profile = NurseryRules::GetProfile(Kind);
-    UStaticMesh* Imported = LoadObject<UStaticMesh>(nullptr, ClownfishPath);
+    UStaticMesh* Imported = LoadObject<UStaticMesh>(nullptr, IsClownfish() ? ClownfishPath : CoralHindPath);
+    if (!Imported)
+        Imported = LoadObject<UStaticMesh>(nullptr, ClownfishPath);
     Fish->SetStaticMesh(Imported ? Imported : FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere")));
     BaseMeshScale = Imported ? static_cast<float>(ScaleToLength(Imported, Profile.BodyLengthCm)) : 0.76f;
     BaseMeshYaw = Imported ? static_cast<float>(FishYaw(Imported)) : 0.f;
@@ -221,7 +224,7 @@ void ANurserySwimmer::ApplySpeciesAppearance()
     }
     else if (Imported)
     {
-        // Restore original imported PBR clownfish materials (skin, fins, pectoral, eye).
+        // Restore original imported PBR creature materials (skin, fins, pectoral, eye).
         const int32 NumMats = Imported->GetStaticMaterials().Num();
         for (int32 Slot = 0; Slot < NumMats; ++Slot)
             Fish->SetMaterial(Slot, Imported->GetMaterial(Slot));
@@ -701,7 +704,10 @@ int32 ANurseryPreviewMode::SpawnFish(ENurserySpecies Species, const FVector& Loc
     int32 SchoolIndex, float Phase, bool bScavenger, bool bDenGuard)
 {
     const FSpeciesProfile& Profile = NurseryRules::GetProfile(Species);
-    UStaticMesh* Mesh = FindMesh(ClownfishPath, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+    const bool bUseCoralHindMesh = (Species == ENurserySpecies::CoralHind || Species == ENurserySpecies::RivalPredator);
+    UStaticMesh* Mesh = bUseCoralHindMesh ? LoadObject<UStaticMesh>(nullptr, CoralHindPath) : nullptr;
+    if (!Mesh)
+        Mesh = FindMesh(ClownfishPath, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
     const float MeshScale = static_cast<float>(ScaleToLength(Mesh, Profile.BodyLengthCm));
 
     FVector ClampedPos = Location;
@@ -2568,7 +2574,8 @@ void ANurseryPreviewMode::AdvanceSchool(float DeltaSeconds, ANurserySwimmer* Pla
 
 void ANurseryPreviewMode::RunSmokeTest()
 {
-    const bool bHasFish = LoadObject<UStaticMesh>(nullptr, ClownfishPath) != nullptr;
+    const bool bHasFish = LoadObject<UStaticMesh>(nullptr, ClownfishPath) != nullptr
+        && LoadObject<UStaticMesh>(nullptr, CoralHindPath) != nullptr;
     const bool bHasWater = LoadObject<UMaterialInterface>(nullptr, WaterPath) != nullptr;
 
     // 1. Population & schooling checks (3 juveniles + 40 chromis + 1 scavenger + 1 den guard = 45).
