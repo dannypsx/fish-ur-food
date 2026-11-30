@@ -36,7 +36,7 @@ public:
     int32 GetBiteDamage() const { return NurseryRules::BiteDamageForStage(Stage, Species); }
     float GetCurrentScale() const { return CurrentScale; }
     float GetGrowthBannerTime() const { return GrowthBannerTime; }
-    bool IsSprinting() const { return bSprinting; }
+    bool IsSprinting() const { return bActiveSprint; }
     bool IsHoldingBite() const { return bHoldingBite; }
     bool IsBiteActive() const { return BiteElapsed >= 0.f; }
     float GetBiteElapsed() const { return BiteElapsed; }
@@ -97,6 +97,8 @@ private:
     EPlayerSpecies Species = EPlayerSpecies::CoralHind;
     FVector2D SwimInput = FVector2D::ZeroVector;
     bool bSprinting = false;
+    bool bActiveSprint = false;
+    bool bSprintExhausted = false;
     bool bHoldingBite = false;
     float Health = 100.f;
     float MaxHealth = 100.f;
@@ -206,6 +208,8 @@ private:
 
     void AdvanceSchool(float DeltaSeconds, ANurserySwimmer* Player);
     void AdvanceScavenger(FReefFish& Rival, float DeltaSeconds, ANurserySwimmer* Player);
+    bool AdvancePredatorHunt(FReefFish& Predator, float DeltaSeconds, ANurserySwimmer* Player,
+        double DetectionRange, FVector& Target, float& Speed);
     void MoveReefFish(FReefFish& Fish, const FVector& DesiredHeading, float Speed,
         float DeltaSeconds, float TurnRate, float Radius, double FloorClearance, double Ceiling, float RecoilDecay);
     void AdvanceDenGuard(FReefFish& Guard, float DeltaSeconds, ANurserySwimmer* Player);
@@ -225,6 +229,7 @@ private:
     void LoadProgress();
     void SaveProgress();
     void RunSmokeTest();
+    bool RunPredatorSmokeTest(ANurserySwimmer* Player);
 
     TArray<FReefFish> ReefFish;
     TArray<FEdibleMorsel> Morsels;
@@ -257,6 +262,8 @@ private:
     FVector ActiveNestLocation = FVector::ZeroVector;
     FVector SchoolAlarmOrigin = FVector::ZeroVector;
     float SchoolAlarmTime = 0.f;
+    FVector BloodScentOrigin = FVector::ZeroVector;
+    float BloodScentTime = 0.f;
     float DenHoldTime = 0.f;
     float TimedRemaining = NurseryRules::TimedRoundDurationSeconds;
     float EggTime = 0.f;

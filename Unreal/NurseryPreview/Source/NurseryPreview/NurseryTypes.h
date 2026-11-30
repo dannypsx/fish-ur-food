@@ -91,6 +91,9 @@ struct FReefFish
     float PursuitMemory = 0.f;
     float CarcassLife = 0.f;
     float AttackCooldown = 0.f;
+    float StrikeWindup = 0.f;
+    float StrikeTime = 0.f;
+    FVector StrikeDirection = FVector::ForwardVector;
     float BaseScale = 1.f;
     bool bDead = false;
     bool bRemoved = false;
