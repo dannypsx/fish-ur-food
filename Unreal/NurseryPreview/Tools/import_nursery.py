@@ -1,4 +1,4 @@
-"""Run inside Unreal Editor Python. Imports only this project's own existing FBX and PNG files."""
+"""Run inside Unreal Editor Python. Imports project FBX/PNG files and builds wet PBR underwater shaders."""
 
 from pathlib import Path
 
@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[3]
 FISH = ROOT / "Assets/Resources/Creatures/amphiprion_ocellaris"
 CORAL_HIND = ROOT / "Assets/Resources/Creatures/cephalopholis_miniata"
 REEF = ROOT / "Assets/Resources/ReefKit"
+UI_DIR = Path(__file__).resolve().parent / "UI"
 MATERIALS = "/Game/Imported/Materials"
 ASSETS = unreal.EditorAssetLibrary
 EDITOR = unreal.MaterialEditingLibrary
@@ -24,14 +25,15 @@ def source_file(path):
     return str(path)
 
 
-def import_asset(path, destination, options=None):
+def import_asset(path, destination, options=None, replace=False):
     package = f"{destination}/{path.stem}"
-    if ASSETS.does_asset_exist(package):
+    if not replace and ASSETS.does_asset_exist(package):
         return ASSETS.load_asset(package)
     task = unreal.AssetImportTask()
     task.set_editor_property("filename", source_file(path))
     task.set_editor_property("destination_path", destination)
     task.set_editor_property("automated", True)
+    task.set_editor_property("replace_existing", True)
     task.set_editor_property("save", True)
     if options:
         task.set_editor_property("options", options)
@@ -41,6 +43,26 @@ def import_asset(path, destination, options=None):
     if not asset:
         raise RuntimeError(f"Import did not create {package}")
     return asset
+
+
+def import_ui_texture(filename):
+    path = UI_DIR / filename
+    tex = import_asset(path, "/Game/Imported/UI", replace=True)
+    tex.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_EDITOR_ICON)
+    tex.set_editor_property("lod_group", unreal.TextureGroup.TEXTUREGROUP_UI)
+    tex.set_editor_property("srgb", True)
+    tex.set_editor_property("never_stream", True)
+    ASSETS.save_loaded_asset(tex)
+    return tex
+
+
+def import_normal_texture(path, destination, flip_green=False, replace=False):
+    tex = import_asset(path, destination, replace=replace)
+    tex.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_NORMALMAP)
+    tex.set_editor_property("srgb", False)
+    tex.set_editor_property("flip_green_channel", flip_green)
+    ASSETS.save_loaded_asset(tex)
+    return tex
 
 
 def import_static(path, destination, nanite):
@@ -89,6 +111,8 @@ def finish(material):
 def surface(name, color, roughness):
     material = new_material(name)
     EDITOR.delete_all_material_expressions(material)
+    material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+    material.set_editor_property("two_sided", False)
     wire(material, unreal.MaterialExpressionConstant3Vector, unreal.MaterialProperty.MP_BASE_COLOR,
          constant=unreal.LinearColor(*color, 1))
     wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=roughness)
@@ -116,10 +140,14 @@ def uv_pattern(material, property_name, code, animated=False):
         raise RuntimeError(f"Could not connect {property_name} on {material.get_name()}")
 
 
-def world_pattern(material, property_name, code, animated=False, need_normal=False, need_actor=False):
+def world_pattern(material, property_name, code, animated=False, need_normal=False,
+                  need_actor=False, need_camera=False, output_float=False):
     output = EDITOR.create_material_expression(material, unreal.MaterialExpressionCustom)
     output.set_editor_property("code", code)
-    output.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    output.set_editor_property(
+        "output_type",
+        unreal.CustomMaterialOutputType.CMOT_FLOAT1 if output_float else unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+    )
     sources = {"WorldPos": unreal.MaterialExpressionWorldPosition}
     if animated:
         sources["PhaseTime"] = unreal.MaterialExpressionTime
@@ -127,6 +155,8 @@ def world_pattern(material, property_name, code, animated=False, need_normal=Fal
         sources["WorldNormal"] = unreal.MaterialExpressionVertexNormalWS
     if need_actor:
         sources["ActorPos"] = unreal.MaterialExpressionActorPositionWS
+    if need_camera:
+        sources["CameraVec"] = unreal.MaterialExpressionCameraVectorWS
     inputs = []
     for name in sources:
         entry = unreal.CustomInput()
@@ -145,30 +175,66 @@ def wave_normal(material, code, animated=False):
     uv_pattern(material, unreal.MaterialProperty.MP_NORMAL, code, animated)
 
 
+def find_material_property(*names):
+    for name in names:
+        prop = getattr(unreal.MaterialProperty, name, None)
+        if prop is not None:
+            return prop
+    return None
+
+
+def wire_clear_coat(material, coat_strength=0.90, coat_roughness=0.07):
+    material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_CLEAR_COAT)
+    prop0 = find_material_property("MP_CUSTOM_DATA_0", "MP_CUSTOM_DATA0", "MP_CLEAR_COAT")
+    prop1 = find_material_property("MP_CUSTOM_DATA_1", "MP_CUSTOM_DATA1", "MP_CLEAR_COAT_ROUGHNESS")
+    if prop0 is not None:
+        wire(material, unreal.MaterialExpressionConstant, prop0, r=coat_strength)
+    if prop1 is not None:
+        wire(material, unreal.MaterialExpressionConstant, prop1, r=coat_roughness)
+
+
+def add_underwater_fish_sheen(material, rim_rgb, caustic_strength=0.11):
+    rr, rg, rb = rim_rgb
+    world_pattern(material, unreal.MaterialProperty.MP_EMISSIVE_COLOR, f"""
+        // Underwater sunlit caustic dance across dorsal scales + iridescent wet rim Fresnel.
+        float2 P = WorldPos.xy * 0.017;
+        float2 W = sin(float2(dot(P, float2(2.15, 0.68)), dot(P, float2(-0.62, 2.28)))
+                       + sin(P.yx * 1.42 + PhaseTime * 0.65) * 1.45);
+        float caustic = pow(saturate(1.0 - abs(W.x + W.y) * 1.82), 3.4);
+        float topMask = smoothstep(-0.05, 0.88, WorldNormal.z);
+        float shallow = smoothstep(-1050.0, -220.0, WorldPos.z);
+        float ndotv = saturate(dot(normalize(WorldNormal), normalize(CameraVec)));
+        float fresnel = pow(1.0 - ndotv, 3.2);
+        float3 causticCol = float3(0.24, 0.72, 0.92) * caustic * topMask * shallow * {caustic_strength:.4f};
+        float3 rimCol = float3({rr:.4f}, {rg:.4f}, {rb:.4f}) * fresnel * (0.14 + 0.14 * shallow);
+        return causticCol + rimCol;
+    """, animated=True, need_normal=True, need_camera=True)
+
+
 def water_surface():
     material = new_material("M_NurseryWaterReef")
     EDITOR.delete_all_material_expressions(material)
     material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_SINGLE_LAYER_WATER)
     material.set_editor_property("two_sided", True)
-    wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.028)
-    wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.85)
-    wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_OPACITY, r=.09)
+    wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.022)
+    wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.95)
+    wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_OPACITY, r=.08)
     wave_normal(material, """
-        // 5-octave Subnautica-style photoreal ocean swell + fine wind-driven capillary ripples.
+        // 5-octave photoreal ocean swell + sharp wind-driven capillary sparkle ripples.
         float p1 = dot(UV, float2(185, 112)) - PhaseTime * 1.35;
         float p2 = dot(UV, float2(-132, 248)) + PhaseTime * 1.05;
         float p3 = dot(UV, float2(340, -165)) - PhaseTime * 1.95;
         float p4 = dot(UV, float2(-490, -370)) + PhaseTime * 2.60;
         float p5 = dot(UV, float2(780, 620)) - PhaseTime * 3.40;
-        float nx = .135*cos(p1) - .095*cos(p2) + .048*cos(p3) - .025*cos(p4) + .014*cos(p5);
-        float ny = .072*cos(p1) + .125*cos(p2) - .040*cos(p3) + .026*cos(p4) - .013*cos(p5);
+        float nx = .155*cos(p1) - .110*cos(p2) + .055*cos(p3) - .028*cos(p4) + .016*cos(p5);
+        float ny = .085*cos(p1) + .142*cos(p2) - .046*cos(p3) + .030*cos(p4) - .015*cos(p5);
         return normalize(float3(nx, ny, 1.0));
     """, animated=True)
     output = EDITOR.create_material_expression(material, unreal.MaterialExpressionSingleLayerWaterMaterialOutput)
     inputs = {
-        "Scattering Coefficients": (.00016, .00148, .00275),
-        "Absorption Coefficients": (.0052, .00175, .00085),
-        "Color Scale Behind Water": (.66, .91, .98),
+        "Scattering Coefficients": (.00012, .00135, .00310),
+        "Absorption Coefficients": (.0062, .00195, .00072),
+        "Color Scale Behind Water": (.60, .88, 1.00),
     }
     for input_name, rgb in inputs.items():
         expression = EDITOR.create_material_expression(material, unreal.MaterialExpressionConstant3Vector)
@@ -180,47 +246,49 @@ def water_surface():
 
 
 def coral_surface(name, base_rgb, tip_rgb, glow_strength):
-    material = surface(name, base_rgb, .38)
-    wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.62)
+    material = surface(name, base_rgb, .44)
+    wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.68)
     br, bg, bb = base_rgb
     tr, tg, tb = tip_rgb
     world_pattern(material, unreal.MaterialProperty.MP_BASE_COLOR, f"""
-        // Subnautica 2 biome-shifted coral: warm sunlit shallows -> twilight sapphire -> deep bioluminescent drop-off.
-        float3 p = WorldPos * 0.048;
-        float mottle = 0.5 + 0.5 * sin(p.x * 2.8 + sin(p.y * 3.2 + p.z * 2.4)) * cos(p.z * 3.0 - p.y * 1.8);
-        float pores = 0.5 + 0.5 * sin(WorldPos.x * 0.42) * cos(WorldPos.y * 0.42) * sin(WorldPos.z * 0.42);
-        float up = saturate(WorldNormal.z * 0.58 + 0.42);
+        // High-contrast calcareous reef coral with polyp micro-pitting, crevice AO, and deep bioluminescence.
+        float3 p = WorldPos * 0.055;
+        float warp = sin(p.x * 2.3 + cos(p.y * 2.7)) * cos(p.z * 2.5 - p.x * 1.4);
+        float polyp = sin(WorldPos.x * 0.62 + warp * 2.1) * cos(WorldPos.y * 0.62 - warp * 1.9) * sin(WorldPos.z * 0.62);
+        float crevice = smoothstep(-0.65, 0.35, polyp);
+        float up = saturate(WorldNormal.z * 0.62 + 0.38);
         float deepZone = smoothstep(-520.0, -1080.0, WorldPos.z);
         float3 baseCol = float3({br:.4f}, {bg:.4f}, {bb:.4f});
         float3 tipCol = float3({tr:.4f}, {tg:.4f}, {tb:.4f});
-        float3 col = lerp(baseCol * 0.65, tipCol, saturate(mottle * 0.55 + up * 0.45));
-        col *= (0.88 + 0.16 * pores);
-        return lerp(col, col * float3(0.55, 0.82, 1.12), deepZone * 0.55);
+        float3 col = lerp(baseCol * 0.42, tipCol, saturate(warp * 0.35 + up * 0.65));
+        col *= (0.68 + 0.42 * crevice);
+        return lerp(col, col * float3(0.45, 0.78, 1.18), deepZone * 0.58);
     """, need_normal=True)
     world_pattern(material, unreal.MaterialProperty.MP_NORMAL, """
-        float3 p = WorldPos * 0.30;
-        float a = sin(p.x * 3.4 + cos(p.y * 3.0)) + cos(p.z * 3.6);
-        float b = cos(p.y * 3.5 - sin(p.x * 2.8)) + sin(p.z * 3.2);
-        float micro = sin(WorldPos.x * 1.15) * cos(WorldPos.y * 1.15);
-        return normalize(float3(a * 0.16 + micro * 0.05, b * 0.16 - micro * 0.05, 1.0));
+        // Craggy multi-octave coral skeleton + sharp micro-polyp bumps (never smooth plastic).
+        float3 p = WorldPos * 0.24;
+        float w = sin(p.x * 2.1 + cos(p.z * 1.9));
+        float gx = cos(p.x * 3.8 + w * 2.4) + 0.55 * sin(WorldPos.x * 1.35 + WorldPos.y * 0.95);
+        float gy = sin(p.y * 3.6 - w * 2.2) + 0.55 * cos(WorldPos.y * 1.40 - WorldPos.z * 1.05);
+        return normalize(float3(gx * 0.32, gy * 0.32, 1.0));
     """)
     world_pattern(material, unreal.MaterialProperty.MP_EMISSIVE_COLOR, f"""
-        // Shallow chromatic caustics + Subnautica-style deep-biome bioluminescent coral tips!
+        // Sharp chromatic sun caustics + Subnautica-style bioluminescent tips in deeper zones.
         float2 c = WorldPos.xy * 0.0155;
         float2 wR = sin(float2(dot(c + 0.018, float2(2.1, 0.65)), dot(c + 0.018, float2(-0.62, 2.25))) + sin(c.yx * 1.35 + PhaseTime * 0.52) * 1.45);
         float2 wG = sin(float2(dot(c,         float2(2.1, 0.65)), dot(c,         float2(-0.62, 2.25))) + sin(c.yx * 1.35 + PhaseTime * 0.52) * 1.45);
         float2 wB = sin(float2(dot(c - 0.018, float2(2.1, 0.65)), dot(c - 0.018, float2(-0.62, 2.25))) + sin(c.yx * 1.35 + PhaseTime * 0.52) * 1.45);
         float3 caustic = float3(
-            pow(saturate(1.0 - abs(wR.x + wR.y) * 1.82), 3.6),
-            pow(saturate(1.0 - abs(wG.x + wG.y) * 1.82), 3.6),
-            pow(saturate(1.0 - abs(wB.x + wB.y) * 1.82), 3.6));
-        float shallow = smoothstep(-900.0, -240.0, WorldPos.z);
-        float deepBio = smoothstep(-620.0, -1080.0, WorldPos.z);
+            pow(saturate(1.0 - abs(wR.x + wR.y) * 1.82), 3.4),
+            pow(saturate(1.0 - abs(wG.x + wG.y) * 1.82), 3.4),
+            pow(saturate(1.0 - abs(wB.x + wB.y) * 1.82), 3.4));
+        float shallow = smoothstep(-950.0, -220.0, WorldPos.z);
+        float deepBio = smoothstep(-600.0, -1080.0, WorldPos.z);
         float topMask = saturate(WorldNormal.z * 0.85 + 0.15);
         float pulse = 0.78 + 0.22 * sin(PhaseTime * 1.4 + WorldPos.x * 0.01 + WorldPos.y * 0.01);
         float3 tipCol = float3({tr:.4f}, {tg:.4f}, {tb:.4f});
-        float3 bioGlow = tipCol * ({glow_strength:.4f} * (0.08 + 0.42 * deepBio) * pulse * topMask);
-        return caustic * float3(0.042, 0.105, 0.135) * shallow * topMask + bioGlow;
+        float3 bioGlow = tipCol * ({glow_strength:.4f} * (0.08 + 0.48 * deepBio) * pulse * topMask);
+        return caustic * float3(0.055, 0.145, 0.185) * shallow * topMask + bioGlow;
     """, animated=True, need_normal=True)
     return finish(material)
 
@@ -235,19 +303,26 @@ def add_fish_animation(material):
     custom = EDITOR.create_material_expression(material, unreal.MaterialExpressionCustom)
     custom.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
     custom.set_editor_property("code", """
-        // The Ocellaris mesh faces +Y, with X lateral and Z vertical.
+        // The fish meshes face +Y, with X lateral and Z vertical.
         float bodyLength = max(BoundsMax.y - BoundsMin.y, 0.001);
         float bodyHeight = max(BoundsMax.z - BoundsMin.z, 0.001);
         float along = saturate((LocalPos.y - BoundsMin.y) / bodyLength);
         float height = saturate((LocalPos.z - BoundsMin.z) / bodyHeight);
-        float tailWeight = 1.0 - smoothstep(0.08, 0.70, along);
+        // Natural S-curve spine undulation: head stays steady while caudal fin whips fluidly.
+        float tailWeight = 1.0 - smoothstep(0.04, 0.74, along);
+        float finFlutter = pow(1.0 - smoothstep(0.0, 0.35, along), 1.6);
         float phase = SwimPhase >= 0.0 ? SwimPhase : PhaseTime * SwimRate + SwimPhaseOffset;
-        float wave = sin(phase + along * 4.2);
-        float turnArc = bodyLength * 0.11 * tailWeight * TurnBend;
-        float3 offset = float3(bodyLength * 0.058 * SwimAmp * tailWeight * tailWeight * wave + turnArc, 0.0, 0.0);
+        float wave = sin(phase + along * 4.8);
+        float tipLag = sin(phase + along * 6.4 - 0.85) * 0.32 * finFlutter;
+        float turnArc = bodyLength * 0.125 * tailWeight * TurnBend;
+        float3 offset = float3(
+            bodyLength * 0.062 * SwimAmp * (tailWeight * tailWeight * wave + tipLag) + turnArc,
+            0.0,
+            bodyLength * 0.006 * SwimAmp * finFlutter * cos(phase * 0.5)
+        );
 
         float jawMask = smoothstep(0.76, 0.98, along) * (1.0 - smoothstep(0.25, 0.50, height));
-        float angle = JawOpen * jawMask * 0.55;
+        float angle = JawOpen * jawMask * 0.58;
         float2 hinge = lerp(BoundsMin.yz, BoundsMax.yz, float2(0.82, 0.43));
         float2 mouth = LocalPos.yz - hinge;
         float s = sin(angle), c = cos(angle);
@@ -296,7 +371,7 @@ def add_foliage_sway(material):
     custom = EDITOR.create_material_expression(material, unreal.MaterialExpressionCustom)
     custom.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
     custom.set_editor_property("code", """
-        // Gentle underwater current sway anchored at the seabed root (matching Unity _Current).
+        // Gentle underwater current sway anchored at the seabed root.
         float height = max(0.0, WorldPos.z - ActorPos.z);
         float bend = saturate(height / 140.0);
         float phase = PhaseTime * 1.45 + ActorPos.x * 0.008 + ActorPos.y * 0.006 + height * 0.015;
@@ -314,29 +389,139 @@ def add_foliage_sway(material):
     EDITOR.connect_material_property(custom, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
 
 
-def fish_surface(folder, prefix, label, normal, roughness, tex_dir="/Game/Imported/Fish/Textures"):
+def fish_surface(folder, prefix, label, normal, roughness, scale_normal_tex,
+                 tex_dir="/Game/Imported/Fish/Textures", slot_kind="skin"):
     albedo = import_asset(folder / f"{prefix}_{label}_Albedo.png", tex_dir)
     material = new_material(f"M_{prefix}{label}")
     EDITOR.delete_all_material_expressions(material)
-    wire(material, unreal.MaterialExpressionTextureSample, unreal.MaterialProperty.MP_BASE_COLOR, texture=albedo)
-    wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=roughness)
-    wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.72)
+
+    albedo_node = wire(material, unreal.MaterialExpressionTextureSample,
+                       unreal.MaterialProperty.MP_BASE_COLOR, texture=albedo)
+
+    if slot_kind == "eye":
+        wire_clear_coat(material, 1.0, 0.02)
+        wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.04)
+        wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=1.0)
+        wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_METALLIC, r=.10)
+    elif slot_kind in ("fins", "pectoral"):
+        # Translucent backlit reef fins (Subsurface Scattering + wet specular, two-sided).
+        material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_SUBSURFACE)
+        material.set_editor_property("two_sided", True)
+        wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.22)
+        wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.82)
+        sss_prop = find_material_property("MP_SUBSURFACE_COLOR")
+        if sss_prop is not None:
+            sss_mul = EDITOR.create_material_expression(material, unreal.MaterialExpressionMultiply)
+            sss_gain = EDITOR.create_material_expression(material, unreal.MaterialExpressionConstant)
+            sss_gain.set_editor_property("r", 0.55)
+            EDITOR.connect_material_expressions(albedo_node, "", sss_mul, "A")
+            EDITOR.connect_material_expressions(sss_gain, "", sss_mul, "B")
+            EDITOR.connect_material_property(sss_mul, "", sss_prop)
+        add_underwater_fish_sheen(material, (0.35, 0.85, 0.96), caustic_strength=0.07)
+    else:
+        # Wet slimy fish skin: ClearCoat mucus layer + low roughness + metallic scale iridescence + caustics.
+        wire_clear_coat(material, 0.92, 0.06)
+        wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=min(roughness, .18))
+        wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.88)
+        wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_METALLIC, r=.14)
+        add_underwater_fish_sheen(material, (0.28, 0.86, 0.96), caustic_strength=0.14)
+
     if normal:
-        texture = import_asset(folder / f"{prefix}_{label}_Normal.png", tex_dir)
-        texture.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_NORMALMAP)
-        texture.set_editor_property("srgb", False)
-        texture.set_editor_property("flip_green_channel", True)
-        ASSETS.save_loaded_asset(texture)
-        wire(material, unreal.MaterialExpressionTextureSample, unreal.MaterialProperty.MP_NORMAL,
-             texture=texture, sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+        base_norm_tex = import_normal_texture(folder / f"{prefix}_{label}_Normal.png", tex_dir, flip_green=True)
+        base_norm = EDITOR.create_material_expression(material, unreal.MaterialExpressionTextureSample)
+        base_norm.set_editor_property("texture", base_norm_tex)
+        base_norm.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+
+        if slot_kind == "skin" and scale_normal_tex:
+            # Blend artist normal map with tiled diamond micro-scales so skin never looks smooth/clay-like.
+            uv = EDITOR.create_material_expression(material, unreal.MaterialExpressionTextureCoordinate)
+            uv.set_editor_property("u_tiling", 6.5)
+            uv.set_editor_property("v_tiling", 6.5)
+            detail_norm = EDITOR.create_material_expression(material, unreal.MaterialExpressionTextureSample)
+            detail_norm.set_editor_property("texture", scale_normal_tex)
+            detail_norm.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+            EDITOR.connect_material_expressions(uv, "", detail_norm, "Coordinates")
+
+            blend = EDITOR.create_material_expression(material, unreal.MaterialExpressionCustom)
+            blend.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+            blend.set_editor_property("code", "return normalize(float3(A.xy + B.xy * 0.48, A.z * B.z));")
+            in_a = unreal.CustomInput(); in_a.set_editor_property("input_name", "A")
+            in_b = unreal.CustomInput(); in_b.set_editor_property("input_name", "B")
+            blend.set_editor_property("inputs", [in_a, in_b])
+            EDITOR.connect_material_expressions(base_norm, "", blend, "A")
+            EDITOR.connect_material_expressions(detail_norm, "", blend, "B")
+            EDITOR.connect_material_property(blend, "", unreal.MaterialProperty.MP_NORMAL)
+        else:
+            EDITOR.connect_material_property(base_norm, "", unreal.MaterialProperty.MP_NORMAL)
+
     add_fish_animation(material)
     return finish(material)
 
 
-def import_creature_mesh(folder, stem, prefix, slot_specs, tex_dir):
+def build_wet_reef_fish_material(name, dorsal_rgb, flank_rgb, belly_rgb, rim_rgb, scale_normal_tex):
+    """Iridescent wet-scaled shader for Chromis/fallback reef fish (eliminates clay/flat look)."""
+    material = new_material(name)
+    EDITOR.delete_all_material_expressions(material)
+    wire_clear_coat(material, 0.94, 0.06)
+    wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.15)
+    wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.92)
+    wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_METALLIC, r=.26)
+
+    dr, dg, db = dorsal_rgb
+    fr, fg, fb = flank_rgb
+    br, bg, bb = belly_rgb
+
+    # Biological countershading: dark dorsal back -> iridescent patterned flanks -> silvery belly.
+    pos = EDITOR.create_material_expression(material, unreal.MaterialExpressionPreSkinnedPosition)
+    bounds = EDITOR.create_material_expression(material, unreal.MaterialExpressionPreSkinnedLocalBounds)
+    color_custom = EDITOR.create_material_expression(material, unreal.MaterialExpressionCustom)
+    color_custom.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    color_custom.set_editor_property("code", f"""
+        float len = max(BoundsMax.y - BoundsMin.y, 0.001);
+        float hgt = max(BoundsMax.z - BoundsMin.z, 0.001);
+        float along = saturate((LocalPos.y - BoundsMin.y) / len);
+        float h = saturate((LocalPos.z - BoundsMin.z) / hgt);
+        float bars = 0.5 + 0.5 * sin(along * 34.0 + sin(h * 9.0) * 1.2);
+        float spots = 0.5 + 0.5 * sin(along * 52.0) * cos(h * 28.0);
+        float3 dorsal = float3({dr:.4f}, {dg:.4f}, {db:.4f});
+        float3 flank  = float3({fr:.4f}, {fg:.4f}, {fb:.4f});
+        float3 belly  = float3({br:.4f}, {bg:.4f}, {bb:.4f});
+        float3 col = lerp(belly, flank, smoothstep(0.18, 0.56, h));
+        col = lerp(col, dorsal, smoothstep(0.58, 0.90, h));
+        col *= (0.86 + 0.18 * bars + 0.10 * spots);
+        // Subtle dark gill/eye region contrast near head.
+        float gillMask = smoothstep(0.68, 0.76, along) * (1.0 - smoothstep(0.76, 0.84, along));
+        col *= (1.0 - 0.25 * gillMask);
+        return col;
+    """)
+    in_p = unreal.CustomInput(); in_p.set_editor_property("input_name", "LocalPos")
+    in_min = unreal.CustomInput(); in_min.set_editor_property("input_name", "BoundsMin")
+    in_max = unreal.CustomInput(); in_max.set_editor_property("input_name", "BoundsMax")
+    color_custom.set_editor_property("inputs", [in_p, in_min, in_max])
+    EDITOR.connect_material_expressions(pos, "", color_custom, "LocalPos")
+    EDITOR.connect_material_expressions(bounds, "Min", color_custom, "BoundsMin")
+    EDITOR.connect_material_expressions(bounds, "Max", color_custom, "BoundsMax")
+    EDITOR.connect_material_property(color_custom, "", unreal.MaterialProperty.MP_BASE_COLOR)
+
+    if scale_normal_tex:
+        uv = EDITOR.create_material_expression(material, unreal.MaterialExpressionTextureCoordinate)
+        uv.set_editor_property("u_tiling", 5.5)
+        uv.set_editor_property("v_tiling", 5.5)
+        norm_sample = EDITOR.create_material_expression(material, unreal.MaterialExpressionTextureSample)
+        norm_sample.set_editor_property("texture", scale_normal_tex)
+        norm_sample.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+        EDITOR.connect_material_expressions(uv, "", norm_sample, "Coordinates")
+        EDITOR.connect_material_property(norm_sample, "", unreal.MaterialProperty.MP_NORMAL)
+
+    add_underwater_fish_sheen(material, rim_rgb, caustic_strength=0.14)
+    add_fish_animation(material)
+    return finish(material)
+
+
+def import_creature_mesh(folder, stem, prefix, slot_specs, tex_dir, scale_normal_tex):
     mesh = import_static(folder / f"{stem}.fbx", "/Game/Imported/Fish", nanite=False)
     materials = {
-        key: fish_surface(folder, prefix, label, has_normal, rough, tex_dir)
+        key: fish_surface(folder, prefix, label, has_normal, rough, scale_normal_tex, tex_dir, slot_kind=key)
         for key, (label, has_normal, rough) in slot_specs.items()
     }
     for index, slot in enumerate(mesh.get_editor_property("static_materials")):
@@ -350,155 +535,196 @@ def import_creature_mesh(folder, stem, prefix, slot_specs, tex_dir):
 
 
 def main():
+    # 1. Import custom FISH UR FOOD UI Logo + Ability Icons + Fish Micro-Scale Normal Map.
+    for ui_file in ("T_UI_Logo.png", "T_UI_Icon_Lunge.png", "T_UI_Icon_Dart.png"):
+        if (UI_DIR / ui_file).is_file():
+            import_ui_texture(ui_file)
+
+    scale_normal = None
+    if (UI_DIR / "T_FishScales_Normal.png").is_file():
+        scale_normal = import_normal_texture(
+            UI_DIR / "T_FishScales_Normal.png",
+            "/Game/Imported/Fish/Textures",
+            flip_green=False,
+            replace=True,
+        )
+
+    # 2. Import hero creature meshes with wet ClearCoat + Micro-Scales + SSS Fins.
     import_creature_mesh(
         FISH, "amphiprion_ocellaris", "Ocellaris",
         {
-            "skin": ("Skin", True, .28),
-            "fins": ("Fins", True, .42),
-            "pectoral": ("Pectoral", True, .42),
-            "eye": ("Eye", False, .15),
+            "skin": ("Skin", True, .18),
+            "fins": ("Fins", True, .24),
+            "pectoral": ("Pectoral", True, .24),
+            "eye": ("Eye", False, .04),
         },
         "/Game/Imported/Fish/Textures",
+        scale_normal,
     )
     if (CORAL_HIND / "cephalopholis_miniata.fbx").is_file():
         import_creature_mesh(
             CORAL_HIND, "cephalopholis_miniata", "Grouper",
             {
-                "skin": ("Skin", True, .26),
-                "fins": ("Fins", True, .40),
-                "pectoral": ("Pectoral", True, .40),
-                "eye": ("Eye", True, .14),
+                "skin": ("Skin", True, .16),
+                "fins": ("Fins", True, .22),
+                "pectoral": ("Pectoral", True, .22),
+                "eye": ("Eye", True, .04),
             },
             "/Game/Imported/Fish/GrouperTextures",
+            scale_normal,
         )
+
     for name in ("LimestoneBoulder", "LimestoneShelf", "Staghorn", "PlateCoral", "TubeSponges", "Seagrass", "Kelp"):
         import_static(REEF / f"{name}.fbx", "/Game/Imported/Reef", nanite=True)
 
-    sand = surface("M_NurseryReefSand", (.38, .31, .21), .78)
-    wire(sand, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.58)
+    # 3. High-contrast Subnautica-grade Seabed Sand with crisp ocean ripples & chromatic caustics.
+    sand = surface("M_NurseryReefSand", (.34, .29, .20), .68)
+    wire(sand, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.65)
     wave_normal(sand, """
-        float phase = dot(UV, float2(1039, 1330)) + sin(UV.x * 115) * 3.4;
-        float crossRipple = dot(UV, float2(-460, 790)) + cos(UV.y * 88) * 2.1;
-        float micro = dot(UV, float2(4896, -4192)) + cos(UV.y * 971);
+        // Sharp ocean-current sand ridges + cross ripples + gritty shell/pebble micro-grain.
+        float p1 = dot(UV, float2(1040, 1340)) + sin(UV.x * 115) * 3.4;
+        float p2 = dot(UV, float2(-480, 820)) + cos(UV.y * 92) * 2.2;
+        float grit = dot(UV, float2(5400, -4700)) + sin(UV.x * 1240) * 1.8;
+        float fine = dot(UV, float2(-8200, 7600));
         return normalize(float3(
-            .095*cos(phase) + .034*cos(crossRipple) + .028*cos(micro),
-            .170*cos(phase) - .036*cos(crossRipple) - .020*cos(micro),
+            .165*cos(p1) + .055*cos(p2) + .048*cos(grit) + .026*sin(fine),
+            .250*cos(p1) - .058*cos(p2) - .042*cos(grit) + .022*cos(fine),
             1.0));
     """)
     world_pattern(sand, unreal.MaterialProperty.MP_BASE_COLOR, """
-        // 3-biome depth transition: warm coral shallows -> turquoise reef corridor -> deep abyssal trench.
+        // Rich ocean depth contrast: sunlit golden-coral sand -> cool turquoise reef -> dark midnight abyss.
         float2 p = WorldPos.xy * 0.0085;
         float dune = sin(p.x * 1.4 + sin(p.y * 2.1)) * cos(p.y * 1.6);
-        float ripple = sin(dot(WorldPos.xy, float2(0.125, 0.160)) + sin(WorldPos.x * 0.014) * 3.2);
-        float2 cell = floor(WorldPos.xy * 0.36);
+        float ripple = sin(dot(WorldPos.xy, float2(0.135, 0.168)) + sin(WorldPos.x * 0.014) * 3.2);
+        float2 cell = floor(WorldPos.xy * 0.42);
         float speck = frac(sin(dot(cell, float2(81.34, 29.17))) * 18939.4);
-        float shallow = smoothstep(-820.0, -480.0, WorldPos.z);
-        float abyss = smoothstep(-840.0, -1220.0, WorldPos.z);
-        float3 warmSand = lerp(float3(0.32, 0.27, 0.18), float3(0.56, 0.48, 0.34), 0.5 + 0.34 * dune);
-        float3 midSand  = lerp(float3(0.16, 0.24, 0.24), float3(0.28, 0.35, 0.33), 0.5 + 0.32 * dune);
-        float3 deepSand = lerp(float3(0.05, 0.09, 0.14), float3(0.10, 0.15, 0.22), 0.5 + 0.30 * dune);
+        float shallow = smoothstep(-780.0, -420.0, WorldPos.z);
+        float abyss = smoothstep(-780.0, -1180.0, WorldPos.z);
+        float3 warmSand = lerp(float3(0.26, 0.23, 0.15), float3(0.58, 0.49, 0.34), 0.5 + 0.38 * dune);
+        float3 midSand  = lerp(float3(0.08, 0.18, 0.24), float3(0.18, 0.30, 0.34), 0.5 + 0.34 * dune);
+        float3 deepSand = lerp(float3(0.02, 0.05, 0.11), float3(0.05, 0.10, 0.18), 0.5 + 0.30 * dune);
         float3 sandTint = lerp(midSand, warmSand, shallow);
         sandTint = lerp(sandTint, deepSand, abyss);
-        return sandTint * (0.86 + 0.11 * ripple + 0.13 * speck);
+        return sandTint * (0.80 + 0.16 * ripple + 0.16 * speck);
     """)
     world_pattern(sand, unreal.MaterialProperty.MP_EMISSIVE_COLOR, """
-        // Chromatic RGB-dispersed ocean caustics (Subnautica-style sunlit seabed shimmer fading into the abyss).
+        // Crisp Subnautica-style RGB-dispersed sunlit caustic webs dancing on seabed sand.
         float2 P1 = WorldPos.xy * 0.0145;
         float2 P2 = WorldPos.xy * 0.0225 + float2(7.3, -4.1);
-        float2 Rr = sin(float2(dot(P1 + 0.022, float2(2.1, 0.6)), dot(P1 + 0.022, float2(-0.65, 2.2))) + sin(P1.yx * 1.4 + PhaseTime * 0.52) * 1.48);
-        float2 Rg = sin(float2(dot(P1,         float2(2.1, 0.6)), dot(P1,         float2(-0.65, 2.2))) + sin(P1.yx * 1.4 + PhaseTime * 0.52) * 1.48);
-        float2 Rb = sin(float2(dot(P1 - 0.022, float2(2.1, 0.6)), dot(P1 - 0.022, float2(-0.65, 2.2))) + sin(P1.yx * 1.4 + PhaseTime * 0.52) * 1.48);
-        float2 R2 = sin(float2(dot(P2, float2(-1.8, 1.1)), dot(P2, float2(1.2, 1.9))) + sin(P2.yx * 1.25 - PhaseTime * 0.66) * 1.35);
+        float2 Rr = sin(float2(dot(P1 + 0.024, float2(2.1, 0.6)), dot(P1 + 0.024, float2(-0.65, 2.2))) + sin(P1.yx * 1.4 + PhaseTime * 0.55) * 1.48);
+        float2 Rg = sin(float2(dot(P1,         float2(2.1, 0.6)), dot(P1,         float2(-0.65, 2.2))) + sin(P1.yx * 1.4 + PhaseTime * 0.55) * 1.48);
+        float2 Rb = sin(float2(dot(P1 - 0.024, float2(2.1, 0.6)), dot(P1 - 0.024, float2(-0.65, 2.2))) + sin(P1.yx * 1.4 + PhaseTime * 0.55) * 1.48);
+        float2 R2 = sin(float2(dot(P2, float2(-1.8, 1.1)), dot(P2, float2(1.2, 1.9))) + sin(P2.yx * 1.25 - PhaseTime * 0.68) * 1.35);
         float3 web1 = float3(
-            pow(saturate(1.0 - abs(Rr.x + Rr.y) * 1.80), 3.4),
-            pow(saturate(1.0 - abs(Rg.x + Rg.y) * 1.80), 3.4),
-            pow(saturate(1.0 - abs(Rb.x + Rb.y) * 1.80), 3.4));
-        float web2 = pow(saturate(1.0 - abs(R2.x + R2.y) * 1.88), 3.8);
-        float shallow = smoothstep(-1050.0, -380.0, WorldPos.z);
-        return (web1 * float3(0.068, 0.155, 0.185) + float3(0.032, 0.082, 0.110) * web2) * shallow;
+            pow(saturate(1.0 - abs(Rr.x + Rr.y) * 1.80), 3.2),
+            pow(saturate(1.0 - abs(Rg.x + Rg.y) * 1.80), 3.2),
+            pow(saturate(1.0 - abs(Rb.x + Rb.y) * 1.80), 3.2));
+        float web2 = pow(saturate(1.0 - abs(R2.x + R2.y) * 1.86), 3.6);
+        float shallow = smoothstep(-1050.0, -320.0, WorldPos.z);
+        return (web1 * float3(0.095, 0.220, 0.265) + float3(0.042, 0.115, 0.150) * web2) * shallow;
     """, animated=True)
     finish(sand)
 
-    coral_surface("M_NurseryCoralWarm", (.68, .15, .085), (.98, .44, .26), .38)
-    coral_surface("M_NurseryCoralViolet", (.26, .09, .48), (.68, .46, .96), .52)
-    coral_surface("M_NurseryCoralAqua", (.06, .42, .52), (.34, .92, .96), .48)
+    # 4. Rich Calcareous Corals & Translucent Swaying Kelp.
+    coral_surface("M_NurseryCoralWarm", (.68, .14, .075), (1.00, .46, .24), .42)
+    coral_surface("M_NurseryCoralViolet", (.24, .08, .50), (.70, .46, .98), .56)
+    coral_surface("M_NurseryCoralAqua", (.04, .40, .54), (.32, .94, .98), .52)
 
-    kelp_mat = surface("M_NurseryKelp", (.095, .31, .090), .42)
-    wire(kelp_mat, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.60)
+    kelp_mat = surface("M_NurseryKelp", (.08, .30, .09), .34)
+    kelp_mat.set_editor_property("two_sided", True)
+    wire(kelp_mat, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.72)
     world_pattern(kelp_mat, unreal.MaterialProperty.MP_BASE_COLOR, """
         float height = saturate((WorldPos.z - ActorPos.z) / 145.0);
-        float vein = 0.5 + 0.5 * sin(WorldPos.z * 0.18 + WorldPos.x * 0.08);
-        float deepZone = smoothstep(-600.0, -1100.0, WorldPos.z);
-        float3 rootCol = float3(0.042, 0.145, 0.065);
-        float3 tipCol = lerp(float3(0.19, 0.56, 0.24), float3(0.10, 0.46, 0.52), deepZone);
-        return lerp(rootCol, tipCol, height) * (0.88 + 0.16 * vein);
+        float vein = 0.5 + 0.5 * sin(WorldPos.z * 0.24 + WorldPos.x * 0.10);
+        float deepZone = smoothstep(-580.0, -1080.0, WorldPos.z);
+        float3 rootCol = float3(0.025, 0.115, 0.055);
+        float3 tipCol = lerp(float3(0.18, 0.58, 0.22), float3(0.08, 0.48, 0.56), deepZone);
+        return lerp(rootCol, tipCol, height) * (0.82 + 0.24 * vein);
     """, need_actor=True)
     world_pattern(kelp_mat, unreal.MaterialProperty.MP_EMISSIVE_COLOR, """
-        // Subtle bioluminescent kelp tips in deeper zones (Subnautica kelp-forest mood).
         float height = saturate((WorldPos.z - ActorPos.z) / 145.0);
-        float deepBio = smoothstep(-580.0, -1050.0, WorldPos.z);
+        float deepBio = smoothstep(-560.0, -1040.0, WorldPos.z);
         float pulse = 0.8 + 0.2 * sin(PhaseTime * 1.2 + ActorPos.x * 0.01);
-        return float3(0.04, 0.24, 0.22) * pow(height, 2.2) * (0.12 + 0.75 * deepBio) * pulse;
+        return float3(0.04, 0.28, 0.25) * pow(height, 2.0) * (0.14 + 0.80 * deepBio) * pulse;
     """, animated=True, need_actor=True)
     add_foliage_sway(kelp_mat)
     finish(kelp_mat)
 
-    for mat_name, tint, rough in (
-        ("M_NurseryCoralHind", (.76, .19, .09), .26),
-        ("M_NurseryChromis", (.12, .68, .66), .24),
-        ("M_NurseryRival", (.50, .09, .14), .26),
-    ):
-        fish_mat = surface(mat_name, tint, rough)
-        wire(fish_mat, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.78)
-        wire(fish_mat, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_METALLIC, r=.12)
-        add_fish_animation(fish_mat)
-        finish(fish_mat)
-    surface("M_NurseryFlesh", (.72, .16, .20), .44)
-    beacon = surface("M_NurseryBeacon", (.12, .78, .48), .25)
+    # 5. Iridescent Wet-Scaled Reef AI Fish (no more flat clay!).
+    build_wet_reef_fish_material(
+        "M_NurseryCoralHind",
+        dorsal_rgb=(.52, .08, .05), flank_rgb=(.82, .22, .10), belly_rgb=(.92, .54, .34),
+        rim_rgb=(1.0, .62, .32), scale_normal_tex=scale_normal,
+    )
+    build_wet_reef_fish_material(
+        "M_NurseryChromis",
+        dorsal_rgb=(.04, .26, .48), flank_rgb=(.10, .74, .82), belly_rgb=(.72, .94, .98),
+        rim_rgb=(.32, .96, 1.0), scale_normal_tex=scale_normal,
+    )
+    build_wet_reef_fish_material(
+        "M_NurseryRival",
+        dorsal_rgb=(.24, .04, .08), flank_rgb=(.56, .11, .16), belly_rgb=(.74, .42, .40),
+        rim_rgb=(.96, .35, .38), scale_normal_tex=scale_normal,
+    )
+
+    surface("M_NurseryFlesh", (.72, .14, .18), .28)
+    beacon = surface("M_NurseryBeacon", (.12, .78, .48), .22)
     wire(beacon, unreal.MaterialExpressionConstant3Vector, unreal.MaterialProperty.MP_EMISSIVE_COLOR,
          constant=unreal.LinearColor(.12, .78, .48, 1))
     finish(beacon)
-    den_beacon = surface("M_NurseryDenBeacon", (.92, .68, .16), .25)
+    den_beacon = surface("M_NurseryDenBeacon", (.92, .68, .16), .22)
     wire(den_beacon, unreal.MaterialExpressionConstant3Vector, unreal.MaterialProperty.MP_EMISSIVE_COLOR,
          constant=unreal.LinearColor(.92, .68, .16, 1))
     finish(den_beacon)
-    plankton = surface("M_NurseryPlankton", (.32, .88, .44), .35)
+    plankton = surface("M_NurseryPlankton", (.32, .88, .44), .30)
     wire(plankton, unreal.MaterialExpressionConstant3Vector, unreal.MaterialProperty.MP_EMISSIVE_COLOR,
-         constant=unreal.LinearColor(.18, .55, .24, 1))
+         constant=unreal.LinearColor(.22, .68, .32, 1))
     finish(plankton)
-    egg = surface("M_NurseryEgg", (.96, .74, .34), .28)
+    egg = surface("M_NurseryEgg", (.96, .74, .34), .24)
     wire(egg, unreal.MaterialExpressionConstant3Vector, unreal.MaterialProperty.MP_EMISSIVE_COLOR,
-         constant=unreal.LinearColor(.35, .22, .06, 1))
+         constant=unreal.LinearColor(.42, .26, .08, 1))
     finish(egg)
-    limestone = surface("M_NurseryLimestone", (.27, .30, .27), .70)
-    wire(limestone, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.62)
+
+    # 6. Craggy High-Contrast Andaman Karst Limestone (multi-octave strata + dark fissures + wet algae).
+    limestone = surface("M_NurseryLimestone", (.22, .25, .24), .62)
+    wire(limestone, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.72)
     world_pattern(limestone, unreal.MaterialProperty.MP_BASE_COLOR, """
-        // World-space Andaman karst limestone: sedimentary strata + algae top patina + depth cooling.
-        float strata = sin(WorldPos.z * 0.068 + sin(WorldPos.x * 0.015 + WorldPos.y * 0.012) * 2.2);
-        float grain = sin(WorldPos.x * 0.14) * cos(WorldPos.y * 0.13) * sin(WorldPos.z * 0.19);
-        float topAlgae = smoothstep(0.45, 0.88, WorldNormal.z);
-        float shallow = smoothstep(-1150.0, -350.0, WorldPos.z);
-        float3 darkRock = float3(0.14, 0.18, 0.19);
-        float3 paleRock = float3(0.36, 0.37, 0.32);
-        float3 rock = lerp(darkRock, paleRock, 0.48 + 0.32 * strata + 0.10 * grain);
-        float3 algae = float3(0.16, 0.27, 0.19);
-        rock = lerp(rock, algae, topAlgae * 0.36);
-        return lerp(rock * float3(0.68, 0.86, 1.02), rock, shallow);
+        // Craggy layered karst reef rock: sharp strata, deep shadowed fissures, moss/algae shelves, deep blue shift.
+        float warp = sin(WorldPos.x * 0.018 + WorldPos.y * 0.015) * 2.8 + cos(WorldPos.z * 0.025) * 1.4;
+        float strata = sin(WorldPos.z * 0.082 + warp);
+        float crack = abs(sin(WorldPos.x * 0.065 + warp * 0.9) * cos(WorldPos.y * 0.072 - WorldPos.z * 0.045));
+        float fissureAO = smoothstep(0.04, 0.32, crack);
+        float micro = sin(WorldPos.x * 0.42) * cos(WorldPos.y * 0.39) * sin(WorldPos.z * 0.48);
+        float topAlgae = smoothstep(0.48, 0.86, WorldNormal.z);
+        float shallow = smoothstep(-1150.0, -320.0, WorldPos.z);
+        float3 darkRock = float3(0.06, 0.09, 0.12);
+        float3 paleRock = float3(0.32, 0.33, 0.28);
+        float3 rock = lerp(darkRock, paleRock, saturate(0.44 + 0.36 * strata + 0.14 * micro));
+        rock *= (0.45 + 0.55 * fissureAO);
+        float3 algae = float3(0.11, 0.24, 0.15);
+        rock = lerp(rock, algae, topAlgae * 0.44);
+        return lerp(rock * float3(0.52, 0.78, 1.08), rock, shallow);
     """, need_normal=True)
     world_pattern(limestone, unreal.MaterialProperty.MP_NORMAL, """
-        float strata = WorldPos.z * 0.12 + sin(WorldPos.x * 0.025 + WorldPos.y * 0.020) * 2.4;
-        float fracture = WorldPos.x * 0.085 + cos(WorldPos.y * 0.075 - WorldPos.z * 0.045);
-        return normalize(float3(0.18 * cos(fracture), 0.22 * cos(strata) + 0.08 * cos(fracture), 1.0));
+        // Jagged 3-octave rock fracture normal (eliminates smooth clay boulder look).
+        float w = sin(WorldPos.x * 0.024 + WorldPos.y * 0.021) * 2.6;
+        float strata = WorldPos.z * 0.15 + w;
+        float frac1 = WorldPos.x * 0.11 + cos(WorldPos.y * 0.095 - WorldPos.z * 0.06);
+        float grit = WorldPos.x * 0.58 - WorldPos.y * 0.52 + sin(WorldPos.z * 0.64);
+        return normalize(float3(
+            0.34 * cos(frac1) + 0.14 * sin(grit),
+            0.38 * cos(strata) + 0.18 * cos(frac1) - 0.14 * cos(grit),
+            1.0));
     """)
     world_pattern(limestone, unreal.MaterialProperty.MP_EMISSIVE_COLOR, """
-        // Sunlit caustics dancing on upward-facing shallow limestone ledges for readability in shadow.
+        // Sunlit caustics dancing on upward-facing shallow limestone ledges.
         float2 P = WorldPos.xy * 0.015;
         float2 R = sin(float2(dot(P, float2(2.1, 0.6)), dot(P, float2(-0.65, 2.2)))
-                       + sin(P.yx * 1.4 + PhaseTime * 0.50) * 1.45);
-        float web = pow(saturate(1.0 - abs(R.x + R.y) * 1.85), 3.8);
-        float shallow = smoothstep(-980.0, -280.0, WorldPos.z);
-        float topMask = smoothstep(0.15, 0.85, WorldNormal.z);
-        return float3(0.036, 0.088, 0.110) * web * shallow * topMask;
+                       + sin(P.yx * 1.4 + PhaseTime * 0.52) * 1.45);
+        float web = pow(saturate(1.0 - abs(R.x + R.y) * 1.85), 3.4);
+        float shallow = smoothstep(-980.0, -240.0, WorldPos.z);
+        float topMask = smoothstep(0.18, 0.85, WorldNormal.z);
+        return float3(0.055, 0.135, 0.175) * web * shallow * topMask;
     """, animated=True, need_normal=True)
     finish(limestone)
     water_surface()
