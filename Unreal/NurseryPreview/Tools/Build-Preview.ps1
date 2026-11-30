@@ -2,7 +2,8 @@ param(
     [string]$EngineRoot = (Join-Path $env:ProgramFiles 'Epic Games/UE_5.8'),
     [switch]$OpenEditor,
     [switch]$Smoke,
-    [switch]$Play
+    [switch]$Play,
+    [switch]$Package
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,6 +43,14 @@ if ($Smoke) {
         throw "Nursery smoke test failed. See $smokeLog"
     }
     Write-Output "Nursery smoke test passed: $smokeLog"
+}
+if ($Package) {
+    $uat = Join-Path $EngineRoot 'Engine/Build/BatchFiles/RunUAT.bat'
+    $archiveDir = Join-Path (Split-Path -Parent (Split-Path -Parent $projectRoot)) 'Build/UnrealNursery'
+    New-Item -ItemType Directory -Force -Path $archiveDir | Out-Null
+    & $uat BuildCookRun "-project=$project" -noP4 -platform=Win64 -clientconfig=Development -cook -build -stage -pak -archive "-archivedirectory=$archiveDir" -unattended
+    if ($LASTEXITCODE -ne 0) { throw "Unreal Windows packaging failed with exit code $LASTEXITCODE." }
+    Write-Output "Packaged Windows build ready: $archiveDir"
 }
 if ($Play) {
     Start-Process -FilePath $editor -ArgumentList @("`"$project`"",'-game','-windowed','-ResX=1280','-ResY=720')

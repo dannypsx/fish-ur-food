@@ -150,6 +150,98 @@ def water_surface():
     return finish(material)
 
 
+def add_fish_animation(material):
+    world_pos = EDITOR.create_material_expression(material, unreal.MaterialExpressionWorldPosition)
+    actor_pos = EDITOR.create_material_expression(material, unreal.MaterialExpressionActorPositionWS)
+    rel_world = EDITOR.create_material_expression(material, unreal.MaterialExpressionSubtract)
+    EDITOR.connect_material_expressions(world_pos, "", rel_world, "A")
+    EDITOR.connect_material_expressions(actor_pos, "", rel_world, "B")
+
+    to_local = EDITOR.create_material_expression(material, unreal.MaterialExpressionTransform)
+    to_local.set_editor_property("transform_source_type", unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD)
+    to_local.set_editor_property("transform_type", unreal.MaterialVectorCoordTransform.TRANSFORM_LOCAL)
+    EDITOR.connect_material_expressions(rel_world, "", to_local, "")
+
+    time_node = EDITOR.create_material_expression(material, unreal.MaterialExpressionTime)
+    swim_rate = EDITOR.create_material_expression(material, unreal.MaterialExpressionScalarParameter)
+    swim_rate.set_editor_property("parameter_name", "SwimRate")
+    swim_rate.set_editor_property("default_value", 6.5)
+
+    jaw_open = EDITOR.create_material_expression(material, unreal.MaterialExpressionScalarParameter)
+    jaw_open.set_editor_property("parameter_name", "JawOpen")
+    jaw_open.set_editor_property("default_value", 0.0)
+
+    custom = EDITOR.create_material_expression(material, unreal.MaterialExpressionCustom)
+    custom.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    custom.set_editor_property("code", """
+        // Travelling body-tail swim wave + lower-jaw bite opening (matching Unity LagoonTextured.shader).
+        // amphiprion_ocellaris local bounds are roughly Y along body length, X lateral, Z vertical.
+        float phase = ActorPos.x * 0.016 + ActorPos.y * 0.010;
+        float along = clamp(LocalPos.y / 48.0, -1.2, 1.2);
+        float tailWeight = saturate(0.15 + 0.85 * saturate((0.45 - along) * 0.9));
+        float wave = sin(PhaseTime * SwimRate + phase + along * 3.4);
+        float3 offset = float3(tailWeight * tailWeight * 5.8 * wave, 0.0, 0.0);
+
+        // Jaw opening: rotate front-lower mouth vertices downward around jaw hinge.
+        float jawMask = saturate((along - 0.25) * 2.2) * saturate((-LocalPos.z + 4.0) / 14.0);
+        float rot = JawOpen * jawMask * 0.65;
+        if (rot > 0.001)
+        {
+            float2 hinge = float2(18.0, -2.0);
+            float2 rel = float2(LocalPos.y, LocalPos.z) - hinge;
+            float s = sin(rot), c = cos(rot);
+            float2 rotated = float2(c * rel.x + s * rel.y, -s * rel.x + c * rel.y) + hinge;
+            offset.y += rotated.x - LocalPos.y;
+            offset.z += rotated.y - LocalPos.z;
+        }
+        return offset;
+    """)
+    inputs = []
+    for name in ("LocalPos", "ActorPos", "PhaseTime", "SwimRate", "JawOpen"):
+        entry = unreal.CustomInput()
+        entry.set_editor_property("input_name", name)
+        inputs.append(entry)
+    custom.set_editor_property("inputs", inputs)
+
+    EDITOR.connect_material_expressions(to_local, "", custom, "LocalPos")
+    EDITOR.connect_material_expressions(actor_pos, "", custom, "ActorPos")
+    EDITOR.connect_material_expressions(time_node, "", custom, "PhaseTime")
+    EDITOR.connect_material_expressions(swim_rate, "", custom, "SwimRate")
+    EDITOR.connect_material_expressions(jaw_open, "", custom, "JawOpen")
+
+    to_world = EDITOR.create_material_expression(material, unreal.MaterialExpressionTransform)
+    to_world.set_editor_property("transform_source_type", unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_LOCAL)
+    to_world.set_editor_property("transform_type", unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD)
+    EDITOR.connect_material_expressions(custom, "", to_world, "")
+    EDITOR.connect_material_property(to_world, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
+
+
+def add_foliage_sway(material):
+    world_pos = EDITOR.create_material_expression(material, unreal.MaterialExpressionWorldPosition)
+    actor_pos = EDITOR.create_material_expression(material, unreal.MaterialExpressionActorPositionWS)
+    time_node = EDITOR.create_material_expression(material, unreal.MaterialExpressionTime)
+
+    custom = EDITOR.create_material_expression(material, unreal.MaterialExpressionCustom)
+    custom.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    custom.set_editor_property("code", """
+        // Gentle underwater current sway anchored at the seabed root (matching Unity _Current).
+        float height = max(0.0, WorldPos.z - ActorPos.z);
+        float bend = saturate(height / 140.0);
+        float phase = PhaseTime * 1.45 + ActorPos.x * 0.008 + ActorPos.y * 0.006 + height * 0.015;
+        return float3(sin(phase) * 14.0 * bend * bend, cos(phase * 0.77) * 9.0 * bend * bend, 0.0);
+    """)
+    inputs = []
+    for name in ("WorldPos", "ActorPos", "PhaseTime"):
+        entry = unreal.CustomInput()
+        entry.set_editor_property("input_name", name)
+        inputs.append(entry)
+    custom.set_editor_property("inputs", inputs)
+    EDITOR.connect_material_expressions(world_pos, "", custom, "WorldPos")
+    EDITOR.connect_material_expressions(actor_pos, "", custom, "ActorPos")
+    EDITOR.connect_material_expressions(time_node, "", custom, "PhaseTime")
+    EDITOR.connect_material_property(custom, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
+
+
 def fish_surface(label, normal, roughness):
     directory = "/Game/Imported/Fish/Textures"
     albedo = import_asset(FISH / f"Ocellaris_{label}_Albedo.png", directory)
@@ -165,6 +257,7 @@ def fish_surface(label, normal, roughness):
         ASSETS.save_loaded_asset(texture)
         wire(material, unreal.MaterialExpressionTextureSample, unreal.MaterialProperty.MP_NORMAL,
              texture=texture, sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    add_fish_animation(material)
     return finish(material)
 
 
@@ -213,7 +306,34 @@ def main():
     surface("M_NurseryCoralWarm", (.71, .145, .076), .48)
     surface("M_NurseryCoralViolet", (.29, .084, .49), .50)
     surface("M_NurseryCoralAqua", (.065, .47, .55), .48)
-    surface("M_NurseryKelp", (.095, .31, .090), .56)
+    kelp_mat = surface("M_NurseryKelp", (.095, .31, .090), .56)
+    add_foliage_sway(kelp_mat)
+    finish(kelp_mat)
+    for mat_name, tint, rough in (
+        ("M_NurseryCoralHind", (.76, .19, .09), .34),
+        ("M_NurseryChromis", (.12, .68, .66), .30),
+        ("M_NurseryRival", (.50, .09, .14), .34),
+    ):
+        fish_mat = surface(mat_name, tint, rough)
+        add_fish_animation(fish_mat)
+        finish(fish_mat)
+    surface("M_NurseryFlesh", (.72, .16, .20), .44)
+    beacon = surface("M_NurseryBeacon", (.12, .78, .48), .25)
+    wire(beacon, unreal.MaterialExpressionConstant3Vector, unreal.MaterialProperty.MP_EMISSIVE_COLOR,
+         constant=unreal.LinearColor(.12, .78, .48, 1))
+    finish(beacon)
+    den_beacon = surface("M_NurseryDenBeacon", (.92, .68, .16), .25)
+    wire(den_beacon, unreal.MaterialExpressionConstant3Vector, unreal.MaterialProperty.MP_EMISSIVE_COLOR,
+         constant=unreal.LinearColor(.92, .68, .16, 1))
+    finish(den_beacon)
+    plankton = surface("M_NurseryPlankton", (.32, .88, .44), .35)
+    wire(plankton, unreal.MaterialExpressionConstant3Vector, unreal.MaterialProperty.MP_EMISSIVE_COLOR,
+         constant=unreal.LinearColor(.18, .55, .24, 1))
+    finish(plankton)
+    egg = surface("M_NurseryEgg", (.96, .74, .34), .28)
+    wire(egg, unreal.MaterialExpressionConstant3Vector, unreal.MaterialProperty.MP_EMISSIVE_COLOR,
+         constant=unreal.LinearColor(.35, .22, .06, 1))
+    finish(egg)
     limestone = surface("M_NurseryLimestone", (.27, .30, .27), .87)
     wave_normal(limestone, """
         float strata = UV.y * 120 + sin(UV.x * 28) * 2.4;

@@ -1,0 +1,254 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+class AStaticMeshActor;
+
+enum class ENurserySpecies : uint8
+{
+    JuvenileChromis,
+    Chromis,
+    CoralHind,
+    RivalPredator,
+    Clownfish
+};
+
+enum class EPlayerSpecies : uint8
+{
+    CoralHind,
+    Clownfish
+};
+
+enum class EFoodKind : uint8
+{
+    Flesh,
+    Plankton
+};
+
+enum class ENestState : uint8
+{
+    Empty,
+    Eggs,
+    Fry,
+    Complete
+};
+
+enum class ENurseryDiveMode : uint8
+{
+    Nursery,
+    FreeSwim,
+    Timed
+};
+
+enum class ENurserySessionState : uint8
+{
+    Title,
+    Playing,
+    Paused
+};
+
+enum class EFirstMealGoal : uint8
+{
+    HuntFirstMeal,
+    ScavengeCatch,
+    ContestCatch,
+    Complete
+};
+
+struct FSpeciesProfile
+{
+    const TCHAR* DisplayName = TEXT("Fish");
+    float BodyLengthCm = 42.f;
+    float SpawnScale = 0.40f;
+    float BodyWidthCm = 26.f;
+    int32 MaxHealth = 24;
+    int32 CarcassPortions = 3;
+    int32 MinSwallowStage = 0;
+    bool bSwallowAfterDeath = false;
+    float WholePreyNutrition = 0.24f;
+    float SwimSpeedCm = 96.f;
+    float FleeSpeedCm = 246.f;
+    float ChaseSpeedCm = 300.f;
+    float DamageToPlayer = 0.f;
+    const TCHAR* MaterialPath = nullptr;
+};
+
+struct FReefFish
+{
+    TWeakObjectPtr<AStaticMeshActor> Actor;
+    ENurserySpecies Species = ENurserySpecies::Chromis;
+    FVector Home = FVector::ZeroVector;
+    FVector Heading = FVector::ForwardVector;
+    FVector Recoil = FVector::ZeroVector;
+    float Phase = 0.f;
+    int32 School = 0;
+    int32 Health = 24;
+    int32 MaxHealth = 24;
+    int32 Portions = 3;
+    float Fear = 0.f;
+    float CarcassLife = 0.f;
+    float AttackCooldown = 0.f;
+    float BaseScale = 1.f;
+    bool bDead = false;
+    bool bRemoved = false;
+    bool bScavenger = false;
+    bool bContesting = false;
+    bool bDenGuard = false;
+    bool bGuardRetreated = false;
+};
+
+struct FBloodPlume
+{
+    TWeakObjectPtr<AStaticMeshActor> Actor;
+    FVector Drift = FVector::ZeroVector;
+    float Age = 0.f;
+    float Lifetime = 0.65f;
+};
+
+struct FEdibleMorsel
+{
+    TWeakObjectPtr<AStaticMeshActor> Actor;
+    EFoodKind Kind = EFoodKind::Flesh;
+    int32 SourceFishIndex = INDEX_NONE;
+    float Life = 65.f;
+    float Nutrition = 0.15f;
+};
+
+struct FDamagePopup
+{
+    FVector WorldLocation = FVector::ZeroVector;
+    int32 Amount = 0;
+    float TimeRemaining = 0.f;
+};
+
+struct FMealPrompt
+{
+    bool bAvailable = false;
+    bool bWholePrey = false;
+    FString Label;
+};
+
+namespace NurseryRules
+{
+    constexpr float StomachCapacity = 0.61f;
+    constexpr float FleshPortionNutrition = 0.15f;
+    constexpr float BiteStaminaCost = 10.f;
+    constexpr float BiteCooldownSeconds = 0.55f;
+    constexpr float SwallowCooldownSeconds = 0.35f;
+    constexpr float DigestionPerSecond = 0.04f;
+    constexpr float ClownfishDigestionPerSecond = 0.09f;
+    constexpr float MaxWholePreyScaleRatio = 0.50f;
+    constexpr float HideoutRadiusCm = 220.f;
+    constexpr float DenRadiusCm = 240.f;
+    constexpr float DenHoldRequiredSeconds = 12.f;
+    constexpr int32 DenGuardRetreatHealth = 60;
+    constexpr int32 PreyRefillFloor = 16;
+    constexpr float ShelterRadiusCm = 165.f;
+    constexpr float HatchDurationSeconds = 14.f;
+    constexpr float NestExposureLimitSeconds = 5.f;
+    constexpr float NestThreatRadiusCm = 420.f;
+    constexpr float TimedRoundDurationSeconds = 600.f;
+
+    inline const FSpeciesProfile& GetProfile(ENurserySpecies Species)
+    {
+        static const FSpeciesProfile Juvenile = {
+            TEXT("Juvenile chromis"), 34.f, 0.28f, 18.f, 6, 1, 1, true, 0.24f, 82.f, 220.f, 0.f, 0.f,
+            TEXT("/Game/Imported/Materials/M_NurseryChromis.M_NurseryChromis")
+        };
+        static const FSpeciesProfile Chromis = {
+            TEXT("Blue-green chromis"), 48.f, 0.40f, 24.f, 24, 3, 3, false, 0.30f, 96.f, 246.f, 0.f, 0.f,
+            TEXT("/Game/Imported/Materials/M_NurseryChromis.M_NurseryChromis")
+        };
+        static const FSpeciesProfile CoralHind = {
+            TEXT("Coral hind"), 122.f, 1.02f, 30.f, 100, 9, 0, false, 0.30f, 370.f, 370.f, 700.f, 0.f,
+            TEXT("/Game/Imported/Materials/M_NurseryCoralHind.M_NurseryCoralHind")
+        };
+        static const FSpeciesProfile Rival = {
+            TEXT("Rival grouper"), 176.f, 1.48f, 36.f, 140, 6, 0, false, 0.30f, 115.f, 260.f, 320.f, 29.f,
+            TEXT("/Game/Imported/Materials/M_NurseryRival.M_NurseryRival")
+        };
+        static const FSpeciesProfile Clownfish = {
+            TEXT("Ocellaris clownfish"), 96.f, 0.80f, 36.f, 100, 4, 0, false, 0.30f, 370.f, 370.f, 700.f, 0.f,
+            nullptr
+        };
+
+        switch (Species)
+        {
+        case ENurserySpecies::JuvenileChromis: return Juvenile;
+        case ENurserySpecies::Chromis:         return Chromis;
+        case ENurserySpecies::CoralHind:       return CoralHind;
+        case ENurserySpecies::RivalPredator:   return Rival;
+        case ENurserySpecies::Clownfish:       return Clownfish;
+        default:                               return Chromis;
+        }
+    }
+
+    inline float StageNutritionThreshold(int32 Stage, EPlayerSpecies Species = EPlayerSpecies::CoralHind)
+    {
+        if (Species == EPlayerSpecies::Clownfish)
+        {
+            switch (Stage)
+            {
+            case 1:  return 0.00f;
+            case 2:  return 0.75f;
+            case 3:  return 1.30f;
+            default: return 1.95f;
+            }
+        }
+        switch (Stage)
+        {
+        case 1:  return 0.00f;
+        case 2:  return 0.50f;
+        case 3:  return 1.10f;
+        default: return 1.90f;
+        }
+    }
+
+    inline float StageScale(int32 Stage, EPlayerSpecies Species = EPlayerSpecies::CoralHind)
+    {
+        if (Species == EPlayerSpecies::Clownfish)
+            return Stage <= 1 ? 0.80f : 1.13f;
+        switch (Stage)
+        {
+        case 1:  return 1.02f;
+        case 2:  return 1.2888f;
+        case 3:  return 1.58f;
+        default: return 1.85f;
+        }
+    }
+
+    inline int32 BiteDamageForStage(int32 Stage, EPlayerSpecies Species = EPlayerSpecies::CoralHind)
+    {
+        if (Species == EPlayerSpecies::Clownfish)
+            return Stage <= 1 ? 8 : 13;
+        switch (Stage)
+        {
+        case 1:  return 17;
+        case 2:  return 23;
+        default: return 29;
+        }
+    }
+
+    inline float ScaleAtNutrition(float Digested, EPlayerSpecies Species = EPlayerSpecies::CoralHind)
+    {
+        if (Species == EPlayerSpecies::Clownfish)
+        {
+            const float T = FMath::Clamp(Digested / StageNutritionThreshold(2, Species), 0.f, 1.f);
+            return FMath::Lerp(StageScale(1, Species), StageScale(2, Species), T);
+        }
+        if (Digested <= StageNutritionThreshold(2, Species))
+        {
+            const float T = FMath::Clamp(Digested / StageNutritionThreshold(2, Species), 0.f, 1.f);
+            return FMath::Lerp(StageScale(1, Species), StageScale(2, Species), T);
+        }
+        if (Digested <= StageNutritionThreshold(3, Species))
+        {
+            const float T = FMath::Clamp((Digested - StageNutritionThreshold(2, Species)) /
+                (StageNutritionThreshold(3, Species) - StageNutritionThreshold(2, Species)), 0.f, 1.f);
+            return FMath::Lerp(StageScale(2, Species), StageScale(3, Species), T);
+        }
+        const float T = FMath::Clamp((Digested - StageNutritionThreshold(3, Species)) /
+            (StageNutritionThreshold(4, Species) - StageNutritionThreshold(3, Species)), 0.f, 1.f);
+        return FMath::Lerp(StageScale(3, Species), StageScale(4, Species), T);
+    }
+}

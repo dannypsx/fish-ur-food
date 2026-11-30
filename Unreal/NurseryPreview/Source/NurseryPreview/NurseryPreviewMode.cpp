@@ -1,31 +1,43 @@
 #include "NurseryPreviewMode.h"
+#include "NurseryAudio.h"
+#include "NurseryHUD.h"
+#include "NurserySave.h"
+#include "Kismet/GameplayStatics.h"
 
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/InputComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/DirectionalLight.h"
 #include "Engine/ExponentialHeightFog.h"
-#include "Components/SkyAtmosphereComponent.h"
 #include "Engine/SkyLight.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerStart.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "HAL/PlatformMisc.h"
+#include "Materials/MaterialInterface.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
-#include "Materials/MaterialInterface.h"
 #include "ProceduralMeshComponent.h"
 
 namespace
 {
     constexpr TCHAR PreyTag[] = TEXT("NurseryPrey");
     constexpr TCHAR WaterPath[] = TEXT("/Game/Imported/Materials/M_NurseryWaterReef.M_NurseryWaterReef");
+    constexpr TCHAR ClownfishPath[] = TEXT("/Game/Imported/Fish/amphiprion_ocellaris.amphiprion_ocellaris");
+    constexpr TCHAR FleshMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryFlesh.M_NurseryFlesh");
+    constexpr TCHAR BeaconMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryBeacon.M_NurseryBeacon");
+    constexpr TCHAR DenBeaconMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryDenBeacon.M_NurseryDenBeacon");
+    constexpr TCHAR PlanktonMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryPlankton.M_NurseryPlankton");
+    constexpr TCHAR EggMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryEgg.M_NurseryEgg");
 
     double Seabed(double Forward, double Across)
     {
@@ -35,8 +47,6 @@ namespace
         return 100 * (-7 + 1.4 * FMath::Sin(.135 * X) + 1.2 * FMath::Cos(.17 * Z)
             - 5 * Drop * Drop * (3 - 2 * Drop));
     }
-
-    constexpr TCHAR ClownfishPath[] = TEXT("/Game/Imported/Fish/amphiprion_ocellaris.amphiprion_ocellaris");
 
     UStaticMesh* FindMesh(const TCHAR* Path, const TCHAR* Fallback = TEXT("/Engine/BasicShapes/Cube.Cube"))
     {
@@ -81,7 +91,37 @@ namespace
         Component->SetStaticMesh(Mesh);
         Actor->SetActorScale3D(Scale);
         Component->SetCollisionProfileName(bSolid ? TEXT("BlockAll") : TEXT("NoCollision"));
+        if (bSolid)
+        {
+            Component->SetCollisionObjectType(ECC_WorldStatic);
+            Component->RecreatePhysicsState();
+        }
         return Actor;
+    }
+
+    void ApplyMaterial(AStaticMeshActor* Actor, const TCHAR* Path)
+    {
+        if (!Actor || !Path)
+            return;
+        if (UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr, Path))
+        {
+            UStaticMeshComponent* MeshComp = Actor->GetStaticMeshComponent();
+            const int32 NumMats = FMath::Max(1, MeshComp->GetNumMaterials());
+            for (int32 Slot = 0; Slot < NumMats; ++Slot)
+                MeshComp->SetMaterial(Slot, Material);
+        }
+    }
+
+    void ApplyMaterialToComponent(UStaticMeshComponent* MeshComp, const TCHAR* Path)
+    {
+        if (!MeshComp || !Path)
+            return;
+        if (UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr, Path))
+        {
+            const int32 NumMats = FMath::Max(1, MeshComp->GetNumMaterials());
+            for (int32 Slot = 0; Slot < NumMats; ++Slot)
+                MeshComp->SetMaterial(Slot, Material);
+        }
     }
 
     void BuildSeabed(UWorld* World)
@@ -91,6 +131,7 @@ namespace
         Ground->SetRootComponent(Surface);
         Surface->RegisterComponent();
         Surface->SetCollisionProfileName(TEXT("BlockAll"));
+        Surface->SetCollisionObjectType(ECC_WorldStatic);
         constexpr int32 Side = 113;
         constexpr double Step = 76.;
         TArray<FVector> Vertices, Normals;
@@ -105,27 +146,25 @@ namespace
         {
             const double X = (Column - (Side - 1) / 2) * Step;
             const double Y = (Row - (Side - 1) / 2) * Step;
-            Vertices.Emplace(X,Y,Seabed(X,Y));
-            Normals.Add(FVector(Seabed(X-10,Y)-Seabed(X+10,Y),Seabed(X,Y-10)-Seabed(X,Y+10),20).GetSafeNormal());
+            Vertices.Emplace(X, Y, Seabed(X, Y));
+            Normals.Add(FVector(Seabed(X - 10, Y) - Seabed(X + 10, Y), Seabed(X, Y - 10) - Seabed(X, Y + 10), 20).GetSafeNormal());
             UV.Emplace(Column / double(Side - 1), Row / double(Side - 1));
             if (Row > 0 && Column > 0)
             {
                 const int32 End = Row * Side + Column;
-                Indices.Append({End-Side-1,End-1,End,End-Side-1,End,End-Side});
+                Indices.Append({End - Side - 1, End - 1, End, End - Side - 1, End, End - Side});
             }
         }
-        Surface->CreateMeshSection_LinearColor(0,Vertices,Indices,Normals,UV,TArray<FLinearColor>(),
-            TArray<FProcMeshTangent>(),true);
-        Surface->SetMaterial(0,LoadObject<UMaterialInterface>(nullptr,
+        Surface->CreateMeshSection_LinearColor(0, Vertices, Indices, Normals, UV, TArray<FLinearColor>(),
+            TArray<FProcMeshTangent>(), true);
+        Surface->SetMaterial(0, LoadObject<UMaterialInterface>(nullptr,
             TEXT("/Game/Imported/Materials/M_NurseryReefSand.M_NurseryReefSand")));
     }
-
-    void ApplyMaterial(AStaticMeshActor* Actor, const TCHAR* Path)
-    {
-        if (UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr, Path))
-            Actor->GetStaticMeshComponent()->SetMaterial(0, Material);
-    }
 }
+
+// ============================================================================
+// ANurserySwimmer (Playable Coral hind)
+// ============================================================================
 
 ANurserySwimmer::ANurserySwimmer()
 {
@@ -144,6 +183,9 @@ ANurserySwimmer::ANurserySwimmer()
     Boom->TargetArmLength = 295;
     Boom->SocketOffset = FVector(0, 52, 42);
     Boom->bUsePawnControlRotation = true;
+    Boom->bDoCollisionTest = true;
+    Boom->bEnableCameraLag = true;
+    Boom->CameraLagSpeed = 9.f;
 
     Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("DiveCamera"));
     Camera->SetupAttachment(Boom, USpringArmComponent::SocketName);
@@ -154,10 +196,40 @@ ANurserySwimmer::ANurserySwimmer()
 void ANurserySwimmer::BeginPlay()
 {
     Super::BeginPlay();
+    if (const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
+        Species = Mode->GetActiveSpecies();
+    ApplySpeciesAppearance();
+    CurrentScale = NurseryRules::StageScale(1, Species);
+    ApplyGrowthScale();
+}
+
+void ANurserySwimmer::ApplySpeciesAppearance()
+{
+    const ENurserySpecies Kind = IsClownfish() ? ENurserySpecies::Clownfish : ENurserySpecies::CoralHind;
+    const FSpeciesProfile& Profile = NurseryRules::GetProfile(Kind);
     UStaticMesh* Imported = LoadObject<UStaticMesh>(nullptr, ClownfishPath);
     Fish->SetStaticMesh(Imported ? Imported : FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere")));
-    Fish->SetRelativeScale3D(Imported ? FVector(ScaleToLength(Imported, 136)) : FVector(.76,.29,.46));
-    Fish->SetRelativeRotation(Imported ? FRotator(0,FishYaw(Imported),0) : FRotator::ZeroRotator);
+    BaseMeshScale = Imported ? static_cast<float>(ScaleToLength(Imported, Profile.BodyLengthCm)) : 0.76f;
+    BaseMeshYaw = Imported ? static_cast<float>(FishYaw(Imported)) : 0.f;
+    Fish->SetRelativeRotation(FRotator(0.f, BaseMeshYaw, 0.f));
+
+    if (Profile.MaterialPath)
+    {
+        ApplyMaterialToComponent(Fish, Profile.MaterialPath);
+    }
+    else if (Imported)
+    {
+        // Restore original imported PBR clownfish materials (skin, fins, pectoral, eye).
+        const int32 NumMats = Imported->GetStaticMaterials().Num();
+        for (int32 Slot = 0; Slot < NumMats; ++Slot)
+            Fish->SetMaterial(Slot, Imported->GetMaterial(Slot));
+    }
+}
+
+void ANurserySwimmer::ApplyGrowthScale()
+{
+    const float Ratio = CurrentScale / NurseryRules::StageScale(1, Species);
+    Fish->SetRelativeScale3D(FVector(BaseMeshScale * Ratio));
 }
 
 void ANurserySwimmer::SetupPlayerInputComponent(UInputComponent* Input)
@@ -168,73 +240,1304 @@ void ANurserySwimmer::SetupPlayerInputComponent(UInputComponent* Input)
     Input->BindAxis(TEXT("Turn"), this, &ANurserySwimmer::Turn);
     Input->BindAxis(TEXT("LookUp"), this, &ANurserySwimmer::LookUp);
     Input->BindAction(TEXT("Bite"), IE_Pressed, this, &ANurserySwimmer::Bite);
+    Input->BindAction(TEXT("Swallow"), IE_Pressed, this, &ANurserySwimmer::Swallow);
+    Input->BindAction(TEXT("Sprint"), IE_Pressed, this, &ANurserySwimmer::StartSprint);
+    Input->BindAction(TEXT("Sprint"), IE_Released, this, &ANurserySwimmer::StopSprint);
+    Input->BindAction(TEXT("TendNest"), IE_Pressed, this, &ANurserySwimmer::TendNest);
+    Input->BindAction(TEXT("SwitchSpecies"), IE_Pressed, this, &ANurserySwimmer::SwitchSpecies);
+    Input->BindAction(TEXT("CycleMode"), IE_Pressed, this, &ANurserySwimmer::CycleMode);
+    Input->BindAction(TEXT("ToggleHelp"), IE_Pressed, this, &ANurserySwimmer::ToggleHelp);
+    Input->BindAction(TEXT("TogglePerf"), IE_Pressed, this, &ANurserySwimmer::TogglePerf);
+    Input->BindAction(TEXT("ConfirmDive"), IE_Pressed, this, &ANurserySwimmer::ConfirmDive);
+    Input->BindAction(TEXT("TogglePause"), IE_Pressed, this, &ANurserySwimmer::TogglePause);
+    Input->BindAction(TEXT("BackToTitle"), IE_Pressed, this, &ANurserySwimmer::BackToTitle);
+    Input->BindAction(TEXT("Restart"), IE_Pressed, this, &ANurserySwimmer::RequestRestart);
 }
 
 void ANurserySwimmer::Swim(float Value) { SwimInput.X = Value; }
 void ANurserySwimmer::Strafe(float Value) { SwimInput.Y = Value; }
-void ANurserySwimmer::Turn(float Value) { AddControllerYawInput(Value * .7f); }
-void ANurserySwimmer::LookUp(float Value) { AddControllerPitchInput(Value * .7f); }
+void ANurserySwimmer::Turn(float Value)
+{
+    if (const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()); Mode && !Mode->IsPlaying())
+        return;
+    AddControllerYawInput(Value * .7f);
+}
+void ANurserySwimmer::LookUp(float Value)
+{
+    if (const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()); Mode && !Mode->IsPlaying())
+        return;
+    AddControllerPitchInput(Value * .7f);
+}
+void ANurserySwimmer::StartSprint() { bSprinting = true; }
+void ANurserySwimmer::StopSprint() { bSprinting = false; }
+void ANurserySwimmer::Bite()
+{
+    if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
+    {
+        if (Mode->GetSessionState() == ENurserySessionState::Title)
+        {
+            Mode->StartDive(this);
+            return;
+        }
+        if (!Mode->IsPlaying())
+            return;
+    }
+    ExecuteBite();
+}
+void ANurserySwimmer::Swallow()
+{
+    if (const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()); Mode && !Mode->IsPlaying())
+        return;
+    ExecuteSwallow();
+}
+
+void ANurserySwimmer::TendNest()
+{
+    if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
+        if (Mode->IsPlaying())
+            Mode->TryTendNest(this);
+}
+
+void ANurserySwimmer::SwitchSpecies()
+{
+    if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
+    {
+        const EPlayerSpecies Next = IsClownfish() ? EPlayerSpecies::CoralHind : EPlayerSpecies::Clownfish;
+        Mode->SwitchPlayerSpecies(this, Next);
+    }
+}
+
+void ANurserySwimmer::CycleMode()
+{
+    if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
+    {
+        const ENurseryDiveMode Current = Mode->GetDiveMode();
+        const ENurseryDiveMode Next = Current == ENurseryDiveMode::Nursery ? ENurseryDiveMode::FreeSwim
+            : Current == ENurseryDiveMode::FreeSwim ? ENurseryDiveMode::Timed : ENurseryDiveMode::Nursery;
+        Mode->SetDiveMode(this, Next);
+    }
+}
+
+void ANurserySwimmer::ToggleHelp()
+{
+    if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
+        Mode->ToggleHelpOverlay();
+}
+
+void ANurserySwimmer::TogglePerf()
+{
+    if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
+        Mode->TogglePerfOverlay();
+}
+
+void ANurserySwimmer::ConfirmDive()
+{
+    if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
+    {
+        if (Mode->GetSessionState() == ENurserySessionState::Title)
+            Mode->StartDive(this);
+        else if (Mode->GetSessionState() == ENurserySessionState::Paused)
+            Mode->TogglePauseState();
+    }
+}
+
+void ANurserySwimmer::TogglePause()
+{
+    if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
+        Mode->TogglePauseState();
+}
+
+void ANurserySwimmer::BackToTitle()
+{
+    if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
+        if (Mode->GetSessionState() != ENurserySessionState::Title)
+            Mode->ReturnToTitle(this);
+}
+
+void ANurserySwimmer::RequestRestart()
+{
+    if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
+        Mode->RestartRound(this);
+}
+
+FVector ANurserySwimmer::GetAimDirection() const
+{
+    return GetController() ? GetControlRotation().Vector() : GetActorForwardVector();
+}
+
+FVector ANurserySwimmer::GetMouthLocation() const
+{
+    const FVector Aim = GetAimDirection();
+    return GetActorLocation() + Aim * (46.f * (CurrentScale / NurseryRules::StageScale(1, Species)));
+}
+
+bool ANurserySwimmer::CanStoreNutrition(float Amount) const
+{
+    return Amount > 0.f && Gut + Amount <= NurseryRules::StomachCapacity + KINDA_SMALL_NUMBER;
+}
+
+bool ANurserySwimmer::AddToGut(float Amount)
+{
+    if (!CanStoreNutrition(Amount))
+        return false;
+    Gut = FMath::Min(NurseryRules::StomachCapacity, Gut + Amount);
+    return true;
+}
+
+void ANurserySwimmer::AdvanceDigestion(float DeltaSeconds, bool bSprintPenalty)
+{
+    if (DeltaSeconds <= 0.f || Gut <= 0.f)
+        return;
+
+    const float BaseRate = IsClownfish() ? NurseryRules::ClownfishDigestionPerSecond : NurseryRules::DigestionPerSecond;
+    const float Rate = BaseRate * (bSprintPenalty ? 0.5f : 1.0f);
+    const float Amount = FMath::Min(Gut, DeltaSeconds * Rate);
+    Gut -= Amount;
+    Digested += Amount;
+    Health = FMath::Min(MaxHealth, Health + Amount * 11.f);
+
+    CurrentScale = NurseryRules::ScaleAtNutrition(Digested, Species);
+    ApplyGrowthScale();
+
+    const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
+    const bool bFreeOrTimed = Mode && Mode->GetDiveMode() != ENurseryDiveMode::Nursery;
+    const int32 MaxDigestionStage = bFreeOrTimed ? 4 : (IsClownfish() ? 2 : 3);
+    while (Stage < MaxDigestionStage && Digested >= NurseryRules::StageNutritionThreshold(Stage + 1, Species) - KINDA_SMALL_NUMBER)
+    {
+        ++Stage;
+        GrowthBannerTime = 3.2f;
+        NurseryAudio::PlayGrowth(GetWorld());
+    }
+}
+
+void ANurserySwimmer::PromoteToStage(int32 NewStage)
+{
+    Stage = FMath::Max(Stage, NewStage);
+    if (Stage >= 4)
+        Digested = FMath::Max(Digested, NurseryRules::StageNutritionThreshold(4, Species));
+    CurrentScale = NurseryRules::StageScale(Stage, Species);
+    ApplyGrowthScale();
+    GrowthBannerTime = 4.0f;
+    NurseryAudio::PlayGrowth(GetWorld());
+}
+
+void ANurserySwimmer::ApplyPredatorDamage(float Amount)
+{
+    Health = FMath::Max(0.f, Health - Amount);
+    OuchTime = 0.48f;
+    NurseryAudio::PlayBiteHit(GetWorld());
+    if (Health <= 0.f)
+    {
+        if (const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
+            ResetToStart(Mode->GetStartLocationFor(Species), Species);
+    }
+}
+
+void ANurserySwimmer::ResetToStart(const FVector& StartLocation, EPlayerSpecies NewSpecies)
+{
+    Species = NewSpecies;
+    SetActorLocation(StartLocation, false, nullptr, ETeleportType::TeleportPhysics);
+    Health = MaxHealth;
+    Stamina = 100.f;
+    Gut = 0.f;
+    Digested = 0.f;
+    Stage = 1;
+    Kills = 0;
+    SwimPace = 0.f;
+    BiteElapsed = -1.f;
+    BiteRecovery = 0.f;
+    BiteOpening = 0.f;
+    bBiteResolved = false;
+    BitePunch = 0.f;
+    GrowthBannerTime = 0.f;
+    ApplySpeciesAppearance();
+    CurrentScale = NurseryRules::StageScale(1, Species);
+    ApplyGrowthScale();
+    Fish->SetScalarParameterValueOnMaterials(TEXT("JawOpen"), 0.f);
+    Fish->SetScalarParameterValueOnMaterials(TEXT("SwimRate"), 6.5f);
+}
 
 void ANurserySwimmer::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
-    const FRotator Aim = GetControlRotation();
+    const double Now = GetWorld()->GetTimeSeconds();
+    if (const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
+    {
+        if (Mode->GetSessionState() == ENurserySessionState::Title)
+        {
+            Fish->SetRelativeRotation(FRotator(-4.f, BaseMeshYaw + 26.f + 10.f * FMath::Sin(Now * 0.65), 0.f));
+            Fish->SetScalarParameterValueOnMaterials(TEXT("JawOpen"), 0.f);
+            Fish->SetScalarParameterValueOnMaterials(TEXT("SwimRate"), 5.5f);
+            const float Depth = FMath::GetMappedRangeValueClamped(FVector2D(-150, -1250), FVector2D(0, 1), GetActorLocation().Z);
+            Camera->PostProcessSettings.ColorGain = FVector4(1. - Depth * .23, 1. - Depth * .06, 1. + Depth * .13, 1.);
+            return;
+        }
+        if (Mode->GetSessionState() == ENurserySessionState::Paused)
+            return;
+    }
+    const bool bActiveSprint = bSprinting && SwimInput.X > 0.f && Stamina > 1.f;
+    BiteRecovery = FMath::Max(0.f, BiteRecovery - DeltaSeconds);
+    const bool bInBite = BiteElapsed >= 0.f || BiteRecovery > 0.f;
+    const float StaminaRate = bActiveSprint ? -20.f : (bInBite ? 0.f : 12.f);
+    Stamina = FMath::Clamp(Stamina + StaminaRate * DeltaSeconds, 0.f, 100.f);
+    BitePunch = FMath::Max(0.f, BitePunch - DeltaSeconds * 5.f);
+    OuchTime = FMath::Max(0.f, OuchTime - DeltaSeconds);
+    GrowthBannerTime = FMath::Max(0.f, GrowthBannerTime - DeltaSeconds);
+    Camera->FieldOfView = 76.f - BitePunch * 2.8f;
+
+    // Advance Unity-matching BiteResolver cycle (Windup 0.14s, Contact 0.14..0.25s, Finish 0.49s, Recovery 0.32s).
+    float LungeSpeed = 0.f;
+    if (BiteElapsed >= 0.f)
+    {
+        constexpr float Windup = 0.14f;
+        constexpr float ContactEnd = 0.25f;
+        constexpr float Finish = 0.49f;
+        constexpr float RecoveryDuration = 0.32f;
+
+        const float PrevTime = BiteElapsed;
+        BiteElapsed += DeltaSeconds;
+        LungeSpeed = FMath::Clamp(1.f - FMath::Abs(BiteElapsed - 0.17f) / 0.10f, 0.f, 1.f) * 240.f;
+
+        if (!bBiteResolved && BiteElapsed >= Windup && PrevTime <= ContactEnd)
+        {
+            if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
+            {
+                if (Mode->ResolvePlayerBite(this, GetMouthLocation(), GetAimDirection()))
+                {
+                    bBiteResolved = true;
+                    TriggerBitePunch();
+                    NurseryAudio::PlayBiteHit(GetWorld());
+                }
+            }
+        }
+        if (!bBiteResolved && BiteElapsed >= ContactEnd)
+        {
+            bBiteResolved = true;
+            NurseryAudio::PlayBiteMiss(GetWorld());
+        }
+
+        BiteOpening = BiteElapsed < Windup
+            ? FMath::SmoothStep(0.f, 1.f, BiteElapsed / Windup)
+            : 1.f - FMath::SmoothStep(0.f, 1.f, (BiteElapsed - Windup) / 0.095f);
+
+        if (BiteElapsed >= Finish)
+        {
+            BiteElapsed = -1.f;
+            BiteOpening = 0.f;
+            BiteRecovery = RecoveryDuration;
+        }
+    }
+    else
+    {
+        BiteOpening = 0.f;
+    }
+
+    const FRotator Aim = GetController() ? GetControlRotation() : GetActorRotation();
     const FVector Forward = Aim.Vector();
-    const FVector Right = FRotationMatrix(FRotator(0,Aim.Yaw,0)).GetUnitAxis(EAxis::Y);
-    const FVector Velocity = (Forward * SwimInput.X + Right * SwimInput.Y).GetClampedToMaxSize(1) * 405;
+    const FVector Right = FRotationMatrix(FRotator(0, Aim.Yaw, 0)).GetUnitAxis(EAxis::Y);
+    const float TargetPace = SwimInput.X * (bActiveSprint ? 700.f : 370.f);
+    SwimPace = FMath::FInterpConstantTo(SwimPace, TargetPace, DeltaSeconds, 800.f);
+    const FVector StrafeVel = Right * (SwimInput.Y * 260.f);
+    const FVector Velocity = Forward * (SwimPace + LungeSpeed) + StrafeVel;
+
     FVector Move = Velocity * DeltaSeconds;
     const FVector Position = GetActorLocation();
     Move.X = FMath::Clamp(Position.X + Move.X, -3900., 3900.) - Position.X;
     Move.Y = FMath::Clamp(Position.Y + Move.Y, -3900., 3900.) - Position.Y;
     Move.Z = FMath::Clamp(Position.Z + Move.Z, Seabed(Position.X + Move.X, Position.Y + Move.Y) + 60., -55.) - Position.Z;
     AddActorWorldOffset(Move, true);
-    SetActorRotation(FRotator(0,Aim.Yaw,0));
+    SetActorRotation(FRotator(0, Aim.Yaw, 0));
+
+    // Smooth body pitch & slight bank while turning/swimming; tail wave & jaw open run in material WPO!
     FRotator FishPose = Fish->GetRelativeRotation();
     FishPose.Pitch = -FMath::Clamp(FRotator::NormalizeAxis(Aim.Pitch), -55.f, 55.f);
+    const float SpeedFrac = FMath::Clamp(FMath::Abs(SwimPace) / 700.f, 0.f, 1.f);
+    FishPose.Yaw = BaseMeshYaw;
+    FishPose.Roll = FMath::Sin(Now * (bActiveSprint ? 9.f : 5.f)) * (1.5f + SpeedFrac * 2.5f);
     Fish->SetRelativeRotation(FishPose);
-    const float Depth = FMath::GetMappedRangeValueClamped(FVector2D(-150,-1250), FVector2D(0,1), Position.Z);
-    Camera->PostProcessSettings.ColorGain = FVector4(1.-Depth*.23, 1.-Depth*.06, 1.+Depth*.13, 1.);
+
+    Fish->SetScalarParameterValueOnMaterials(TEXT("JawOpen"), BiteOpening);
+    Fish->SetScalarParameterValueOnMaterials(TEXT("SwimRate"), bActiveSprint ? 13.5f : (SpeedFrac > 0.15f ? 9.5f : 6.0f));
+
+    AdvanceDigestion(DeltaSeconds, bActiveSprint);
+
+    const float Depth = FMath::GetMappedRangeValueClamped(FVector2D(-150, -1250), FVector2D(0, 1), Position.Z);
+    Camera->PostProcessSettings.ColorGain = FVector4(1. - Depth * .23, 1. - Depth * .06, 1. + Depth * .13, 1.);
 }
 
-void ANurserySwimmer::Bite()
+bool ANurserySwimmer::ExecuteBite()
+{
+    if (BiteElapsed >= 0.f || BiteRecovery > 0.f || Stamina < NurseryRules::BiteStaminaCost)
+        return false;
+
+    Stamina -= NurseryRules::BiteStaminaCost;
+    BiteElapsed = 0.f;
+    BiteOpening = 0.f;
+    bBiteResolved = false;
+    return true;
+}
+
+bool ANurserySwimmer::ExecuteSwallow()
 {
     const double Now = GetWorld()->GetTimeSeconds();
-    if (Now < NextBiteTime)
-        return;
-    NextBiteTime = Now + .55;
-    const FVector Aim = GetControlRotation().Vector();
-    const FVector Origin = GetActorLocation() + Aim * 24;
-    FHitResult Hit;
-    FCollisionQueryParams Params(SCENE_QUERY_STAT(NurseryBite), false, this);
-    if (GetWorld()->SweepSingleByChannel(Hit, Origin, Origin + Aim * 122, FQuat::Identity,
-        ECC_Visibility, FCollisionShape::MakeSphere(22), Params))
+    if (Now < NextSwallowTime)
+        return false;
+
+    if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
     {
-        if (AActor* Target = Hit.GetActor(); Target && Target->ActorHasTag(PreyTag))
-            Target->Destroy();
+        if (Mode->TryPlayerSwallow(this))
+        {
+            NextSwallowTime = Now + NurseryRules::SwallowCooldownSeconds;
+            NurseryAudio::PlaySwallow(GetWorld());
+            return true;
+        }
     }
+    return false;
 }
+
+// ============================================================================
+// ANurseryPreviewMode
+// ============================================================================
 
 ANurseryPreviewMode::ANurseryPreviewMode()
 {
     DefaultPawnClass = ANurserySwimmer::StaticClass();
+    HUDClass = ANurseryHUD::StaticClass();
     PrimaryActorTick.bCanEverTick = true;
+}
+
+FVector ANurseryPreviewMode::GetHuntStartLocation() const
+{
+    // Matches Unity HuntStart (-4.1, -3.8, -8.2) -> Unreal (Forward=-820, Across=-410, Up=-380).
+    return FVector(-820.0, -410.0, -380.0);
+}
+
+FVector ANurseryPreviewMode::GetStartLocationFor(EPlayerSpecies Species) const
+{
+    if (Species == EPlayerSpecies::Clownfish)
+        return FVector(-1200.0, 0.0, -380.0);
+    return GetHuntStartLocation();
 }
 
 AActor* ANurseryPreviewMode::ChoosePlayerStart_Implementation(AController*)
 {
-    return GetWorld()->SpawnActor<APlayerStart>(FVector(-1200,0,-380), FRotator::ZeroRotator);
+    const FVector Start = GetHuntStartLocation();
+    const FVector HuntingLane(-580.0, -210.0, -380.0);
+    const FRotator Facing = (HuntingLane - Start).Rotation();
+    return GetWorld()->SpawnActor<APlayerStart>(Start, Facing);
+}
+
+bool ANurseryPreviewMode::BlocksSight(const FVector& Start, const FVector& End) const
+{
+    FHitResult Hit;
+    FCollisionQueryParams Params(SCENE_QUERY_STAT(NurserySight), false);
+    FCollisionObjectQueryParams ObjectParams;
+    ObjectParams.AddObjectTypesToQuery(ECC_WorldStatic);
+    ObjectParams.AddObjectTypesToQuery(ECC_WorldDynamic);
+    return GetWorld()->LineTraceSingleByObjectType(Hit, Start, End, ObjectParams, Params);
+}
+
+int32 ANurseryPreviewMode::SpawnFish(ENurserySpecies Species, const FVector& Location, const FVector& Home,
+    int32 SchoolIndex, float Phase, bool bScavenger, bool bDenGuard)
+{
+    const FSpeciesProfile& Profile = NurseryRules::GetProfile(Species);
+    UStaticMesh* Mesh = FindMesh(ClownfishPath, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+    const float MeshScale = static_cast<float>(ScaleToLength(Mesh, Profile.BodyLengthCm));
+
+    FVector ClampedPos = Location;
+    ClampedPos.Z = FMath::Clamp(ClampedPos.Z, Seabed(ClampedPos.X, ClampedPos.Y) + 75.0, -90.0);
+
+    AStaticMeshActor* Actor = PlaceMesh(GetWorld(), Mesh, ClampedPos, FVector(MeshScale),
+        FRotator(0, FishYaw(Mesh), 0), false);
+    ApplyMaterial(Actor, Profile.MaterialPath);
+    Actor->Tags.Add(PreyTag);
+
+    UStaticMeshComponent* Query = Actor->GetStaticMeshComponent();
+    Query->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+    Query->SetCollisionObjectType(ECC_Pawn);
+    Query->SetCollisionResponseToAllChannels(ECR_Ignore);
+    Query->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+
+    FReefFish Entry;
+    Entry.Actor = Actor;
+    Entry.Species = Species;
+    Entry.Home = Home;
+    Entry.Heading = FVector::ForwardVector;
+    Entry.Phase = Phase;
+    Entry.School = SchoolIndex;
+    Entry.Health = bDenGuard ? 170 : Profile.MaxHealth;
+    Entry.MaxHealth = Entry.Health;
+    Entry.Portions = Profile.CarcassPortions;
+    Entry.BaseScale = MeshScale;
+    Entry.bScavenger = bScavenger;
+    Entry.bDenGuard = bDenGuard;
+    return ReefFish.Add(Entry);
+}
+
+void ANurseryPreviewMode::SpawnMorsel(const FVector& Location, EFoodKind Kind, int32 SourceFishIndex)
+{
+    UStaticMesh* Sphere = FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+    const bool bPlankton = Kind == EFoodKind::Plankton;
+    const FVector Scale = bPlankton ? FVector(0.24f, 0.24f, 0.24f) : FVector(0.19f, 0.14f, 0.12f);
+    AStaticMeshActor* Actor = PlaceMesh(GetWorld(), Sphere, Location, Scale,
+        FRotator(0.f, FMath::FRandRange(0.f, 360.f), 0.f), false);
+    ApplyMaterial(Actor, bPlankton ? PlanktonMaterialPath : FleshMaterialPath);
+
+    FEdibleMorsel Morsel;
+    Morsel.Actor = Actor;
+    Morsel.Kind = Kind;
+    Morsel.SourceFishIndex = SourceFishIndex;
+    Morsel.Life = 65.f;
+    Morsel.Nutrition = NurseryRules::FleshPortionNutrition;
+    Morsels.Add(Morsel);
+}
+
+void ANurseryPreviewMode::DropPlanktonForage()
+{
+    const int32 Index = ForageIndex++;
+    const float Angle = Index * 2.39996f;
+    const bool bClown = ActiveSpecies == EPlayerSpecies::Clownfish;
+    const float Distance = bClown ? 215.f + (Index % 4) * 75.f : 220.f + ((Index + 1) % 6) * 70.f;
+    const FVector Source = bClown
+        ? (Index % 2 != 0 ? ReserveNestLocation : PrimaryNestLocation)
+        : FVector(-1200.0, 0.0, -380.0);
+    FVector Spot = Source + FVector(FMath::Sin(Angle) * Distance, FMath::Cos(Angle) * Distance, bClown ? 15.f : -35.f);
+    Spot.Z = FMath::Clamp(Spot.Z, Seabed(Spot.X, Spot.Y) + 65.0, -90.0);
+    SpawnMorsel(Spot, EFoodKind::Plankton);
+}
+
+void ANurseryPreviewMode::ClearBrood()
+{
+    for (TWeakObjectPtr<AStaticMeshActor>& Child : BroodActors)
+        if (AStaticMeshActor* Actor = Child.Get())
+            Actor->Destroy();
+    BroodActors.Reset();
+}
+
+void ANurseryPreviewMode::SpawnBloodPlume(const FVector& Location)
+{
+    UStaticMesh* Sphere = FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+    for (int32 Count = 0; Count < 4; ++Count)
+    {
+        const FVector Offset(FMath::FRandRange(-12.f, 12.f), FMath::FRandRange(-12.f, 12.f), FMath::FRandRange(-8.f, 10.f));
+        AStaticMeshActor* Drop = PlaceMesh(GetWorld(), Sphere, Location + Offset, FVector(0.10f), FRotator::ZeroRotator, false);
+        ApplyMaterial(Drop, FleshMaterialPath);
+        BloodPlumes.Add({Drop, Offset * 2.2f + FVector(0.f, 0.f, 14.f), 0.f, 0.65f});
+    }
+}
+
+void ANurseryPreviewMode::SpawnSprintBubble(const FVector& Location)
+{
+    if (BloodPlumes.Num() >= 36)
+        return;
+    UStaticMesh* Sphere = FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+    const FVector Jitter(FMath::FRandRange(-10.f, 10.f), FMath::FRandRange(-10.f, 10.f), FMath::FRandRange(-6.f, 6.f));
+    AStaticMeshActor* Bubble = PlaceMesh(GetWorld(), Sphere, Location + Jitter, FVector(0.06f), FRotator::ZeroRotator, false);
+    ApplyMaterial(Bubble, BeaconMaterialPath);
+    BloodPlumes.Add({Bubble, FVector(Jitter.X * 0.8f, Jitter.Y * 0.8f, 68.f), 0.f, 0.95f});
+}
+
+void ANurseryPreviewMode::RemoveFish(int32 Index)
+{
+    if (!ReefFish.IsValidIndex(Index))
+        return;
+    FReefFish& Entry = ReefFish[Index];
+    Entry.bRemoved = true;
+    Entry.Portions = 0;
+    if (AStaticMeshActor* Actor = Entry.Actor.Get())
+        Actor->Destroy();
+    Entry.Actor = nullptr;
+}
+
+bool ANurseryPreviewMode::ResolvePlayerBite(ANurserySwimmer* Player, const FVector& Origin, const FVector& Aim)
+{
+    if (!Player)
+        return false;
+
+    const FVector PlayerPos = Player->GetActorLocation();
+    if (BlocksSight(PlayerPos, Origin))
+        return false;
+
+    const float PlayerRatio = Player->GetCurrentScale() / NurseryRules::StageScale(1);
+    const float BaseReach = 128.f * PlayerRatio;
+
+    int32 BestIndex = INDEX_NONE;
+    float BestDistSq = FLT_MAX;
+    FVector BestContact = Origin;
+
+    for (int32 Index = 0; Index < ReefFish.Num(); ++Index)
+    {
+        const FReefFish& Candidate = ReefFish[Index];
+        if (Candidate.bRemoved || !Candidate.Actor.IsValid())
+            continue;
+
+        const FSpeciesProfile& Profile = NurseryRules::GetProfile(Candidate.Species);
+        if (Candidate.bDead && (Candidate.Portions <= 0 || Profile.bSwallowAfterDeath))
+            continue;
+
+        const FVector TargetPos = Candidate.Actor->GetActorLocation();
+        const float MaxReach = BaseReach + Profile.BodyWidthCm;
+        const FVector ToTarget = TargetPos - Origin;
+        const float DistSq = ToTarget.SizeSquared();
+        if (DistSq > FMath::Square(MaxReach) || DistSq >= BestDistSq)
+            continue;
+
+        const FVector FromPlayer = TargetPos - PlayerPos;
+        if (FVector::DotProduct(FromPlayer.GetSafeNormal(), Aim) < 0.35f)
+            continue;
+
+        if (BlocksSight(Origin, TargetPos))
+            continue;
+
+        BestDistSq = DistSq;
+        BestIndex = Index;
+        BestContact = (Origin + TargetPos) * 0.5f;
+    }
+
+    if (BestIndex == INDEX_NONE)
+        return false;
+
+    FReefFish& Target = ReefFish[BestIndex];
+    const FSpeciesProfile& Profile = NurseryRules::GetProfile(Target.Species);
+
+    // Dead non-swallow-whole carcass -> tear off a flesh morsel (carnivores only).
+    if (Target.bDead)
+    {
+        if (Player->IsClownfish() || Target.Portions <= 0 || Profile.bSwallowAfterDeath)
+            return false;
+
+        SpawnMorsel(BestContact + FVector(0.f, 0.f, 16.f), EFoodKind::Flesh, BestIndex);
+        --Target.Portions;
+        if (AStaticMeshActor* Actor = Target.Actor.Get())
+            Actor->SetActorScale3D(Actor->GetActorScale3D() * 0.93f);
+
+        if (Target.Portions <= 0)
+            RemoveFish(BestIndex);
+
+        if (FirstGoal == EFirstMealGoal::ScavengeCatch && BestIndex == FirstCatchIndex)
+        {
+            FirstGoal = EFirstMealGoal::ContestCatch;
+            if (ReefFish.IsValidIndex(ScavengerIndex) && !ReefFish[ScavengerIndex].bDead)
+                ReefFish[ScavengerIndex].bContesting = true;
+            NurseryAudio::PlayRivalCue(GetWorld());
+            UpdateBeacons(Player);
+        }
+        return true;
+    }
+
+    // Living fish -> deal stage bite damage, recoil, fear, damage popup, blood plume.
+    const int32 Damage = FMath::Min(Target.Health, Player->GetBiteDamage());
+    Target.Health -= Damage;
+    Target.Fear = 5.0f;
+    Target.Recoil = Aim * (160.f / FMath::Max(0.65f, Profile.SpawnScale));
+
+    DamagePopups.Add({BestContact, Damage, 0.58f});
+    SpawnBloodPlume(BestContact);
+
+    if (Target.Species == ENurserySpecies::Chromis || Target.Species == ENurserySpecies::JuvenileChromis)
+    {
+        SchoolAlarmOrigin = Target.Actor->GetActorLocation();
+        SchoolAlarmTime = 2.75f;
+    }
+
+    if (Target.Health <= 0)
+    {
+        Target.bDead = true;
+        Target.CarcassLife = 85.f;
+        Target.bContesting = false;
+        if (AStaticMeshActor* DeadActor = Target.Actor.Get())
+            DeadActor->GetStaticMeshComponent()->SetScalarParameterValueOnMaterials(TEXT("SwimRate"), 0.f);
+        Player->RegisterKill();
+
+        if (!Profile.bSwallowAfterDeath && FirstGoal == EFirstMealGoal::HuntFirstMeal)
+        {
+            FirstCatchIndex = BestIndex;
+            FirstGoal = EFirstMealGoal::ScavengeCatch;
+        }
+    }
+    else if (Target.bScavenger && Target.Health <= Target.MaxHealth * 0.4f)
+    {
+        // Driven off by player counter-bites!
+        Target.bContesting = false;
+        if (FirstGoal == EFirstMealGoal::ContestCatch)
+        {
+            FirstGoal = EFirstMealGoal::Complete;
+            UpdateBeacons(Player);
+        }
+    }
+    else if (Target.bDenGuard && !Target.bGuardRetreated
+        && Player->GetStage() >= 3 && Target.Health <= NurseryRules::DenGuardRetreatHealth)
+    {
+        // Den guard driven off at <= 60 HP (matches Unity Dive.cs).
+        Target.bGuardRetreated = true;
+    }
+
+    return true;
+}
+
+bool ANurseryPreviewMode::CanSwallowWhole(const ANurserySwimmer* Player, const FReefFish& Target, float& OutDistSq) const
+{
+    OutDistSq = FLT_MAX;
+    if (!Player || Player->IsClownfish() || Target.bRemoved || !Target.Actor.IsValid())
+        return false;
+
+    const FSpeciesProfile& Profile = NurseryRules::GetProfile(Target.Species);
+    if (Profile.MinSwallowStage == 0 || Player->GetStage() < Profile.MinSwallowStage)
+        return false;
+    if (Target.bDead != Profile.bSwallowAfterDeath)
+        return false;
+    if (Target.bDead && Target.Portions <= 0)
+        return false;
+    if (Profile.SpawnScale > Player->GetCurrentScale() * NurseryRules::MaxWholePreyScaleRatio)
+        return false;
+
+    const FVector Mouth = Player->GetMouthLocation();
+    const FVector TargetPos = Target.Actor->GetActorLocation();
+    const float Reach = 128.f * (Player->GetCurrentScale() / NurseryRules::StageScale(1)) + Profile.BodyWidthCm;
+    const FVector Offset = TargetPos - Mouth;
+    const float DistSq = Offset.SizeSquared();
+    if (DistSq > FMath::Square(Reach))
+        return false;
+
+    if (DistSq > FMath::Square(32.f) && FVector::DotProduct(Player->GetAimDirection(), Offset.GetSafeNormal()) < 0.2f)
+        return false;
+
+    if (BlocksSight(Player->GetActorLocation(), Mouth) || BlocksSight(Mouth, TargetPos))
+        return false;
+
+    OutDistSq = DistSq;
+    return true;
+}
+
+int32 ANurseryPreviewMode::FindReachableMorsel(const ANurserySwimmer* Player) const
+{
+    if (!Player)
+        return INDEX_NONE;
+
+    const FVector Mouth = Player->GetMouthLocation();
+    if (BlocksSight(Player->GetActorLocation(), Mouth))
+        return INDEX_NONE;
+
+    const EFoodKind DesiredFood = Player->IsClownfish() ? EFoodKind::Plankton : EFoodKind::Flesh;
+    int32 BestIndex = INDEX_NONE;
+    float BestDistSq = FMath::Square(135.f);
+
+    for (int32 Index = 0; Index < Morsels.Num(); ++Index)
+    {
+        const FEdibleMorsel& Morsel = Morsels[Index];
+        if (Morsel.Kind != DesiredFood || !Morsel.Actor.IsValid())
+            continue;
+        const FVector Pos = Morsel.Actor->GetActorLocation();
+        const FVector Offset = Pos - Mouth;
+        const float DistSq = Offset.SizeSquared();
+        if (DistSq >= BestDistSq)
+            continue;
+        if (DistSq > FMath::Square(26.f) && FVector::DotProduct(Player->GetAimDirection(), Offset.GetSafeNormal()) < 0.15f)
+            continue;
+        if (BlocksSight(Mouth, Pos))
+            continue;
+        BestDistSq = DistSq;
+        BestIndex = Index;
+    }
+    return BestIndex;
+}
+
+int32 ANurseryPreviewMode::FindSwallowableWholePrey(const ANurserySwimmer* Player) const
+{
+    int32 BestIndex = INDEX_NONE;
+    float BestDistSq = FLT_MAX;
+    for (int32 Index = 0; Index < ReefFish.Num(); ++Index)
+    {
+        float DistSq = FLT_MAX;
+        if (CanSwallowWhole(Player, ReefFish[Index], DistSq) && DistSq < BestDistSq)
+        {
+            BestDistSq = DistSq;
+            BestIndex = Index;
+        }
+    }
+    return BestIndex;
+}
+
+FMealPrompt ANurseryPreviewMode::QueryPlayerMeal(const ANurserySwimmer* Player) const
+{
+    FMealPrompt Result;
+    if (!Player)
+        return Result;
+
+    const int32 MorselIdx = FindReachableMorsel(Player);
+    if (MorselIdx != INDEX_NONE && Player->CanStoreNutrition(Morsels[MorselIdx].Nutrition))
+    {
+        Result.bAvailable = true;
+        Result.bWholePrey = false;
+        Result.Label = Morsels[MorselIdx].Kind == EFoodKind::Plankton
+            ? TEXT("Eat zooplankton")
+            : TEXT("Eat flesh chunk");
+        return Result;
+    }
+
+    const int32 PreyIdx = FindSwallowableWholePrey(Player);
+    if (PreyIdx != INDEX_NONE)
+    {
+        const FSpeciesProfile& Profile = NurseryRules::GetProfile(ReefFish[PreyIdx].Species);
+        if (Player->CanStoreNutrition(Profile.WholePreyNutrition))
+        {
+            Result.bAvailable = true;
+            Result.bWholePrey = true;
+            Result.Label = FString::Printf(TEXT("Swallow %s"), Profile.DisplayName);
+        }
+    }
+    return Result;
+}
+
+bool ANurseryPreviewMode::TryPlayerSwallow(ANurserySwimmer* Player)
+{
+    if (!Player)
+        return false;
+
+    const int32 MorselIdx = FindReachableMorsel(Player);
+    if (MorselIdx != INDEX_NONE)
+    {
+        const float Nutrition = Morsels[MorselIdx].Nutrition;
+        if (!Player->AddToGut(Nutrition))
+            return false;
+
+        const int32 SourceIdx = Morsels[MorselIdx].SourceFishIndex;
+        const EFoodKind Kind = Morsels[MorselIdx].Kind;
+        if (AStaticMeshActor* Actor = Morsels[MorselIdx].Actor.Get())
+            Actor->Destroy();
+        Morsels.RemoveAtSwap(MorselIdx);
+
+        if (Player->IsClownfish() && Kind == EFoodKind::Plankton)
+        {
+            if (Player->GetStage() >= 2 && NestState != ENestState::Complete)
+                Provisions = FMath::Min(3, Provisions + 1);
+            return true;
+        }
+
+        if (FirstGoal == EFirstMealGoal::ScavengeCatch && SourceIdx == FirstCatchIndex)
+        {
+            FirstGoal = EFirstMealGoal::ContestCatch;
+            if (ReefFish.IsValidIndex(ScavengerIndex) && !ReefFish[ScavengerIndex].bDead)
+                ReefFish[ScavengerIndex].bContesting = true;
+            UpdateBeacons(Player);
+        }
+        return true;
+    }
+
+    const int32 PreyIdx = FindSwallowableWholePrey(Player);
+    if (PreyIdx != INDEX_NONE)
+    {
+        const FSpeciesProfile& Profile = NurseryRules::GetProfile(ReefFish[PreyIdx].Species);
+        if (!Player->AddToGut(Profile.WholePreyNutrition))
+            return false;
+        if (!ReefFish[PreyIdx].bDead)
+            Player->RegisterKill();
+        RemoveFish(PreyIdx);
+        return true;
+    }
+
+    return false;
+}
+
+bool ANurseryPreviewMode::IsDenGuardCleared() const
+{
+    if (!ReefFish.IsValidIndex(DenGuardIndex))
+        return true;
+    const FReefFish& Guard = ReefFish[DenGuardIndex];
+    return Guard.bDead || Guard.bRemoved || Guard.bGuardRetreated;
+}
+
+bool ANurseryPreviewMode::IsPlayerHiddenAtHideout(const FVector& PlayerPos) const
+{
+    if (FVector::DistSquared(PlayerPos, HideoutLocation) > FMath::Square(NurseryRules::HideoutRadiusCm))
+        return false;
+    if (!ReefFish.IsValidIndex(ScavengerIndex))
+        return true;
+    const FReefFish& Rival = ReefFish[ScavengerIndex];
+    if (Rival.bDead || Rival.bRemoved || !Rival.Actor.IsValid())
+        return true;
+    return BlocksSight(Rival.Actor->GetActorLocation(), PlayerPos);
+}
+
+bool ANurseryPreviewMode::NearSite(const FVector& Pos, const FVector& Site, float RadiusCm) const
+{
+    return FVector::DistSquared(Pos, Site) <= FMath::Square(RadiusCm) && !BlocksSight(Pos, Site);
+}
+
+bool ANurseryPreviewMode::IsPlayerInShelter(const FVector& PlayerPos) const
+{
+    return NearSite(PlayerPos, PrimaryNestLocation, NurseryRules::ShelterRadiusCm)
+        || NearSite(PlayerPos, ReserveNestLocation, NurseryRules::ShelterRadiusCm);
+}
+
+bool ANurseryPreviewMode::IsNestThreatened(const FVector& Site) const
+{
+    if (!ReefFish.IsValidIndex(ScavengerIndex))
+        return false;
+    const FReefFish& Rival = ReefFish[ScavengerIndex];
+    if (Rival.bDead || Rival.bRemoved || !Rival.Actor.IsValid())
+        return false;
+    const FVector RivalPos = Rival.Actor->GetActorLocation();
+    return FVector::DistSquared(RivalPos, Site) < FMath::Square(NurseryRules::NestThreatRadiusCm)
+        && !BlocksSight(RivalPos, Site);
+}
+
+bool ANurseryPreviewMode::TryTendNest(ANurserySwimmer* Player)
+{
+    if (!Player || !Player->IsClownfish() || Player->GetStage() < 2 || NestState == ENestState::Complete)
+        return false;
+
+    const FVector PlayerPos = Player->GetActorLocation();
+    if (NestState == ENestState::Empty)
+    {
+        if (NearSite(PlayerPos, PrimaryNestLocation, 215.f) && !IsNestThreatened(PrimaryNestLocation))
+            ActiveNestLocation = PrimaryNestLocation;
+        else if (NearSite(PlayerPos, ReserveNestLocation, 215.f) && !IsNestThreatened(ReserveNestLocation))
+            ActiveNestLocation = ReserveNestLocation;
+        else
+            return false;
+
+        ClearBrood();
+        UStaticMesh* Sphere = FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+        for (int32 Index = 0; Index < 3; ++Index)
+        {
+            const float Angle = Index * UE_TWO_PI / 3.f;
+            const FVector EggPos = ActiveNestLocation + FVector(FMath::Cos(Angle) * 24.f, FMath::Sin(Angle) * 24.f, 0.f);
+            AStaticMeshActor* Egg = PlaceMesh(GetWorld(), Sphere, EggPos, FVector(0.14f, 0.14f, 0.18f), FRotator::ZeroRotator, false);
+            ApplyMaterial(Egg, EggMaterialPath);
+            BroodActors.Add(Egg);
+        }
+        NestState = ENestState::Eggs;
+        EggTime = NurseryRules::HatchDurationSeconds;
+        NestExposure = 0.f;
+        bNestUnderThreat = false;
+        NurseryAudio::PlayNestCue(GetWorld());
+        return true;
+    }
+
+    if (NestState == ENestState::Fry)
+    {
+        if (Provisions <= 0 || !NearSite(PlayerPos, ActiveNestLocation, NurseryRules::ShelterRadiusCm))
+            return false;
+        --Provisions;
+        if (BroodActors.IsValidIndex(BroodFed))
+        {
+            if (AStaticMeshActor* Fry = BroodActors[BroodFed].Get())
+                Fry->SetActorScale3D(Fry->GetActorScale3D() * 1.55f);
+        }
+        ++BroodFed;
+        NurseryAudio::PlayNestCue(GetWorld());
+        if (BroodFed >= 3)
+        {
+            NestState = ENestState::Complete;
+            bRoundWon = true;
+            bClownfishCleared = true;
+            SaveProgress();
+            Player->PromoteToStage(4);
+            UpdateBeacons(Player);
+        }
+        return true;
+    }
+
+    return false;
+}
+
+void ANurseryPreviewMode::AdvanceBrood(float DeltaSeconds, ANurserySwimmer* Player)
+{
+    if (!Player || !Player->IsClownfish())
+        return;
+
+    const FVector PlayerPos = Player->GetActorLocation();
+    if (NestState == ENestState::Eggs || NestState == ENestState::Fry)
+    {
+        const bool bExposed = IsNestThreatened(ActiveNestLocation)
+            && !NearSite(PlayerPos, ActiveNestLocation, NurseryRules::ShelterRadiusCm);
+        bNestUnderThreat = bExposed;
+        NestExposure = FMath::FInterpConstantTo(NestExposure,
+            bExposed ? NurseryRules::NestExposureLimitSeconds : 0.f, DeltaSeconds, 1.f);
+        if (NestExposure >= NurseryRules::NestExposureLimitSeconds)
+        {
+            ClearBrood();
+            NestState = ENestState::Empty;
+            BroodFed = 0;
+            NestExposure = EggTime = 0.f;
+            bNestUnderThreat = false;
+            return;
+        }
+    }
+
+    if (NestState == ENestState::Eggs)
+    {
+        if (!bNestUnderThreat)
+            EggTime -= DeltaSeconds;
+        if (EggTime <= 0.f)
+        {
+            ClearBrood();
+            UStaticMesh* Mesh = FindMesh(ClownfishPath, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+            const float FryScale = static_cast<float>(ScaleToLength(Mesh, 22.f));
+            for (int32 Index = 0; Index < 3; ++Index)
+            {
+                const float Angle = Index * UE_TWO_PI / 3.f;
+                const FVector FryPos = ActiveNestLocation + FVector(FMath::Cos(Angle) * 45.f, FMath::Sin(Angle) * 45.f, 15.f);
+                AStaticMeshActor* Fry = PlaceMesh(GetWorld(), Mesh, FryPos, FVector(FryScale),
+                    FRotator(0.f, FishYaw(Mesh), 0.f), false);
+                BroodActors.Add(Fry);
+            }
+            NestState = ENestState::Fry;
+            Player->PromoteToStage(3);
+        }
+    }
+
+    if (NestState == ENestState::Fry || NestState == ENestState::Complete)
+    {
+        const float Time = GetWorld()->GetTimeSeconds();
+        for (int32 Index = 0; Index < BroodActors.Num(); ++Index)
+        {
+            AStaticMeshActor* Fry = BroodActors[Index].Get();
+            if (!Fry)
+                continue;
+            const float Phase = Time * 1.35f + Index * UE_TWO_PI / 3.f;
+            const float Radius = Index < BroodFed ? 92.f : 66.f;
+            const FVector Pos = ActiveNestLocation + FVector(
+                FMath::Cos(Phase) * Radius,
+                FMath::Sin(Phase) * Radius,
+                15.f + 10.f * FMath::Sin(Phase * 1.5f));
+            Fry->SetActorLocation(Pos);
+            const FVector Tangent(-FMath::Sin(Phase), FMath::Cos(Phase), 0.f);
+            FRotator Facing = Tangent.Rotation();
+            Facing.Yaw += FishYaw(Fry->GetStaticMeshComponent()->GetStaticMesh());
+            Fry->SetActorRotation(Facing);
+        }
+    }
+}
+
+void ANurseryPreviewMode::SwitchPlayerSpecies(ANurserySwimmer* Player, EPlayerSpecies NewSpecies)
+{
+    ActiveSpecies = NewSpecies;
+    SaveProgress();
+    RestartRound(Player);
+}
+
+void ANurseryPreviewMode::SetDiveMode(ANurserySwimmer* Player, ENurseryDiveMode NewMode)
+{
+    DiveMode = NewMode;
+    SaveProgress();
+    RestartRound(Player);
+}
+
+void ANurseryPreviewMode::LoadProgress()
+{
+    if (FParse::Param(FCommandLine::Get(), TEXT("NurserySmoke")))
+        return;
+    if (const UNurserySaveGame* Save = Cast<UNurserySaveGame>(UGameplayStatics::LoadGameFromSlot(TEXT("NurseryProfile"), 0)))
+    {
+        BestTimedScore = Save->BestTimedScore;
+        bCoralHindCleared = Save->bCoralHindCleared;
+        bClownfishCleared = Save->bClownfishCleared;
+        SavedTotalKills = Save->TotalKills;
+        ActiveSpecies = Save->LastSpecies == 1 ? EPlayerSpecies::Clownfish : EPlayerSpecies::CoralHind;
+        DiveMode = Save->LastMode == 1 ? ENurseryDiveMode::FreeSwim
+            : Save->LastMode == 2 ? ENurseryDiveMode::Timed : ENurseryDiveMode::Nursery;
+    }
+}
+
+void ANurseryPreviewMode::SaveProgress()
+{
+    if (FParse::Param(FCommandLine::Get(), TEXT("NurserySmoke")))
+        return;
+    UNurserySaveGame* Save = Cast<UNurserySaveGame>(UGameplayStatics::CreateSaveGameObject(UNurserySaveGame::StaticClass()));
+    if (!Save)
+        return;
+    Save->BestTimedScore = BestTimedScore;
+    Save->bCoralHindCleared = bCoralHindCleared;
+    Save->bClownfishCleared = bClownfishCleared;
+    Save->TotalKills = SavedTotalKills;
+    Save->LastSpecies = static_cast<uint8>(ActiveSpecies);
+    Save->LastMode = static_cast<uint8>(DiveMode);
+    UGameplayStatics::SaveGameToSlot(Save, TEXT("NurseryProfile"), 0);
+}
+
+void ANurseryPreviewMode::StartDive(ANurserySwimmer* Player)
+{
+    SessionState = ENurserySessionState::Playing;
+    RestartRound(Player);
+}
+
+void ANurseryPreviewMode::TogglePauseState()
+{
+    if (SessionState == ENurserySessionState::Playing)
+        SessionState = ENurserySessionState::Paused;
+    else if (SessionState == ENurserySessionState::Paused)
+        SessionState = ENurserySessionState::Playing;
+}
+
+void ANurseryPreviewMode::ReturnToTitle(ANurserySwimmer* Player)
+{
+    SessionState = ENurserySessionState::Title;
+    RestartRound(Player);
+}
+
+int32 ANurseryPreviewMode::GetLivingFishCount() const
+{
+    int32 Count = 0;
+    for (const FReefFish& Fish : ReefFish)
+        if (!Fish.bRemoved && !Fish.bDead)
+            ++Count;
+    return Count;
+}
+
+bool ANurseryPreviewMode::TryGetGuideWaypoint(const ANurserySwimmer* Player,
+    FVector& OutLocation, FString& OutLabel, FLinearColor& OutColor) const
+{
+    if (!Player || bRoundWon || bRoundLost)
+        return false;
+
+    const FVector PlayerPos = Player->GetActorLocation();
+    const FLinearColor Mint(0.47f, 0.95f, 0.83f, 0.95f);
+    const FLinearColor Amber(1.f, 0.78f, 0.42f, 0.95f);
+
+    if (Player->IsClownfish())
+    {
+        if (DiveMode == ENurseryDiveMode::Nursery && Player->GetStage() >= 2
+            && (NestState == ENestState::Empty || (NestState == ENestState::Fry && Provisions > 0) || bNestUnderThreat))
+        {
+            OutLocation = ActiveNestLocation;
+            OutLabel = bNestUnderThreat ? TEXT("DEFEND NEST")
+                : NestState == ENestState::Empty ? TEXT("NEST [F]")
+                : TEXT("FEED FRY [F]");
+            OutColor = bNestUnderThreat ? FLinearColor(1.f, 0.45f, 0.35f, 1.f) : Mint;
+            return true;
+        }
+
+        // Guide to nearest visible zooplankton patch.
+        float BestSq = FMath::Square(1400.f);
+        bool bFound = false;
+        for (const FEdibleMorsel& Morsel : Morsels)
+        {
+            if (Morsel.Kind != EFoodKind::Plankton || !Morsel.Actor.IsValid())
+                continue;
+            const FVector Pos = Morsel.Actor->GetActorLocation();
+            const float DistSq = FVector::DistSquared(PlayerPos, Pos);
+            if (DistSq < BestSq && !BlocksSight(PlayerPos, Pos))
+            {
+                BestSq = DistSq;
+                OutLocation = Pos;
+                bFound = true;
+            }
+        }
+        if (bFound)
+        {
+            OutLabel = TEXT("PLANKTON");
+            OutColor = Mint;
+            return true;
+        }
+        return false;
+    }
+
+    // Coral hind: guide to first meal juvenile, fresh carcass, or torn flesh.
+    if (Player->GetStage() == 1)
+    {
+        for (const FEdibleMorsel& Morsel : Morsels)
+        {
+            if (Morsel.Kind == EFoodKind::Flesh && Morsel.Actor.IsValid())
+            {
+                OutLocation = Morsel.Actor->GetActorLocation();
+                OutLabel = TEXT("FLESH [RMB]");
+                OutColor = Amber;
+                return true;
+            }
+        }
+        if (ReefFish.IsValidIndex(FirstCatchIndex) && !ReefFish[FirstCatchIndex].bRemoved
+            && ReefFish[FirstCatchIndex].Actor.IsValid() && ReefFish[FirstCatchIndex].Portions > 0)
+        {
+            OutLocation = ReefFish[FirstCatchIndex].Actor->GetActorLocation();
+            OutLabel = TEXT("CARCASS [LMB]");
+            OutColor = Amber;
+            return true;
+        }
+        float BestSq = FMath::Square(1600.f);
+        bool bFound = false;
+        for (const FReefFish& Fish : ReefFish)
+        {
+            if (Fish.bRemoved || Fish.Species != ENurserySpecies::JuvenileChromis || !Fish.Actor.IsValid())
+                continue;
+            const FVector Pos = Fish.Actor->GetActorLocation();
+            const float DistSq = FVector::DistSquared(PlayerPos, Pos);
+            if (DistSq < BestSq && !BlocksSight(PlayerPos, Pos))
+            {
+                BestSq = DistSq;
+                OutLocation = Pos;
+                OutLabel = Fish.bDead ? TEXT("SWALLOW [RMB]") : TEXT("FIRST MEAL");
+                OutColor = Mint;
+                bFound = true;
+            }
+        }
+        return bFound;
+    }
+
+    return false;
+}
+
+int32 ANurseryPreviewMode::GetTimedScore(const ANurserySwimmer* Player) const
+{
+    if (!Player)
+        return 0;
+    const int32 StagePoints = FMath::Clamp(Player->GetStage() - 1, 0, 3) * 25;
+    return FMath::Min(100, StagePoints + (bRoundWon ? 25 : 0));
+}
+
+void ANurseryPreviewMode::AdvanceTimedClock(float DeltaSeconds, ANurserySwimmer* Player)
+{
+    if (DiveMode != ENurseryDiveMode::Timed || !Player || bRoundWon || bRoundLost)
+        return;
+
+    if (Player->GetStage() >= 4)
+    {
+        bRoundWon = true;
+        BestTimedScore = FMath::Max(BestTimedScore, GetTimedScore(Player));
+        SaveProgress();
+        return;
+    }
+
+    TimedRemaining = FMath::Max(0.f, TimedRemaining - DeltaSeconds);
+    if (TimedRemaining <= 0.f)
+    {
+        bRoundLost = true;
+        BestTimedScore = FMath::Max(BestTimedScore, GetTimedScore(Player));
+        SaveProgress();
+    }
+}
+
+void ANurseryPreviewMode::BuildMarineSnow()
+{
+    AActor* SnowActor = GetWorld()->SpawnActor<AActor>();
+    UInstancedStaticMeshComponent* ISM = NewObject<UInstancedStaticMeshComponent>(SnowActor);
+    SnowActor->SetRootComponent(ISM);
+    ISM->RegisterComponent();
+    ISM->SetStaticMesh(FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere")));
+    ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    ISM->SetCastShadow(false);
+    ApplyMaterialToComponent(ISM, PlanktonMaterialPath);
+
+    FRandomStream Random(194);
+    SnowOffsets.Reset(160);
+    for (int32 Index = 0; Index < 160; ++Index)
+    {
+        const FVector Offset(
+            Random.FRandRange(-900.f, 900.f),
+            Random.FRandRange(-900.f, 900.f),
+            Random.FRandRange(-350.f, 350.f));
+        SnowOffsets.Add(Offset);
+        const float Size = Random.FRandRange(0.014f, 0.032f);
+        ISM->AddInstance(FTransform(FRotator::ZeroRotator, Offset, FVector(Size)));
+    }
+    MarineSnowMesh = ISM;
+}
+
+void ANurseryPreviewMode::AdvanceMarineSnow(float DeltaSeconds, const ANurserySwimmer* Player)
+{
+    UInstancedStaticMeshComponent* ISM = MarineSnowMesh.Get();
+    if (!ISM || !Player || SnowOffsets.Num() == 0)
+        return;
+
+    const FVector Center = Player->GetActorLocation();
+    const float Time = GetWorld()->GetTimeSeconds();
+    for (int32 Index = 0; Index < SnowOffsets.Num(); ++Index)
+    {
+        FVector& Offset = SnowOffsets[Index];
+        Offset.X += (10.f + (Index % 5) * 2.f) * DeltaSeconds;
+        Offset.Z -= (4.f + (Index % 3) * 1.5f) * DeltaSeconds;
+        if (Offset.X > 900.f) Offset.X -= 1800.f;
+        if (Offset.Z < -350.f) Offset.Z += 700.f;
+
+        const FVector WorldPos = Center + Offset + FVector(0.f, FMath::Sin(Time * 0.7f + Index) * 12.f, 0.f);
+        const float Size = 0.016f + (Index % 4) * 0.004f;
+        ISM->UpdateInstanceTransform(Index, FTransform(FRotator::ZeroRotator, WorldPos, FVector(Size)), true, false, true);
+    }
+    ISM->MarkRenderStateDirty();
+}
+
+void ANurseryPreviewMode::UpdateBeacons(const ANurserySwimmer* Player)
+{
+    if (AStaticMeshActor* Beacon = HideoutBeacon.Get())
+        Beacon->SetActorHiddenInGame(!IsRivalContesting());
+    if (AStaticMeshActor* Den = DenBeacon.Get())
+    {
+        const bool bShowDen = Player && !Player->IsClownfish() && Player->GetStage() == 3 && !bRoundWon;
+        Den->SetActorHiddenInGame(!bShowDen);
+    }
+    if (AStaticMeshActor* Nest = NestBeacon.Get())
+    {
+        const bool bShowNest = Player && Player->IsClownfish() && !bRoundWon;
+        Nest->SetActorLocation(ActiveNestLocation);
+        Nest->SetActorHiddenInGame(!bShowNest);
+    }
+}
+
+FString ANurseryPreviewMode::GetObjectiveText(const ANurserySwimmer* Player) const
+{
+    if (!Player)
+        return TEXT("");
+    if (DiveMode == ENurseryDiveMode::FreeSwim)
+        return TEXT("Free Swim: explore, feed, and grow freely across the reef.");
+    if (DiveMode == ENurseryDiveMode::Timed)
+    {
+        if (bRoundWon)
+            return FString::Printf(TEXT("Timed Challenge won! Final score: %d / 100."), GetTimedScore(Player));
+        if (bRoundLost)
+            return FString::Printf(TEXT("Time up! Final score: %d / 100. Press [R] to retry."), GetTimedScore(Player));
+        return TEXT("Timed Challenge: reach Stage 4 before 10:00 expires!");
+    }
+    if (Player->IsClownfish())
+    {
+        if (bRoundWon || Player->GetStage() >= 4)
+            return TEXT("Nursery complete! All 3 fry raised (Stage 4). Press [R] to restart.");
+        if (NestState == ENestState::Fry)
+            return FString::Printf(TEXT("Eat plankton (RMB) & press [F] at nest to feed fry (%d/3)."), BroodFed);
+        if (NestState == ENestState::Eggs)
+            return bNestUnderThreat
+                ? TEXT("Predator near nest! Return to shelter to protect eggs.")
+                : FString::Printf(TEXT("Guard eggs until they hatch (%.1fs remaining)."), EggTime);
+        if (Player->GetStage() >= 2)
+            return TEXT("Stage 2! Swim to shelter and press [F] to lay eggs.");
+        return TEXT("Eat green zooplankton (RMB) & shelter from predators to grow.");
+    }
+    if (bRoundWon || Player->GetStage() >= 4)
+        return TEXT("Nursery complete! Den claimed (Stage 4). Press [R] to restart.");
+    if (Player->GetStage() == 3)
+    {
+        return IsDenGuardCleared()
+            ? FString::Printf(TEXT("Hold the deep reef den clear of rivals (%.1f / 12.0s)."), DenHoldTime)
+            : TEXT("Stage 3! Swim to the gold DEN marker and drive off its guard.");
+    }
+    if (Player->GetStage() == 2)
+        return TEXT("Stage 2! Hunt outer schools to reach Stage 3.");
+
+    switch (FirstGoal)
+    {
+    case EFirstMealGoal::HuntFirstMeal:
+        return TEXT("Bite (LMB) juvenile chromis & swallow (RMB), then hunt chromis.");
+    case EFirstMealGoal::ScavengeCatch:
+        return TEXT("Bite carcass (LMB) to tear flesh, then swallow (RMB).");
+    case EFirstMealGoal::ContestCatch:
+        return TEXT("Rival contesting catch! Fight, eat, or hide at green shelter.");
+    case EFirstMealGoal::Complete:
+    default:
+        return TEXT("Digest your meal to grow to Stage 2.");
+    }
 }
 
 void ANurseryPreviewMode::BeginPlay()
 {
     Super::BeginPlay();
+    LoadProgress();
     UWorld* World = GetWorld();
     BuildSeabed(World);
+
     UStaticMesh* Rock = FindMesh(TEXT("/Game/Imported/Reef/LimestoneBoulder.LimestoneBoulder"),
         TEXT("/Engine/BasicShapes/Sphere.Sphere"));
     UStaticMesh* Coral = FindMesh(TEXT("/Game/Imported/Reef/Staghorn.Staghorn"),
         TEXT("/Engine/BasicShapes/Cone.Cone"));
-
     UStaticMesh* Shelf = FindMesh(TEXT("/Game/Imported/Reef/LimestoneShelf.LimestoneShelf"));
     UStaticMesh* Plate = FindMesh(TEXT("/Game/Imported/Reef/PlateCoral.PlateCoral"));
     UStaticMesh* Sponge = FindMesh(TEXT("/Game/Imported/Reef/TubeSponges.TubeSponges"));
@@ -260,179 +1563,884 @@ void ANurseryPreviewMode::BeginPlay()
         const FVector2D Centre = Formations[Index];
         const double Scale = Index < 4 ? 1. : 1.6;
         UStaticMesh* Base = Index % 2 ? Rock : Shelf;
-        const FVector Crest(Centre.X,Centre.Y,Seabed(Centre.X,Centre.Y)-22);
-        ApplyMaterial(PlaceMesh(World,Base,Crest,ScaleToSize(Base,FVector(290,250,185)*Scale),
-            FRotator(0,Random.FRandRange(0,360),0)),Limestone);
+        const FVector Crest(Centre.X, Centre.Y, Seabed(Centre.X, Centre.Y) - 22);
+        ApplyMaterial(PlaceMesh(World, Base, Crest, ScaleToSize(Base, FVector(290, 250, 185) * Scale),
+            FRotator(0, Random.FRandRange(0, 360), 0)), Limestone);
 
         for (int32 Patch = 0; Patch < 12; ++Patch)
         {
-            const double Angle = (Patch + Random.FRandRange(-.32f,.32f)) * UE_TWO_PI / 12;
-            const double Distance = Random.FRandRange(130,335) * Scale;
+            const double Angle = (Patch + Random.FRandRange(-.32f, .32f)) * UE_TWO_PI / 12;
+            const double Distance = Random.FRandRange(130, 335) * Scale;
             const double X = Centre.X + FMath::Cos(Angle) * Distance;
             const double Y = Centre.Y + FMath::Sin(Angle) * Distance;
-            const FVector Soil(X,Y,Seabed(X,Y)-10);
-            UStaticMesh* Types[] = {Rock,Shelf,Coral,Plate,Sponge,Grass};
+            const FVector Soil(X, Y, Seabed(X, Y) - 10);
+            UStaticMesh* Types[] = {Rock, Shelf, Coral, Plate, Sponge, Grass};
             const int32 Type = (Patch + 2 * Index) % UE_ARRAY_COUNT(Types);
             UStaticMesh* Mesh = Types[Type];
-            const double Size = Random.FRandRange(58,146) * FMath::Sqrt(Scale);
-            ApplyMaterial(PlaceMesh(World,Mesh,Soil,ScaleToSize(Mesh,FVector(Size,Size,Size*(Type==5?.67:1.05))),
-                FRotator(0,Random.FRandRange(0,360),0),Type != 5),
-                Type < 2 ? Limestone : Type == 5 ? Green : CoralColors[(Index+Patch)%3]);
+            const double Size = Random.FRandRange(58, 146) * FMath::Sqrt(Scale);
+            ApplyMaterial(PlaceMesh(World, Mesh, Soil, ScaleToSize(Mesh, FVector(Size, Size, Size * (Type == 5 ? .67 : 1.05))),
+                FRotator(0, Random.FRandRange(0, 360), 0), Type != 5),
+                Type < 2 ? Limestone : Type == 5 ? Green : CoralColors[(Index + Patch) % 3]);
         }
 
         if (Index % 2 == 0)
         {
-            const FVector2D Site = Centre + FVector2D(140,150);
-            ApplyMaterial(PlaceMesh(World,Kelp,FVector(Site.X,Site.Y,Seabed(Site.X,Site.Y)-6),
-                ScaleToSize(Kelp,FVector(130,120,225)*Scale), FRotator(0,Index*19,0),false),Green);
+            const FVector2D Site = Centre + FVector2D(140, 150);
+            ApplyMaterial(PlaceMesh(World, Kelp, FVector(Site.X, Site.Y, Seabed(Site.X, Site.Y) - 6),
+                ScaleToSize(Kelp, FVector(130, 120, 225) * Scale), FRotator(0, Index * 19, 0), false), Green);
         }
     }
 
-    const FVector2D Cliffs[] = {{-120,-960},{310,-1220},{420,940},{850,1380},
-        {1710,-1640},{2460,960},{3240,200}};
-    for (int32 Index=0; Index<UE_ARRAY_COUNT(Cliffs); ++Index)
+    // Glowing bioluminescent reef motes clustered around the 19 formations (1 draw call, matching Unity BuildReefGlow).
+    {
+        AActor* GlowActor = World->SpawnActor<AActor>();
+        UInstancedStaticMeshComponent* GlowISM = NewObject<UInstancedStaticMeshComponent>(GlowActor);
+        GlowActor->SetRootComponent(GlowISM);
+        GlowISM->RegisterComponent();
+        GlowISM->SetStaticMesh(FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere")));
+        GlowISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        GlowISM->SetCastShadow(false);
+        ApplyMaterialToComponent(GlowISM, BeaconMaterialPath);
+        FRandomStream GlowRand(483);
+        for (int32 Group = 0; Group < UE_ARRAY_COUNT(Formations); ++Group)
+        {
+            for (int32 Mote = 0; Mote < 10; ++Mote)
+            {
+                const float Angle = GlowRand.FRandRange(0.f, UE_TWO_PI);
+                const float Offset = GlowRand.FRandRange(85.f, 380.f);
+                const double X = Formations[Group].X + FMath::Cos(Angle) * Offset;
+                const double Y = Formations[Group].Y + FMath::Sin(Angle) * Offset;
+                const double Z = Seabed(X, Y) + GlowRand.FRandRange(45.f, 195.f);
+                const float Size = GlowRand.FRandRange(0.032f, 0.072f);
+                GlowISM->AddInstance(FTransform(FRotator::ZeroRotator, FVector(X, Y, Z), FVector(Size)));
+            }
+        }
+    }
+
+    const FVector2D Cliffs[] = {
+        {-120,-960},{310,-1220},{420,940},{850,1380},
+        {1710,-1640},{2460,960},{3240,200}
+    };
+    for (int32 Index = 0; Index < UE_ARRAY_COUNT(Cliffs); ++Index)
     {
         const FVector2D Site = Cliffs[Index];
-        const double Height = 395 + Index*53;
-        const double Bed = Seabed(Site.X,Site.Y);
-        ApplyMaterial(PlaceMesh(World,Rock,FVector(Site.X,Site.Y,Bed-42),
-            ScaleToSize(Rock,FVector(470,420,Height)),FRotator(0,Index*71,0)),Limestone);
-        ApplyMaterial(PlaceMesh(World,Shelf,FVector(Site.X-43,Site.Y+25,Bed+Height*.42),
-            ScaleToSize(Shelf,FVector(390,270,110)),FRotator(0,Index*33,0)),Limestone);
+        const double Height = 395 + Index * 53;
+        const double Bed = Seabed(Site.X, Site.Y);
+        ApplyMaterial(PlaceMesh(World, Rock, FVector(Site.X, Site.Y, Bed - 42),
+            ScaleToSize(Rock, FVector(470, 420, Height)), FRotator(0, Index * 71, 0)), Limestone);
+        ApplyMaterial(PlaceMesh(World, Shelf, FVector(Site.X - 43, Site.Y + 25, Bed + Height * .42),
+            ScaleToSize(Shelf, FVector(390, 270, 110)), FRotator(0, Index * 33, 0)), Limestone);
     }
 
+    // Hideout behind the southwest reef formation (matches Unity hideout (-11.2, -7.15, -11.3)).
+    HideoutLocation = FVector(-1130.0, -1120.0, Seabed(-1130.0, -1120.0) + 125.0);
+    AStaticMeshActor* Beacon = PlaceMesh(World, FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere")),
+        HideoutLocation, FVector(0.55f), FRotator::ZeroRotator, false);
+    ApplyMaterial(Beacon, BeaconMaterialPath);
+    Beacon->SetActorHiddenInGame(true);
+    HideoutBeacon = Beacon;
 
-    UStaticMesh* Prey = FindMesh(ClownfishPath, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
-    const FVector Homes[] = {{-820,35,-378},{-295,-390,-337},{310,320,-295},{850,15,-328},{1860,-510,-487}};
-    for (int32 Index = 0; Index < 40; ++Index)
-    {
-        const int32 Group = Index / 8;
-        FVector Point = Homes[Group] + FVector(Random.FRandRange(-122,122),Random.FRandRange(-113,113),Random.FRandRange(-58,58));
-        AStaticMeshActor* Target = PlaceMesh(World, Prey, Point, FVector(ScaleToLength(Prey, 42)),
-            FRotator(0,FishYaw(Prey) + 18 * (Index % 3),0), false);
-        Target->Tags.Add(PreyTag);
-        ReefFish.Add({Target,Homes[Group],FVector::ForwardVector,static_cast<float>(Random.FRandRange(0,UE_TWO_PI)),Group});
-        UStaticMeshComponent* Query = Target->GetStaticMeshComponent();
-        Query->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-        Query->SetCollisionResponseToAllChannels(ECR_Ignore);
-        Query->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
-    }
+    // Deep reef den for Stage 3 -> Stage 4 claim (matches Unity denPoint (-9.2, -6.7, 17.5)).
+    DenLocation = FVector(1750.0, -920.0, Seabed(1750.0, -920.0) + 135.0);
+    AStaticMeshActor* DenMarker = PlaceMesh(World, FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere")),
+        DenLocation, FVector(0.68f), FRotator::ZeroRotator, false);
+    ApplyMaterial(DenMarker, DenBeaconMaterialPath);
+    DenMarker->SetActorHiddenInGame(true);
+    DenBeacon = DenMarker;
+
+    // Clownfish primary & reserve shelter nests (matches Unity NestPoint & reserveNest).
+    PrimaryNestLocation = FVector(-1040.0, -75.0, FMath::Max(Seabed(-1040.0, -75.0) + 75.0, -445.0));
+    ReserveNestLocation = FVector(-1360.0, -460.0, FMath::Max(Seabed(-1360.0, -460.0) + 75.0, -465.0));
+    ActiveNestLocation = PrimaryNestLocation;
+    AStaticMeshActor* NestMarker = PlaceMesh(World, FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere")),
+        ActiveNestLocation, FVector(0.48f), FRotator::ZeroRotator, false);
+    ApplyMaterial(NestMarker, BeaconMaterialPath);
+    NestMarker->SetActorHiddenInGame(true);
+    NestBeacon = NestMarker;
+
+    PopulateCreatures();
+    BuildMarineSnow();
 
     AStaticMeshActor* Water = PlaceMesh(World, FindMesh(TEXT("/Engine/BasicShapes/Plane.Plane")),
-        FVector(0,0,100), FVector(130,130,1), FRotator(180,0,0), false);
+        FVector(0, 0, 100), FVector(130, 130, 1), FRotator(180, 0, 0), false);
     Water->GetStaticMeshComponent()->SetCastShadow(false);
-    ApplyMaterial(Water,WaterPath);
+    ApplyMaterial(Water, WaterPath);
 
     World->SpawnActor<ASkyAtmosphere>();
-    ADirectionalLight* Sun = World->SpawnActor<ADirectionalLight>(FVector::ZeroVector, FRotator(-54,-29,0));
+    ADirectionalLight* Sun = World->SpawnActor<ADirectionalLight>(FVector::ZeroVector, FRotator(-54, -29, 0));
     auto* SunLight = Sun->GetComponent();
     SunLight->SetMobility(EComponentMobility::Movable);
     SunLight->SetIntensity(9);
-    SunLight->SetLightColor(FLinearColor(.64f,.87f,1));
+    SunLight->SetLightColor(FLinearColor(.64f, .87f, 1));
     SunLight->SetVolumetricScatteringIntensity(2.2f);
 
     ASkyLight* Sky = World->SpawnActor<ASkyLight>();
     Sky->GetLightComponent()->SetMobility(EComponentMobility::Movable);
     Sky->GetLightComponent()->SetIntensity(.48f);
 
-    AExponentialHeightFog* FogActor = World->SpawnActor<AExponentialHeightFog>(FVector(0,0,100), FRotator::ZeroRotator);
+    AExponentialHeightFog* FogActor = World->SpawnActor<AExponentialHeightFog>(FVector(0, 0, 100), FRotator::ZeroRotator);
     UExponentialHeightFogComponent* Fog = FogActor->GetComponent();
     Fog->SetFogDensity(.066f);
     Fog->SetFogHeightFalloff(.075f);
-    Fog->SetFogInscatteringColor(FLinearColor(.013f,.122f,.191f));
+    Fog->SetFogInscatteringColor(FLinearColor(.013f, .122f, .191f));
     Fog->SetVolumetricFog(true);
-    Fog->SetVolumetricFogAlbedo(FColor(55,153,191));
+    Fog->SetVolumetricFogAlbedo(FColor(55, 153, 191));
     Fog->SetVolumetricFogScatteringDistribution(.34f);
     Fog->SetVolumetricFogExtinctionScale(1.45f);
     Fog->SetVolumetricFogDistance(6500);
 
     if (FParse::Param(FCommandLine::Get(), TEXT("NurserySmoke")))
     {
-        const bool bHasFish = LoadObject<UStaticMesh>(nullptr, ClownfishPath) != nullptr;
-        const bool bHasWater = LoadObject<UMaterialInterface>(nullptr,WaterPath) != nullptr;
-        AStaticMeshActor* First = ReefFish[0].Actor.Get();
-        const FVector Prior = First->GetActorLocation();
-        AdvanceSchool(.05f,nullptr);
-        const bool bSchoolMoves = !Prior.Equals(First->GetActorLocation(),.1);
-        const FVector TestPlayer = First->GetActorLocation() - FVector(90,0,0);
-        const double BeforeFlee = FVector::DistSquared(First->GetActorLocation(),TestPlayer);
-        for (int32 Step=0; Step<8; ++Step) AdvanceSchool(.05f,&TestPlayer);
-        const bool bSchoolFlees = FVector::DistSquared(First->GetActorLocation(),TestPlayer) > BeforeFlee;
-        const bool bReady = bHasFish && bHasWater && ReefFish.Num() == 40 && bSchoolMoves && bSchoolFlees;
-        UE_LOG(LogTemp, Display, TEXT("NURSERY_WORLD_%s (fish=%d, moving=%d, fleeing=%d)"),
-            bReady ? TEXT("READY") : TEXT("INCOMPLETE"),ReefFish.Num(),bSchoolMoves,bSchoolFlees);
-        FPlatformMisc::RequestExitWithStatus(false,bReady ? 0 : 1);
+        RunSmokeTest();
+    }
+}
+
+void ANurseryPreviewMode::PopulateCreatures()
+{
+    for (FReefFish& Fish : ReefFish)
+        if (AStaticMeshActor* Actor = Fish.Actor.Get())
+            Actor->Destroy();
+    ReefFish.Reset();
+
+    for (FEdibleMorsel& Morsel : Morsels)
+        if (AStaticMeshActor* Actor = Morsel.Actor.Get())
+            Actor->Destroy();
+    Morsels.Reset();
+
+    for (FBloodPlume& Plume : BloodPlumes)
+        if (AStaticMeshActor* Actor = Plume.Actor.Get())
+            Actor->Destroy();
+    BloodPlumes.Reset();
+    DamagePopups.Reset();
+    ClearBrood();
+
+    FirstGoal = EFirstMealGoal::HuntFirstMeal;
+    NestState = ENestState::Empty;
+    ActiveNestLocation = PrimaryNestLocation;
+    FirstCatchIndex = INDEX_NONE;
+    ScavengerIndex = INDEX_NONE;
+    DenGuardIndex = INDEX_NONE;
+    BroodFed = 0;
+    Provisions = 0;
+    ForageIndex = 0;
+    DenHoldTime = 0.f;
+    TimedRemaining = NurseryRules::TimedRoundDurationSeconds;
+    EggTime = 0.f;
+    NestExposure = 0.f;
+    ForageTimer = 5.f;
+    SchoolAlarmTime = 0.f;
+    PreyRefillTimer = 8.f;
+    bNestUnderThreat = false;
+    bRoundWon = false;
+    bRoundLost = false;
+
+    FRandomStream Random(731);
+
+    // 3 Juvenile chromis right ahead of Coral hind HuntStart (for immediate first swallow-whole meal).
+    const FVector HuntStart = GetHuntStartLocation();
+    for (int32 Index = 0; Index < 3; ++Index)
+    {
+        const FVector Point(
+            HuntStart.X + 132.0 + Index * 54.0,
+            HuntStart.Y + 86.0 + Index * 53.0,
+            HuntStart.Z + 8.0 + Index * 12.0);
+        SpawnFish(ENurserySpecies::JuvenileChromis, Point, Point, 0, Index * 0.22f);
+    }
+
+    // 40 Blue-green chromis across 5 schools (school 1 sits in HuntingLane right beyond juveniles).
+    const FVector Homes[] = {
+        {-580, -210, -370},
+        {-295, -390, -337},
+        {310, 320, -295},
+        {850, 15, -328},
+        {1860, -510, -487}
+    };
+    for (int32 Index = 0; Index < 40; ++Index)
+    {
+        const int32 Group = Index / 8;
+        const FVector Point = Homes[Group] + FVector(
+            Random.FRandRange(-115, 115),
+            Random.FRandRange(-105, 105),
+            Random.FRandRange(-52, 52));
+        SpawnFish(ENurserySpecies::Chromis, Point, Homes[Group], Group + 1,
+            static_cast<float>(Random.FRandRange(0, UE_TWO_PI)));
+    }
+
+    // Rival predator (scavenger) patrolling near (200, 200, -450), or closer to nursery for Clownfish.
+    const FVector RivalHome = ActiveSpecies == EPlayerSpecies::Clownfish
+        ? FVector(-550.0, 320.0, -415.0)
+        : FVector(200.0, 200.0, -450.0);
+    ScavengerIndex = SpawnFish(ENurserySpecies::RivalPredator, RivalHome, RivalHome, 99, 0.f, true, false);
+
+    // Den guard patrolling the deep reef den (matches Unity i==67 at denPoint).
+    const FVector GuardHome = DenLocation + FVector(65.0, 150.0, 28.0);
+    DenGuardIndex = SpawnFish(ENurserySpecies::RivalPredator, GuardHome, DenLocation, 100, 1.4f, false, true);
+
+    // Initial zooplankton patches near clownfish shelter (matches Unity ResetDive).
+    SpawnMorsel(FVector(-1065.0, -25.0, -380.0), EFoodKind::Plankton);
+    for (int32 Forage = 0; Forage < 5; ++Forage)
+        DropPlanktonForage();
+
+    UpdateBeacons(nullptr);
+}
+
+void ANurseryPreviewMode::RestartRound(ANurserySwimmer* Player)
+{
+    PopulateCreatures();
+    if (Player)
+    {
+        Player->ResetToStart(GetStartLocationFor(ActiveSpecies), ActiveSpecies);
+        UpdateBeacons(Player);
     }
 }
 
 void ANurseryPreviewMode::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+    const float RawFrameMs = DeltaSeconds * 1000.f;
+    SmoothedFrameMs = FMath::Lerp(SmoothedFrameMs, RawFrameMs, 0.08f);
+    if (RawFrameMs < 250.f)
+        WorstFrameMs = FMath::Max(WorstFrameMs, RawFrameMs);
+
+    if (SessionState == ENurserySessionState::Paused)
+        return;
+
+    const float Dt = FMath::Min(.05f, DeltaSeconds);
+    SchoolAlarmTime = FMath::Max(0.f, SchoolAlarmTime - Dt);
+
+    ANurserySwimmer* Player = nullptr;
     if (const APlayerController* Controller = GetWorld()->GetFirstPlayerController())
+        Player = Cast<ANurserySwimmer>(Controller->GetPawn());
+
+    if (SessionState == ENurserySessionState::Title)
     {
-        if (const APawn* Player = Controller->GetPawn())
+        AdvanceSchool(Dt, nullptr);
+        AdvanceMarineSnow(Dt, Player);
+        return;
+    }
+
+    AdvanceSchool(Dt, Player);
+    AdvanceMorsels(Dt);
+    AdvanceBloodPlumes(Dt);
+    AdvancePopups(Dt);
+    if (Player && (Player->IsSprinting() || Player->IsBiteActive()))
+    {
+        BubbleTimer -= Dt;
+        if (BubbleTimer <= 0.f)
         {
-            const FVector Position = Player->GetActorLocation();
-            AdvanceSchool(FMath::Min(.05f,DeltaSeconds),&Position);
+            BubbleTimer = 0.09f;
+            SpawnSprintBubble(Player->GetActorLocation() - Player->GetAimDirection() * 38.f);
+        }
+    }
+    RefillPreyIfLow(Dt);
+    AdvanceDen(Dt, Player);
+    AdvanceBrood(Dt, Player);
+    AdvanceTimedClock(Dt, Player);
+    AdvanceMarineSnow(Dt, Player);
+    UpdateBeacons(Player);
+
+    if (Player && FirstGoal == EFirstMealGoal::ContestCatch)
+    {
+        const bool bCatchGone = !ReefFish.IsValidIndex(FirstCatchIndex) || ReefFish[FirstCatchIndex].bRemoved
+            || ReefFish[FirstCatchIndex].Portions <= 0;
+        if (bCatchGone || IsPlayerHiddenAtHideout(Player->GetActorLocation()))
+        {
+            FirstGoal = EFirstMealGoal::Complete;
+            if (ReefFish.IsValidIndex(ScavengerIndex))
+                ReefFish[ScavengerIndex].bContesting = false;
+            UpdateBeacons(Player);
+        }
+    }
+}
+
+void ANurseryPreviewMode::AdvanceBloodPlumes(float DeltaSeconds)
+{
+    for (int32 Index = BloodPlumes.Num() - 1; Index >= 0; --Index)
+    {
+        FBloodPlume& Plume = BloodPlumes[Index];
+        Plume.Age += DeltaSeconds;
+        AStaticMeshActor* Actor = Plume.Actor.Get();
+        if (!Actor || Plume.Age >= Plume.Lifetime)
+        {
+            if (Actor) Actor->Destroy();
+            BloodPlumes.RemoveAtSwap(Index);
+            continue;
+        }
+        const float T = Plume.Age / Plume.Lifetime;
+        Actor->AddActorWorldOffset(Plume.Drift * DeltaSeconds * (1.f - T * 0.6f));
+        Actor->SetActorScale3D(FVector(FMath::Lerp(0.10f, 0.28f, T) * (1.f - T * 0.65f)));
+    }
+}
+
+void ANurseryPreviewMode::RefillPreyIfLow(float DeltaSeconds)
+{
+    PreyRefillTimer -= DeltaSeconds;
+    if (PreyRefillTimer > 0.f)
+        return;
+    PreyRefillTimer = 8.f;
+
+    int32 LivingChromis = 0;
+    for (const FReefFish& Fish : ReefFish)
+    {
+        if (!Fish.bRemoved && !Fish.bDead
+            && (Fish.Species == ENurserySpecies::Chromis || Fish.Species == ENurserySpecies::JuvenileChromis))
+        {
+            ++LivingChromis;
+        }
+    }
+    if (LivingChromis >= NurseryRules::PreyRefillFloor)
+        return;
+
+    const FVector OuterHomes[] = {{310, 320, -295}, {850, 15, -328}, {1860, -510, -487}};
+    for (int32 Spawned = 0; Spawned < 4; ++Spawned)
+    {
+        const int32 Pick = Spawned % UE_ARRAY_COUNT(OuterHomes);
+        const FVector Pos = OuterHomes[Pick] + FVector(
+            FMath::FRandRange(-120.f, 120.f),
+            FMath::FRandRange(-120.f, 120.f),
+            FMath::FRandRange(-45.f, 45.f));
+        SpawnFish(ENurserySpecies::Chromis, Pos, OuterHomes[Pick], Pick + 3, FMath::FRandRange(0.f, UE_TWO_PI));
+    }
+}
+
+void ANurseryPreviewMode::AdvanceDenGuard(FReefFish& Guard, float DeltaSeconds, ANurserySwimmer* Player)
+{
+    AStaticMeshActor* Actor = Guard.Actor.Get();
+    if (!Actor)
+        return;
+
+    const FSpeciesProfile& Profile = NurseryRules::GetProfile(Guard.Species);
+    const FVector Position = Actor->GetActorLocation();
+    Guard.AttackCooldown = FMath::Max(0.f, Guard.AttackCooldown - DeltaSeconds);
+
+    FVector TargetPos = DenLocation + FVector(
+        180.0 * FMath::Sin(GetWorld()->GetTimeSeconds() * 0.35 + Guard.Phase),
+        160.0 * FMath::Cos(GetWorld()->GetTimeSeconds() * 0.30 + Guard.Phase),
+        30.0 * FMath::Sin(GetWorld()->GetTimeSeconds() * 0.5));
+    float Speed = Profile.SwimSpeedCm;
+
+    if (Guard.bGuardRetreated)
+    {
+        // Retreat away from the den toward deep outer reef.
+        TargetPos = FVector(3100.0, 900.0, -520.0);
+        Speed = Profile.FleeSpeedCm;
+    }
+    else if (Player && FVector::DistSquared(Player->GetActorLocation(), DenLocation) < FMath::Square(620.0)
+        && !BlocksSight(Position, Player->GetActorLocation()))
+    {
+        TargetPos = Player->GetActorLocation();
+        Speed = Profile.ChaseSpeedCm;
+        if (Guard.AttackCooldown <= 0.f && FVector::DistSquared(Position, TargetPos) < FMath::Square(155.0))
+        {
+            Player->ApplyPredatorDamage(Profile.DamageToPlayer);
+            Guard.AttackCooldown = 1.6f;
+        }
+    }
+
+    FVector Direction = (TargetPos - Position).GetSafeNormal();
+    FHitResult Hit;
+    FCollisionQueryParams Query(SCENE_QUERY_STAT(NurseryGuardAvoid), false, Actor);
+    if (GetWorld()->SweepSingleByChannel(Hit, Position, Position + Direction * 150.0, FQuat::Identity,
+        ECC_WorldStatic, FCollisionShape::MakeSphere(26.f), Query))
+    {
+        const FVector Slide = FVector::VectorPlaneProject(Direction, Hit.ImpactNormal);
+        Direction = (Slide + Hit.ImpactNormal * 0.6 + FVector::UpVector * 0.25).GetSafeNormal();
+    }
+
+    Guard.Heading = FMath::VInterpTo(Guard.Heading, Direction, DeltaSeconds, 4.f).GetSafeNormal();
+    FVector Next = Position + (Guard.Heading * Speed + Guard.Recoil) * DeltaSeconds;
+    Guard.Recoil = FMath::VInterpTo(Guard.Recoil, FVector::ZeroVector, DeltaSeconds, 5.f);
+    Next.X = FMath::Clamp(Next.X, -3800.0, 3800.0);
+    Next.Y = FMath::Clamp(Next.Y, -3800.0, 3800.0);
+    Next.Z = FMath::Clamp(Next.Z, Seabed(Next.X, Next.Y) + 75.0, -95.0);
+
+    if (!GetWorld()->SweepTestByChannel(Position, Next, FQuat::Identity, ECC_WorldStatic,
+        FCollisionShape::MakeSphere(20.f), Query))
+    {
+        Actor->SetActorLocation(Next);
+    }
+
+    FRotator Facing = Guard.Heading.Rotation();
+    Facing.Yaw += FishYaw(Actor->GetStaticMeshComponent()->GetStaticMesh());
+    Actor->SetActorRotation(Facing);
+}
+
+void ANurseryPreviewMode::AdvanceDen(float DeltaSeconds, ANurserySwimmer* Player)
+{
+    if (!Player || Player->IsClownfish() || bRoundWon || Player->GetStage() != 3)
+        return;
+
+    const FVector PlayerPos = Player->GetActorLocation();
+    const bool bInDen = FVector::DistSquared(PlayerPos, DenLocation) <= FMath::Square(NurseryRules::DenRadiusCm)
+        && !BlocksSight(PlayerPos, DenLocation);
+
+    if (!bInDen || !IsDenGuardCleared())
+    {
+        DenHoldTime = 0.f;
+        return;
+    }
+
+    // Any active rival predator inside the den resets hold progress (matches Unity UpdateDen).
+    for (const FReefFish& Rival : ReefFish)
+    {
+        if (Rival.bDead || Rival.bRemoved || Rival.Species != ENurserySpecies::RivalPredator
+            || Rival.bGuardRetreated || !Rival.Actor.IsValid())
+        {
+            continue;
+        }
+        const FVector RivalPos = Rival.Actor->GetActorLocation();
+        if (FVector::DistSquared(RivalPos, DenLocation) <= FMath::Square(NurseryRules::DenRadiusCm)
+            && !BlocksSight(RivalPos, DenLocation))
+        {
+            DenHoldTime = 0.f;
             return;
         }
     }
-    AdvanceSchool(FMath::Min(.05f,DeltaSeconds),nullptr);
+
+    DenHoldTime += DeltaSeconds;
+    if (DenHoldTime >= NurseryRules::DenHoldRequiredSeconds)
+    {
+        bRoundWon = true;
+        bCoralHindCleared = true;
+        SaveProgress();
+        Player->PromoteToStage(4);
+        UpdateBeacons(Player);
+    }
 }
 
-void ANurseryPreviewMode::AdvanceSchool(float DeltaSeconds,const FVector* Player)
+void ANurseryPreviewMode::AdvanceMorsels(float DeltaSeconds)
+{
+    int32 PlanktonCount = 0;
+    for (int32 Index = Morsels.Num() - 1; Index >= 0; --Index)
+    {
+        FEdibleMorsel& Morsel = Morsels[Index];
+        Morsel.Life -= DeltaSeconds;
+        AStaticMeshActor* Actor = Morsel.Actor.Get();
+        if (!Actor || Morsel.Life <= 0.f)
+        {
+            if (Actor) Actor->Destroy();
+            Morsels.RemoveAtSwap(Index);
+            continue;
+        }
+        if (Morsel.Kind == EFoodKind::Plankton)
+        {
+            ++PlanktonCount;
+            Actor->AddActorWorldRotation(FRotator(0.f, DeltaSeconds * 12.f, 0.f));
+            continue;
+        }
+        FVector Pos = Actor->GetActorLocation();
+        Pos.Z = FMath::Max(Seabed(Pos.X, Pos.Y) + 18.0, Pos.Z - DeltaSeconds * 8.0);
+        Actor->SetActorLocation(Pos);
+        Actor->AddActorWorldRotation(FRotator(0.f, DeltaSeconds * 18.f, 0.f));
+    }
+
+    ForageTimer -= DeltaSeconds;
+    if (ForageTimer <= 0.f && PlanktonCount < 8)
+    {
+        DropPlanktonForage();
+        ForageTimer = 6.f;
+    }
+}
+
+void ANurseryPreviewMode::AdvancePopups(float DeltaSeconds)
+{
+    for (int32 Index = DamagePopups.Num() - 1; Index >= 0; --Index)
+    {
+        DamagePopups[Index].TimeRemaining -= DeltaSeconds;
+        if (DamagePopups[Index].TimeRemaining <= 0.f)
+            DamagePopups.RemoveAtSwap(Index);
+    }
+}
+
+void ANurseryPreviewMode::AdvanceScavenger(FReefFish& Rival, int32 RivalIndex, float DeltaSeconds, ANurserySwimmer* Player)
+{
+    AStaticMeshActor* Actor = Rival.Actor.Get();
+    if (!Actor)
+        return;
+
+    const FSpeciesProfile& Profile = NurseryRules::GetProfile(Rival.Species);
+    const FVector Position = Actor->GetActorLocation();
+    Rival.AttackCooldown = FMath::Max(0.f, Rival.AttackCooldown - DeltaSeconds);
+
+    FVector TargetPos = Rival.Home + FVector(
+        260.0 * FMath::Sin(GetWorld()->GetTimeSeconds() * 0.25),
+        240.0 * FMath::Cos(GetWorld()->GetTimeSeconds() * 0.21),
+        40.0 * FMath::Sin(GetWorld()->GetTimeSeconds() * 0.4));
+    float Speed = Profile.SwimSpeedCm;
+
+    const bool bHasCatch = ReefFish.IsValidIndex(FirstCatchIndex)
+        && !ReefFish[FirstCatchIndex].bRemoved && ReefFish[FirstCatchIndex].Actor.IsValid();
+
+    if (Player && Player->IsClownfish())
+    {
+        const FVector PlayerPos = Player->GetActorLocation();
+        const bool bPlayerExposed = !IsPlayerInShelter(PlayerPos)
+            && FVector::DistSquared(Position, PlayerPos) < FMath::Square(680.0)
+            && !BlocksSight(Position, PlayerPos);
+        if (bPlayerExposed)
+        {
+            Speed = Profile.ChaseSpeedCm;
+            TargetPos = PlayerPos;
+            if (Rival.AttackCooldown <= 0.f && FVector::DistSquared(Position, TargetPos) < FMath::Square(140.0))
+            {
+                Player->ApplyPredatorDamage(Profile.DamageToPlayer);
+                Rival.AttackCooldown = 1.6f;
+            }
+        }
+    }
+    else if (Rival.bContesting)
+    {
+        Speed = Profile.ChaseSpeedCm;
+        const bool bSeePlayer = Player && !BlocksSight(Position, Player->GetActorLocation());
+        if (bSeePlayer && FVector::DistSquared(Position, Player->GetActorLocation()) < FMath::Square(750.0))
+        {
+            TargetPos = Player->GetActorLocation();
+            if (Rival.AttackCooldown <= 0.f && FVector::DistSquared(Position, TargetPos) < FMath::Square(150.0))
+            {
+                Player->ApplyPredatorDamage(Profile.DamageToPlayer);
+                Rival.AttackCooldown = 1.6f;
+            }
+        }
+        else if (bHasCatch)
+        {
+            TargetPos = ReefFish[FirstCatchIndex].Actor->GetActorLocation();
+            if (Rival.AttackCooldown <= 0.f && FVector::DistSquared(Position, TargetPos) < FMath::Square(140.0))
+            {
+                --ReefFish[FirstCatchIndex].Portions;
+                Rival.AttackCooldown = 2.0f;
+                if (ReefFish[FirstCatchIndex].Portions <= 0)
+                    RemoveFish(FirstCatchIndex);
+            }
+        }
+    }
+
+    FVector Direction = (TargetPos - Position).GetSafeNormal();
+    FHitResult Hit;
+    FCollisionQueryParams Query(SCENE_QUERY_STAT(NurseryRivalAvoid), false, Actor);
+    if (GetWorld()->SweepSingleByChannel(Hit, Position, Position + Direction * 150.0, FQuat::Identity,
+        ECC_WorldStatic, FCollisionShape::MakeSphere(26.f), Query))
+    {
+        const FVector Slide = FVector::VectorPlaneProject(Direction, Hit.ImpactNormal);
+        Direction = (Slide + Hit.ImpactNormal * 0.6 + FVector::UpVector * 0.25).GetSafeNormal();
+    }
+
+    Rival.Heading = FMath::VInterpTo(Rival.Heading, Direction, DeltaSeconds, Rival.bContesting ? 5.f : 2.5f).GetSafeNormal();
+    FVector Next = Position + (Rival.Heading * Speed + Rival.Recoil) * DeltaSeconds;
+    Rival.Recoil = FMath::VInterpTo(Rival.Recoil, FVector::ZeroVector, DeltaSeconds, 5.f);
+    Next.X = FMath::Clamp(Next.X, -3800.0, 3800.0);
+    Next.Y = FMath::Clamp(Next.Y, -3800.0, 3800.0);
+    Next.Z = FMath::Clamp(Next.Z, Seabed(Next.X, Next.Y) + 75.0, -95.0);
+
+    if (!GetWorld()->SweepTestByChannel(Position, Next, FQuat::Identity, ECC_WorldStatic,
+        FCollisionShape::MakeSphere(20.f), Query))
+    {
+        Actor->SetActorLocation(Next);
+    }
+
+    FRotator Facing = Rival.Heading.Rotation();
+    Facing.Yaw += FishYaw(Actor->GetStaticMeshComponent()->GetStaticMesh());
+    Actor->SetActorRotation(Facing);
+}
+
+void ANurseryPreviewMode::AdvanceSchool(float DeltaSeconds, ANurserySwimmer* Player)
 {
     const float Time = GetWorld()->GetTimeSeconds();
-    for (auto& Fish : ReefFish)
+    const bool bHasPlayer = Player != nullptr;
+    const FVector PlayerLocation = bHasPlayer ? Player->GetActorLocation() : FVector::ZeroVector;
+    const FVector* PlayerPos = bHasPlayer ? &PlayerLocation : nullptr;
+
+    for (int32 Index = 0; Index < ReefFish.Num(); ++Index)
     {
+        FReefFish& Fish = ReefFish[Index];
+        if (Fish.bRemoved)
+            continue;
         AStaticMeshActor* Actor = Fish.Actor.Get();
-        if (!Actor) continue;
+        if (!Actor)
+            continue;
+
+        // Dead carcass: flip on side and sink gently toward seabed.
+        if (Fish.bDead)
+        {
+            Fish.CarcassLife -= DeltaSeconds;
+            if (Fish.CarcassLife <= 0.f)
+            {
+                RemoveFish(Index);
+                continue;
+            }
+            FVector Pos = Actor->GetActorLocation() + Fish.Recoil * DeltaSeconds;
+            Fish.Recoil = FMath::VInterpTo(Fish.Recoil, FVector::ZeroVector, DeltaSeconds, 5.f);
+            Pos.Z = FMath::Max(Seabed(Pos.X, Pos.Y) + 22.0, Pos.Z - DeltaSeconds * 16.0);
+            Actor->SetActorLocation(Pos);
+            FRotator Pose = Actor->GetActorRotation();
+            Pose.Roll = FMath::FInterpTo(Pose.Roll, 90.f, DeltaSeconds, 4.f);
+            Actor->SetActorRotation(Pose);
+            continue;
+        }
+
+        if (Fish.bScavenger)
+        {
+            AdvanceScavenger(Fish, Index, DeltaSeconds, Player);
+            continue;
+        }
+        if (Fish.bDenGuard)
+        {
+            AdvanceDenGuard(Fish, DeltaSeconds, Player);
+            continue;
+        }
+
+        const FSpeciesProfile& Profile = NurseryRules::GetProfile(Fish.Species);
         const FVector Position = Actor->GetActorLocation();
-        const bool bFlee = Player && FVector::DistSquared(*Player,Position) < FMath::Square(310.);
+        Fish.Fear = FMath::Max(0.f, Fish.Fear - DeltaSeconds);
+
+        const bool bPlayerNear = PlayerPos && FVector::DistSquared(*PlayerPos, Position) < FMath::Square(310.0);
+        const bool bAlarmNear = SchoolAlarmTime > 0.f && FVector::DistSquared(SchoolAlarmOrigin, Position) < FMath::Square(420.0);
+        const bool bFlee = bPlayerNear || bAlarmNear || Fish.Fear > 0.f;
+
         FVector Centre = FVector::ZeroVector, Alignment = FVector::ZeroVector, Separation = FVector::ZeroVector;
         int32 Neighbours = 0;
-        for (const auto& Other : ReefFish)
+        for (const FReefFish& Other : ReefFish)
         {
-            if (&Fish == &Other || Other.School != Fish.School || !Other.Actor.IsValid()) continue;
+            if (&Fish == &Other || Other.bDead || Other.bRemoved || Other.School != Fish.School || !Other.Actor.IsValid())
+                continue;
             const FVector Offset = Other.Actor->GetActorLocation() - Position;
             const double Distance = Offset.SizeSquared();
-            if (Distance > FMath::Square(265.)) continue;
+            if (Distance > FMath::Square(265.))
+                continue;
             Centre += Offset;
             Alignment += Other.Heading;
             ++Neighbours;
-            if (Distance < FMath::Square(68.)) Separation -= Offset.GetSafeNormal();
-        }
-        const float Phase = Time*.29f + Fish.School;
-        const FVector Lure = Fish.Home + FVector(154*FMath::Sin(Phase),132*FMath::Cos(Phase),
-            39*FMath::Sin(Phase*1.3f+Fish.Phase));
-        FVector Direction = (Lure - Position).GetSafeNormal() + Separation*.82;
-        if (Neighbours > 0)
-            Direction += (Centre / Neighbours).GetSafeNormal()*.42 + Alignment.GetSafeNormal()*.48;
-        if (bFlee) Direction = (Position - *Player).GetSafeNormal()*2.2 + Separation*.5;
-        Direction = Direction.GetSafeNormal();
-        FHitResult Hit;
-        FCollisionQueryParams Query(SCENE_QUERY_STAT(NurseryFishAvoid),false,Actor);
-        if (GetWorld()->SweepSingleByChannel(Hit,Position,Position + Direction*115,FQuat::Identity,
-            ECC_WorldStatic,FCollisionShape::MakeSphere(15),Query))
-        {
-            const FVector Slide = FVector::VectorPlaneProject(Direction,Hit.ImpactNormal);
-            Direction = (Slide + Hit.ImpactNormal*.58 + FVector::UpVector*.28).GetSafeNormal();
+            if (Distance < FMath::Square(68.))
+                Separation -= Offset.GetSafeNormal();
         }
 
-        Fish.Heading = FMath::VInterpTo(Fish.Heading,Direction,DeltaSeconds,bFlee ? 7 : 3).GetSafeNormal();
-        FVector Next = Position + Fish.Heading * DeltaSeconds * (bFlee ? 246 : 96);
+        const float Phase = Time * .29f + Fish.School;
+        const double OrbitScale = Fish.Species == ENurserySpecies::JuvenileChromis ? 0.35 : 1.0;
+        const FVector Lure = Fish.Home + FVector(
+            154 * OrbitScale * FMath::Sin(Phase),
+            132 * OrbitScale * FMath::Cos(Phase),
+            39 * OrbitScale * FMath::Sin(Phase * 1.3f + Fish.Phase));
+
+        FVector Direction = (Lure - Position).GetSafeNormal() + Separation * .82;
+        if (Neighbours > 0)
+            Direction += (Centre / Neighbours).GetSafeNormal() * .42 + Alignment.GetSafeNormal() * .48;
+
+        if (bFlee)
+        {
+            const FVector ThreatOrigin = bPlayerNear ? *PlayerPos : SchoolAlarmOrigin;
+            Direction = (Position - ThreatOrigin).GetSafeNormal() * 2.2 + Separation * .5;
+        }
+        Direction = Direction.GetSafeNormal();
+
+        FHitResult Hit;
+        FCollisionQueryParams Query(SCENE_QUERY_STAT(NurseryFishAvoid), false, Actor);
+        if (GetWorld()->SweepSingleByChannel(Hit, Position, Position + Direction * 115, FQuat::Identity,
+            ECC_WorldStatic, FCollisionShape::MakeSphere(15), Query))
+        {
+            const FVector Slide = FVector::VectorPlaneProject(Direction, Hit.ImpactNormal);
+            Direction = (Slide + Hit.ImpactNormal * .58 + FVector::UpVector * .28).GetSafeNormal();
+        }
+
+        Fish.Heading = FMath::VInterpTo(Fish.Heading, Direction, DeltaSeconds, bFlee ? 7 : 3).GetSafeNormal();
+        FVector Next = Position + (Fish.Heading * (bFlee ? Profile.FleeSpeedCm : Profile.SwimSpeedCm) + Fish.Recoil) * DeltaSeconds;
+        Fish.Recoil = FMath::VInterpTo(Fish.Recoil, FVector::ZeroVector, DeltaSeconds, 6.f);
+
         if (Next.X < -3800 || Next.X > 3800 || FMath::Abs(Next.Y) > 3800)
         {
             Fish.Heading = (Fish.Home - Position).GetSafeNormal();
             Next = Position;
         }
-        Next.Z = FMath::Clamp(Next.Z,Seabed(Next.X,Next.Y) + 56.,-91.);
-        if (!GetWorld()->SweepTestByChannel(Position,Next,FQuat::Identity,ECC_WorldStatic,
-            FCollisionShape::MakeSphere(12),Query))
+        Next.Z = FMath::Clamp(Next.Z, Seabed(Next.X, Next.Y) + 56., -91.);
+        if (!GetWorld()->SweepTestByChannel(Position, Next, FQuat::Identity, ECC_WorldStatic,
+            FCollisionShape::MakeSphere(12), Query))
+        {
             Actor->SetActorLocation(Next);
+        }
+
         FRotator Facing = Fish.Heading.Rotation();
         Facing.Yaw += FishYaw(Actor->GetStaticMeshComponent()->GetStaticMesh());
-        Facing.Roll = 5 * FMath::Sin(Time*7 + Fish.Phase);
+        Facing.Roll = 5 * FMath::Sin(Time * 7 + Fish.Phase);
         Actor->SetActorRotation(Facing);
     }
+}
+
+void ANurseryPreviewMode::RunSmokeTest()
+{
+    const bool bHasFish = LoadObject<UStaticMesh>(nullptr, ClownfishPath) != nullptr;
+    const bool bHasWater = LoadObject<UMaterialInterface>(nullptr, WaterPath) != nullptr;
+
+    // 1. Population & schooling checks (3 juveniles + 40 chromis + 1 scavenger + 1 den guard = 45).
+    const bool bPopulationOk = ReefFish.Num() == 45;
+    AStaticMeshActor* SchoolSample = ReefFish[3].Actor.Get();
+    const FVector Prior = SchoolSample->GetActorLocation();
+    AdvanceSchool(.05f, nullptr);
+    const bool bSchoolMoves = !Prior.Equals(SchoolSample->GetActorLocation(), .1);
+
+    // Spawn a headless test Coral hind swimmer for deterministic first-meal verification.
+    FActorSpawnParameters SpawnParams;
+    SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+    ANurserySwimmer* TestPlayer = GetWorld()->SpawnActor<ANurserySwimmer>(GetHuntStartLocation(), FRotator::ZeroRotator, SpawnParams);
+
+    const FVector FleeOrigin = SchoolSample->GetActorLocation() - FVector(90, 0, 0);
+    TestPlayer->SetActorLocation(FleeOrigin);
+    const double BeforeFlee = FVector::DistSquared(SchoolSample->GetActorLocation(), FleeOrigin);
+    for (int32 Step = 0; Step < 8; ++Step)
+        AdvanceSchool(.05f, TestPlayer);
+    const bool bSchoolFlees = FVector::DistSquared(SchoolSample->GetActorLocation(), FleeOrigin) > BeforeFlee;
+
+    // 2. Out-of-range bite must create no damage & no flesh morsels.
+    const int32 InitialMorsels = Morsels.Num();
+    TestPlayer->SetActorLocation(FVector(-3200, 3200, -300));
+    const bool bOpenWaterMiss = !ResolvePlayerBite(TestPlayer, TestPlayer->GetActorLocation() + FVector(46, 0, 0), FVector::ForwardVector)
+        && Morsels.Num() == InitialMorsels;
+
+    // 3. Rock-blocking check: trace through reef formation 0 (LimestoneShelf/Boulder) and seabed.
+    const double RockZ = Seabed(-1200.0, -700.0) + 55.0;
+    const bool bReefBlocksSight = BlocksSight(FVector(-1550.0, -700.0, RockZ), FVector(-850.0, -700.0, RockZ));
+    const bool bSeabedBlocksSight = BlocksSight(FVector(0.0, 0.0, -100.0), FVector(0.0, 0.0, -1500.0));
+    const bool bRockBlocksSight = bReefBlocksSight && bSeabedBlocksSight;
+
+    // 4. First meal step A: Bite Juvenile chromis (index 0) -> kills in 1 bite -> Swallow whole (+0.24 gut).
+    FReefFish& Juv = ReefFish[0];
+    const FVector JuvPos = Juv.Actor->GetActorLocation();
+    TestPlayer->SetActorLocation(JuvPos - FVector(80, 0, 0));
+    TestPlayer->SetActorRotation(FRotator::ZeroRotator);
+    const bool bKilledJuvenile = ResolvePlayerBite(TestPlayer, JuvPos - FVector(40, 0, 0), FVector::ForwardVector) && Juv.bDead;
+    const bool bSwallowedJuvenile = TryPlayerSwallow(TestPlayer) && Juv.bRemoved && FMath::IsNearlyEqual(TestPlayer->GetGut(), 0.24f, 0.01f);
+
+    // 5. First meal step B: Bite normal Chromis (index 4) twice -> kills -> Bite carcass twice -> Tear 2 morsels -> Eat both (+0.30 gut).
+    FReefFish& Normal = ReefFish[4];
+    const FVector NormPos = Normal.Actor->GetActorLocation();
+    TestPlayer->SetActorLocation(NormPos - FVector(80, 0, 0));
+    TestPlayer->SetActorRotation(FRotator::ZeroRotator);
+    const bool bHit1 = ResolvePlayerBite(TestPlayer, NormPos - FVector(40, 0, 0), FVector::ForwardVector) && !Normal.bDead;
+    const bool bHit2 = ResolvePlayerBite(TestPlayer, NormPos - FVector(40, 0, 0), FVector::ForwardVector) && Normal.bDead;
+    const bool bTear1 = ResolvePlayerBite(TestPlayer, NormPos - FVector(40, 0, 0), FVector::ForwardVector) && Morsels.Num() == InitialMorsels + 1;
+    const bool bRivalAlerted = FirstGoal == EFirstMealGoal::ContestCatch && ReefFish[ScavengerIndex].bContesting;
+    const bool bEat1 = TryPlayerSwallow(TestPlayer) && Morsels.Num() == InitialMorsels;
+    const bool bTear2 = ResolvePlayerBite(TestPlayer, NormPos - FVector(40, 0, 0), FVector::ForwardVector) && Morsels.Num() == InitialMorsels + 1;
+    const bool bEat2 = TryPlayerSwallow(TestPlayer) && Morsels.Num() == InitialMorsels;
+    const bool bFirstMealGutOk = FMath::IsNearlyEqual(TestPlayer->GetGut(), 0.54f, 0.01f);
+
+    // 6. Digestion -> Stage 2 growth (threshold 0.50 -> Stage 2, bite damage 23).
+    TestPlayer->AdvanceDigestion(15.f, false);
+    const bool bGrewToStage2 = TestPlayer->GetStage() == 2 && TestPlayer->GetBiteDamage() == 23
+        && TestPlayer->GetCurrentScale() > NurseryRules::StageScale(1);
+
+    // 7. Grow to Stage 3 (threshold 1.10 -> bite damage 29) & verify live Chromis whole-swallow.
+    TestPlayer->AddToGut(0.60f);
+    TestPlayer->AdvanceDigestion(20.f, false);
+    const bool bGrewToStage3 = TestPlayer->GetStage() == 3 && TestPlayer->GetBiteDamage() == 29;
+    FReefFish& LiveChromis = ReefFish[6];
+    const FVector LivePos = LiveChromis.Actor->GetActorLocation();
+    TestPlayer->SetActorLocation(LivePos - FVector(90, 0, 0));
+    TestPlayer->SetActorRotation(FRotator::ZeroRotator);
+    const bool bSwallowedLiveChromis = !LiveChromis.bDead && TryPlayerSwallow(TestPlayer) && LiveChromis.bRemoved;
+
+    // 8. Drive Den Guard to <= 60 HP -> guard retreats -> hold Den 6s -> leave (timer resets!) -> hold 12s -> Stage 4 win!
+    FReefFish& Guard = ReefFish[DenGuardIndex];
+    const FVector GuardPos = Guard.Actor->GetActorLocation();
+    TestPlayer->SetActorLocation(GuardPos - FVector(100, 0, 0));
+    TestPlayer->SetActorRotation(FRotator::ZeroRotator);
+    for (int32 Strike = 0; Strike < 4; ++Strike)
+        ResolvePlayerBite(TestPlayer, GuardPos - FVector(50, 0, 0), FVector::ForwardVector);
+    const bool bGuardRetreated = Guard.bGuardRetreated && IsDenGuardCleared();
+
+    TestPlayer->SetActorLocation(DenLocation);
+    AdvanceDen(6.0f, TestPlayer);
+    const bool bDenProgressed = DenHoldTime >= 5.9f && !bRoundWon;
+    TestPlayer->SetActorLocation(DenLocation + FVector(500.0, 0.0, 0.0));
+    AdvanceDen(0.1f, TestPlayer);
+    const bool bDenResetOnLeave = FMath::IsNearlyZero(DenHoldTime);
+    TestPlayer->SetActorLocation(DenLocation);
+    AdvanceDen(12.1f, TestPlayer);
+    const bool bStage4Victory = bRoundWon && TestPlayer->GetStage() == 4;
+
+    // 9. Switch to Ocellaris clownfish -> eat plankton -> Stage 2 -> lay 3 eggs -> hatch 14s (Stage 3) -> feed 3 fry (Stage 4 win!).
+    SwitchPlayerSpecies(TestPlayer, EPlayerSpecies::Clownfish);
+    const bool bClownStart = TestPlayer->IsClownfish() && Morsels.Num() >= 6;
+    const FVector FirstPlankton = Morsels[0].Actor->GetActorLocation();
+    TestPlayer->SetActorLocation(FirstPlankton - FVector(60, 0, 0));
+    TestPlayer->SetActorRotation(FRotator::ZeroRotator);
+    const bool bClownAtePlankton = TryPlayerSwallow(TestPlayer) && TestPlayer->GetGut() > 0.1f;
+
+    // Digest to Stage 2 (threshold 0.75).
+    TestPlayer->AdvanceDigestion(5.f, false);
+    TestPlayer->AddToGut(0.60f);
+    TestPlayer->AdvanceDigestion(10.f, false);
+    const bool bClownStage2 = TestPlayer->GetStage() == 2;
+
+    // Lay eggs at primary nest -> hatch 14s -> Stage 3 fry -> collect 3 provisions & feed 3 fry -> Stage 4 win!
+    TestPlayer->SetActorLocation(PrimaryNestLocation);
+    const bool bClownShelter = IsPlayerInShelter(PrimaryNestLocation);
+    const bool bLaidEggs = TryTendNest(TestPlayer) && NestState == ENestState::Eggs && BroodActors.Num() == 3;
+    AdvanceBrood(14.5f, TestPlayer);
+    const bool bHatchedFry = NestState == ENestState::Fry && TestPlayer->GetStage() == 3 && BroodActors.Num() == 3;
+
+    for (int32 Feed = 0; Feed < 3; ++Feed)
+    {
+        SpawnMorsel(PrimaryNestLocation + FVector(45, 0, 0), EFoodKind::Plankton);
+        TestPlayer->SetActorLocation(PrimaryNestLocation);
+        TestPlayer->SetActorRotation(FRotator::ZeroRotator);
+        TryPlayerSwallow(TestPlayer);
+        TestPlayer->AdvanceDigestion(4.f, false);
+        TryTendNest(TestPlayer);
+    }
+    const bool bClownWin = bRoundWon && NestState == ENestState::Complete && BroodFed == 3 && TestPlayer->GetStage() == 4;
+
+    // 10. Timed mode (10:00), Marine Snow, and Title/Pause session flow verification.
+    SetDiveMode(TestPlayer, ENurseryDiveMode::Timed);
+    const bool bTimedStarted = DiveMode == ENurseryDiveMode::Timed && FMath::IsNearlyEqual(TimedRemaining, 600.f, 0.1f);
+    AdvanceTimedClock(5.f, TestPlayer);
+    const bool bTimedTicks = TimedRemaining < 596.f && !bRoundWon && !bRoundLost;
+    TestPlayer->PromoteToStage(4);
+    AdvanceTimedClock(0.1f, TestPlayer);
+    const bool bTimedWinScore = bRoundWon && GetTimedScore(TestPlayer) == 100;
+    const bool bSnowOk = MarineSnowMesh.IsValid() && SnowOffsets.Num() == 160;
+
+    const bool bStartedAtTitle = SessionState == ENurserySessionState::Title;
+    StartDive(TestPlayer);
+    const bool bEnteredPlaying = SessionState == ENurserySessionState::Playing;
+    TogglePauseState();
+    const bool bEnteredPaused = SessionState == ENurserySessionState::Paused;
+    ReturnToTitle(TestPlayer);
+    const bool bSessionFlowOk = bStartedAtTitle && bEnteredPlaying && bEnteredPaused
+        && SessionState == ENurserySessionState::Title;
+
+    // 11. SaveGame round-trip verification on a temporary smoke slot.
+    bool bSaveOk = false;
+    if (UNurserySaveGame* SaveObj = Cast<UNurserySaveGame>(UGameplayStatics::CreateSaveGameObject(UNurserySaveGame::StaticClass())))
+    {
+        SaveObj->BestTimedScore = 100;
+        SaveObj->bCoralHindCleared = true;
+        SaveObj->bClownfishCleared = true;
+        if (UGameplayStatics::SaveGameToSlot(SaveObj, TEXT("NurserySmokeSlot"), 0))
+        {
+            if (const UNurserySaveGame* Loaded = Cast<UNurserySaveGame>(UGameplayStatics::LoadGameFromSlot(TEXT("NurserySmokeSlot"), 0)))
+                bSaveOk = Loaded->BestTimedScore == 100 && Loaded->bCoralHindCleared && Loaded->bClownfishCleared;
+            UGameplayStatics::DeleteGameInSlot(TEXT("NurserySmokeSlot"), 0);
+        }
+    }
+
+    const bool bReady = bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees
+        && bOpenWaterMiss && bRockBlocksSight && bKilledJuvenile && bSwallowedJuvenile
+        && bHit1 && bHit2 && bTear1 && bRivalAlerted && bEat1 && bTear2 && bEat2
+        && bFirstMealGutOk && bGrewToStage2 && bGrewToStage3 && bSwallowedLiveChromis
+        && bGuardRetreated && bDenProgressed && bDenResetOnLeave && bStage4Victory
+        && bClownStart && bClownAtePlankton && bClownStage2 && bClownShelter
+        && bLaidEggs && bHatchedFry && bClownWin
+        && bTimedStarted && bTimedTicks && bTimedWinScore && bSnowOk && bSessionFlowOk && bSaveOk;
+
+    UE_LOG(LogTemp, Display,
+        TEXT("NURSERY_WORLD_%s (fish=%d, hind1to4=%d, clown1to4=%d, timed=%d, snow=%d, menu=%d, save=%d)"),
+        bReady ? TEXT("READY") : TEXT("INCOMPLETE"),
+        ReefFish.Num(),
+        bSchoolMoves && bSchoolFlees && bOpenWaterMiss && bRockBlocksSight
+            && bKilledJuvenile && bSwallowedJuvenile && bHit1 && bHit2 && bTear1 && bRivalAlerted && bEat1 && bTear2 && bEat2
+            && bFirstMealGutOk && bGrewToStage2 && bGrewToStage3 && bSwallowedLiveChromis
+            && bGuardRetreated && bDenProgressed && bDenResetOnLeave && bStage4Victory,
+        bClownStart && bClownAtePlankton && bClownStage2 && bClownShelter && bLaidEggs && bHatchedFry && bClownWin,
+        bTimedStarted && bTimedTicks && bTimedWinScore,
+        bSnowOk, bSessionFlowOk, bSaveOk);
+
+    FPlatformMisc::RequestExitWithStatus(false, bReady ? 0 : 1);
 }
