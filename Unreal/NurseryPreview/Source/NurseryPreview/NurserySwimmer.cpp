@@ -1,4 +1,5 @@
 #include "NurserySwimmer.h"
+#include "NurseryAudio.h"
 #include "NurseryPreviewMode.h"
 
 #include "Camera/CameraComponent.h"
@@ -47,6 +48,7 @@ bool ANurserySwimmer::ExecuteAbility()
     AbilityDirection = FRotator(Pitch, GetActorRotation().Yaw, 0.f).Vector();
     AbilityTime = bDart ? DartDuration : AmbushDuration;
     AbilityCooldownRemaining = GetAbilityCooldownDuration();
+    NurseryAudio::PlayAbilityCue(GetWorld(), !bDart);
     return true;
 }
 

@@ -281,7 +281,16 @@ void ANurseryHUD::DrawBottomCenterCluster(const ANurserySwimmer* Player,
     // 6. Square [E] Ability Icon Box tucked cleanly to the right shoulder of the center dome!
     UTexture2D* SkillIcon = Player->IsClownfish() ? DartIconTexture.Get() : LungeIconTexture.Get();
     const FLinearColor SkillRim = Player->IsClownfish() ? FgPalette::AquaAccent : FgPalette::GoldAccent;
-    DrawIconBox(Cx + 76.f, BaseY - 64.f, 44.f, SkillIcon, TEXT("E"), SkillRim, 0.f, false, SmallFont);
+    const float CooldownFrac = Player->GetAbilityCooldownRemaining() / FMath::Max(0.1f, Player->GetAbilityCooldownDuration());
+    const bool bAbilityActive = Player->IsAbilityActive();
+    DrawIconBox(Cx + 76.f, BaseY - 64.f, 44.f, SkillIcon, TEXT("E"), SkillRim, CooldownFrac, bAbilityActive, SmallFont);
+    if (Player->GetAbilityCooldownRemaining() > 0.05f && !bAbilityActive)
+    {
+        const FString CdStr = FString::Printf(TEXT("%.1f"), Player->GetAbilityCooldownRemaining());
+        float CdW = 0.f, CdH = 0.f;
+        GetTextSize(CdStr, CdW, CdH, SmallFont, 1.0f);
+        DrawBoldText(CdStr, Cx + 76.f + (44.f - CdW) * 0.5f, BaseY - 49.f, FgPalette::TextWhite, SmallFont, 1.0f, true);
+    }
 
     // 7. Bottom Crisp Horizontal Exp / Evolution Bar spanning the entire cluster base.
     const float ExpX = Cx - 74.f - WingW;
@@ -513,7 +522,7 @@ void ANurseryHUD::DrawHUD()
     const float HealthFrac = Player->GetHealth() / FMath::Max(1.f, Player->GetMaxHealth());
     const bool bLowHealth = HealthFrac < 0.35f && !Mode->IsRoundWon();
     const bool bPredatorAlert = !Mode->IsRoundWon()
-        && (Mode->IsRivalContesting() || (Player->IsClownfish() && Mode->IsNestUnderThreat()));
+        && (Mode->IsPlayerThreatened() || Mode->IsRivalContesting() || (Player->IsClownfish() && Mode->IsNestUnderThreat()));
     const float HurtAlpha = Player->GetOuchTime() > 0.f
         ? FMath::Clamp(Player->GetOuchTime() / 0.48f, 0.f, 1.f) * 0.42f
         : 0.f;
@@ -690,6 +699,13 @@ void ANurseryHUD::DrawHUD()
         float Tw = 0.f, Th = 0.f;
         GetTextSize(Warn, Tw, Th, MediumFont, 1.05f);
         DrawBoldText(Warn, (Canvas->SizeX - Tw) * 0.5f, 44.f, FgPalette::HealthRed, MediumFont, 1.05f, true);
+    }
+    else if (Mode->IsPlayerThreatened() && !Mode->IsRoundWon())
+    {
+        const FString Warn = TEXT("! PREDATOR STALKING — USE [E] OR EVADE");
+        float Tw = 0.f, Th = 0.f;
+        GetTextSize(Warn, Tw, Th, SmallFont, 1.02f);
+        DrawBoldText(Warn, (Canvas->SizeX - Tw) * 0.5f, 44.f, FgPalette::GoldAccent, SmallFont, 1.02f, true);
     }
 
     // 9. Bite Teeth Crosshair, Suction Ring & Floating Damage Numbers.
