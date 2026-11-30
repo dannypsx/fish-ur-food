@@ -789,6 +789,8 @@ void ANurseryPreviewMode::ClearBrood()
 
 void ANurseryPreviewMode::SpawnBloodPlume(const FVector& Location)
 {
+    BloodScentOrigin = Location;
+    BloodScentTime = 4.f;
     UStaticMesh* Sphere = FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
     for (int32 Count = 0; Count < 4; ++Count)
     {
@@ -1992,6 +1994,7 @@ void ANurseryPreviewMode::PopulateCreatures()
     NestExposure = 0.f;
     ForageTimer = 5.f;
     SchoolAlarmTime = 0.f;
+    BloodScentTime = 0.f;
     PreyRefillTimer = 8.f;
     bNestUnderThreat = false;
     bRoundWon = false;
@@ -2070,6 +2073,7 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
 
     const float Dt = FMath::Min(.05f, DeltaSeconds);
     SchoolAlarmTime = FMath::Max(0.f, SchoolAlarmTime - Dt);
+    BloodScentTime = FMath::Max(0.f, BloodScentTime - Dt);
 
     ANurserySwimmer* Player = nullptr;
     if (const APlayerController* Controller = GetWorld()->GetFirstPlayerController())
@@ -2169,55 +2173,6 @@ void ANurseryPreviewMode::RefillPreyIfLow(float DeltaSeconds)
     }
 }
 
-void ANurseryPreviewMode::AdvanceDenGuard(FReefFish& Guard, float DeltaSeconds, ANurserySwimmer* Player)
-{
-    AStaticMeshActor* Actor = Guard.Actor.Get();
-    if (!Actor)
-        return;
-
-    const FSpeciesProfile& Profile = NurseryRules::GetProfile(Guard.Species);
-    const FVector Position = Actor->GetActorLocation();
-    Guard.AttackCooldown = FMath::Max(0.f, Guard.AttackCooldown - DeltaSeconds);
-    Guard.PursuitMemory = FMath::Max(0.f, Guard.PursuitMemory - DeltaSeconds);
-
-    FVector TargetPos = DenLocation + FVector(
-        180.0 * FMath::Sin(GetWorld()->GetTimeSeconds() * 0.35 + Guard.Phase),
-        160.0 * FMath::Cos(GetWorld()->GetTimeSeconds() * 0.30 + Guard.Phase),
-        30.0 * FMath::Sin(GetWorld()->GetTimeSeconds() * 0.5));
-    float Speed = Profile.SwimSpeedCm;
-
-    if (Guard.bGuardRetreated)
-    {
-        // Retreat away from the den toward deep outer reef.
-        TargetPos = FVector(3100.0, 900.0, -520.0);
-        Speed = Profile.FleeSpeedCm;
-    }
-    else if (Player && FVector::DistSquared(Player->GetActorLocation(), DenLocation) < FMath::Square(620.0)
-        && !BlocksSight(Position, Player->GetActorLocation()))
-    {
-        TargetPos = Player->GetActorLocation();
-        Guard.LastSeenPlayerPosition = TargetPos;
-        Guard.PursuitMemory = 0.85f;
-        Speed = Profile.ChaseSpeedCm;
-        if (Guard.AttackCooldown <= 0.f && FVector::DistSquared(Position, TargetPos) < FMath::Square(155.0))
-        {
-            Player->ApplyPredatorDamage(Profile.DamageToPlayer);
-            Guard.AttackCooldown = 1.6f;
-        }
-    }
-
-    else if (Player && Guard.PursuitMemory > 0.f
-        && FVector::DistSquared(Player->GetActorLocation(), DenLocation) < FMath::Square(620.0)
-        && FVector::DistSquared(Position, Guard.LastSeenPlayerPosition) > FMath::Square(80.0))
-    {
-        TargetPos = Guard.LastSeenPlayerPosition;
-        Speed = Profile.ChaseSpeedCm;
-    }
-
-    MoveReefFish(Guard, (TargetPos - Position).GetSafeNormal(), Speed,
-        DeltaSeconds, 4.f, 20.f, 75.0, -95.0, 5.f);
-}
-
 void ANurseryPreviewMode::AdvanceDen(float DeltaSeconds, ANurserySwimmer* Player)
 {
     if (!Player || Player->IsClownfish() || bRoundWon || Player->GetStage() != 3)
@@ -2303,88 +2258,6 @@ void ANurseryPreviewMode::AdvancePopups(float DeltaSeconds)
         if (DamagePopups[Index].TimeRemaining <= 0.f)
             DamagePopups.RemoveAtSwap(Index);
     }
-}
-
-void ANurseryPreviewMode::AdvanceScavenger(FReefFish& Rival, float DeltaSeconds, ANurserySwimmer* Player)
-{
-    AStaticMeshActor* Actor = Rival.Actor.Get();
-    if (!Actor)
-        return;
-
-    const FSpeciesProfile& Profile = NurseryRules::GetProfile(Rival.Species);
-    const FVector Position = Actor->GetActorLocation();
-    Rival.AttackCooldown = FMath::Max(0.f, Rival.AttackCooldown - DeltaSeconds);
-    Rival.PursuitMemory = FMath::Max(0.f, Rival.PursuitMemory - DeltaSeconds);
-
-    FVector TargetPos = Rival.Home + FVector(
-        260.0 * FMath::Sin(GetWorld()->GetTimeSeconds() * 0.25),
-        240.0 * FMath::Cos(GetWorld()->GetTimeSeconds() * 0.21),
-        40.0 * FMath::Sin(GetWorld()->GetTimeSeconds() * 0.4));
-    float Speed = Profile.SwimSpeedCm;
-
-    const bool bHasCatch = ReefFish.IsValidIndex(FirstCatchIndex)
-        && !ReefFish[FirstCatchIndex].bRemoved && ReefFish[FirstCatchIndex].Actor.IsValid();
-
-    if (Player && Player->IsClownfish())
-    {
-        const FVector PlayerPos = Player->GetActorLocation();
-        const bool bSheltered = IsPlayerInShelter(PlayerPos);
-        const bool bPlayerExposed = !bSheltered
-            && FVector::DistSquared(Position, PlayerPos) < FMath::Square(680.0)
-            && !BlocksSight(Position, PlayerPos);
-        if (bPlayerExposed)
-        {
-            Speed = Profile.ChaseSpeedCm;
-            TargetPos = PlayerPos;
-            Rival.LastSeenPlayerPosition = PlayerPos;
-            Rival.PursuitMemory = 0.85f;
-            if (Rival.AttackCooldown <= 0.f && FVector::DistSquared(Position, TargetPos) < FMath::Square(140.0))
-            {
-                Player->ApplyPredatorDamage(Profile.DamageToPlayer);
-                Rival.AttackCooldown = 1.6f;
-            }
-        }
-        else if (!bSheltered && Rival.PursuitMemory > 0.f
-            && FVector::DistSquared(Position, Rival.LastSeenPlayerPosition) > FMath::Square(80.0))
-        {
-            TargetPos = Rival.LastSeenPlayerPosition;
-            Speed = Profile.ChaseSpeedCm;
-        }
-        else if (bSheltered)
-        {
-            Rival.PursuitMemory = 0.f;
-        }
-    }
-    else if (Rival.bContesting)
-    {
-        Speed = Profile.ChaseSpeedCm;
-        const bool bSeePlayer = Player && !BlocksSight(Position, Player->GetActorLocation());
-        if (bSeePlayer && FVector::DistSquared(Position, Player->GetActorLocation()) < FMath::Square(750.0))
-        {
-            TargetPos = Player->GetActorLocation();
-            if (Rival.AttackCooldown <= 0.f && FVector::DistSquared(Position, TargetPos) < FMath::Square(150.0))
-            {
-                Player->ApplyPredatorDamage(Profile.DamageToPlayer);
-                Rival.AttackCooldown = 1.6f;
-            }
-        }
-        else if (bHasCatch)
-        {
-            TargetPos = ReefFish[FirstCatchIndex].Actor->GetActorLocation();
-            if (Rival.AttackCooldown <= 0.f && FVector::DistSquared(Position, TargetPos) < FMath::Square(140.0)
-                && !BlocksSight(Position, TargetPos))
-            {
-                --ReefFish[FirstCatchIndex].Portions;
-                Rival.AttackCooldown = 2.0f;
-                if (ReefFish[FirstCatchIndex].Portions <= 0)
-                    RemoveFish(FirstCatchIndex);
-            }
-        }
-    }
-
-    const float TurnRate = Speed == Profile.ChaseSpeedCm ? 5.f : 2.5f;
-    MoveReefFish(Rival, (TargetPos - Position).GetSafeNormal(), Speed,
-        DeltaSeconds, TurnRate, 20.f, 75.0, -95.0, 5.f);
 }
 
 void ANurseryPreviewMode::MoveReefFish(FReefFish& Fish, const FVector& DesiredHeading, float Speed,
@@ -2763,7 +2636,8 @@ void ANurseryPreviewMode::RunSmokeTest()
     UE_LOG(LogTemp, Display, TEXT("NURSERY_REEF_AI (ignoredClownfish=%d, turnedAway=%d, resumedSchooling=%d)"),
         bIgnoredClownfish, bTurnedAway, bResumedSchooling);
 
-    const bool bReady = bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
+    const bool bPredatorAI = RunPredatorSmokeTest(TestPlayer);
+    const bool bReady = bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
         && bOpenWaterMiss && bRockBlocksSight && bKilledJuvenile && bSwallowedJuvenile
         && bHit1 && bHit2 && bTear1 && bRivalAlerted && bEat1 && bTear2 && bEat2
         && bFirstMealGutOk && bGrewToStage2 && bGrewToStage3 && bSwallowedLiveChromis

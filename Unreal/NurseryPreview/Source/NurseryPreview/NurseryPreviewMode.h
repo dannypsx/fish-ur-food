@@ -208,6 +208,8 @@ private:
 
     void AdvanceSchool(float DeltaSeconds, ANurserySwimmer* Player);
     void AdvanceScavenger(FReefFish& Rival, float DeltaSeconds, ANurserySwimmer* Player);
+    bool AdvancePredatorHunt(FReefFish& Predator, float DeltaSeconds, ANurserySwimmer* Player,
+        double DetectionRange, FVector& Target, float& Speed);
     void MoveReefFish(FReefFish& Fish, const FVector& DesiredHeading, float Speed,
         float DeltaSeconds, float TurnRate, float Radius, double FloorClearance, double Ceiling, float RecoilDecay);
     void AdvanceDenGuard(FReefFish& Guard, float DeltaSeconds, ANurserySwimmer* Player);
@@ -227,6 +229,7 @@ private:
     void LoadProgress();
     void SaveProgress();
     void RunSmokeTest();
+    bool RunPredatorSmokeTest(ANurserySwimmer* Player);
 
     TArray<FReefFish> ReefFish;
     TArray<FEdibleMorsel> Morsels;
@@ -259,6 +262,8 @@ private:
     FVector ActiveNestLocation = FVector::ZeroVector;
     FVector SchoolAlarmOrigin = FVector::ZeroVector;
     float SchoolAlarmTime = 0.f;
+    FVector BloodScentOrigin = FVector::ZeroVector;
+    float BloodScentTime = 0.f;
     float DenHoldTime = 0.f;
     float TimedRemaining = NurseryRules::TimedRoundDurationSeconds;
     float EggTime = 0.f;
