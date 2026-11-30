@@ -4,6 +4,7 @@
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "GameFramework/PlayerController.h"
+#include "NurseryAudio.h"
 #include "NurseryPreviewMode.h"
 
 namespace HUDPalette
@@ -158,6 +159,40 @@ void ANurseryHUD::DrawRing(const FVector2D& Centre, float Radius, float Thicknes
         const FVector2D P0(Centre.X + FMath::Cos(A0) * Radius, Centre.Y + FMath::Sin(A0) * Radius);
         const FVector2D P1(Centre.X + FMath::Cos(A1) * Radius, Centre.Y + FMath::Sin(A1) * Radius);
         Canvas->K2_DrawLine(P0, P1, Thickness, Color);
+    }
+}
+
+void ANurseryHUD::DrawAbilitySlot(float X, float Y, const FString& AbilityName, const FLinearColor& Accent,
+    float CooldownFrac, bool bActive, UFont* SmallFont)
+{
+    const float W = 176.f;
+    const float H = 58.f;
+    const float ReadyFrac = 1.f - FMath::Clamp(CooldownFrac, 0.f, 1.f);
+    const bool bReady = ReadyFrac >= 0.999f;
+    const FLinearColor BorderColor = bActive ? HUDPalette::GoldGlow
+        : (bReady ? Accent : HUDPalette::AquaSoft);
+    const FLinearColor FillColor = bActive
+        ? FLinearColor(0.18f, 0.12f, 0.03f, 0.90f)
+        : HUDPalette::DeepGlass;
+
+    DrawGlassPanel(X, Y, W, H, FillColor, BorderColor, true);
+    DrawKeycap(X + 10.f, Y + 10.f, TEXT("E"), SmallFont);
+    DrawShadowText(AbilityName, X + 42.f, Y + 12.f,
+        bReady || bActive ? HUDPalette::TextBright : HUDPalette::TextMuted, SmallFont, 0.88f);
+
+    const FString StatusText = bActive ? TEXT("ACTIVE")
+        : (bReady ? TEXT("READY") : FString::Printf(TEXT("RECHARGING %.0f%%"), ReadyFrac * 100.f));
+    DrawShadowText(StatusText, X + 42.f, Y + 29.f,
+        bActive ? HUDPalette::GoldGlow : (bReady ? Accent : HUDPalette::TextMuted), SmallFont, 0.78f);
+
+    // Bottom charge / cooldown bar.
+    const float BarX = X + 10.f;
+    const float BarY = Y + H - 10.f;
+    const float BarW = W - 20.f;
+    DrawRect(FLinearColor(0.008f, 0.022f, 0.038f, 0.88f), BarX, BarY, BarW, 4.f);
+    if (ReadyFrac > 0.f)
+    {
+        DrawRect(bActive ? HUDPalette::GoldGlow : Accent, BarX, BarY, BarW * ReadyFrac, 4.f);
     }
 }
 
@@ -375,6 +410,9 @@ void ANurseryHUD::DrawHUD()
     UFont* MediumFont = GEngine ? GEngine->GetMediumFont() : SmallFont;
     UFont* LargeFont = GEngine ? GEngine->GetLargeFont() : MediumFont;
 
+    const float DepthM = FMath::Max(0.f, (100.f - Player->GetActorLocation().Z) * 0.01f);
+    NurseryAudio::UpdateUnderwaterAmbience(GetWorld(), DepthM, Mode->GetSessionState() != ENurserySessionState::Playing);
+
     // 1. Title Hub Screen.
     if (Mode->GetSessionState() == ENurserySessionState::Title)
     {
@@ -382,16 +420,33 @@ void ANurseryHUD::DrawHUD()
         return;
     }
 
-    // 2. Crimson edge hurt vignette on predator bite.
-    if (Player->GetOuchTime() > 0.f)
+    // 2. Crimson edge hurt vignette on predator bite + low-vitality / threat perimeter pulse.
+    const float HealthFrac = Player->GetHealth() / FMath::Max(1.f, Player->GetMaxHealth());
+    const bool bLowHealth = HealthFrac < 0.35f && !Mode->IsRoundWon();
+    const bool bPredatorAlert = !Mode->IsRoundWon()
+        && (Mode->IsRivalContesting() || (Player->IsClownfish() && Mode->IsNestUnderThreat()));
+    const float HurtAlpha = Player->GetOuchTime() > 0.f
+        ? FMath::Clamp(Player->GetOuchTime() / 0.48f, 0.f, 1.f) * 0.40f
+        : 0.f;
+    const float TimeSec = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+    const float PulseWave = 0.5f + 0.5f * FMath::Sin(TimeSec * (bLowHealth ? 5.2f : 3.4f));
+    const float DangerAlpha = bLowHealth ? (0.10f + 0.14f * PulseWave)
+        : (bPredatorAlert ? (0.05f + 0.08f * PulseWave) : 0.f);
+    const float EdgeAlpha = FMath::Max(HurtAlpha, DangerAlpha);
+    if (EdgeAlpha > 0.01f)
     {
-        const float Alpha = FMath::Clamp(Player->GetOuchTime() / 0.48f, 0.f, 1.f) * 0.38f;
-        const FLinearColor HurtColor(0.88f, 0.10f, 0.12f, Alpha);
-        const float Edge = 28.f;
-        DrawRect(HurtColor, 0.f, 0.f, Canvas->SizeX, Edge);
-        DrawRect(HurtColor, 0.f, Canvas->SizeY - Edge, Canvas->SizeX, Edge);
-        DrawRect(HurtColor, 0.f, Edge, Edge, Canvas->SizeY - Edge * 2.f);
-        DrawRect(HurtColor, Canvas->SizeX - Edge, Edge, Edge, Canvas->SizeY - Edge * 2.f);
+        const FLinearColor EdgeColor = (bLowHealth || HurtAlpha > 0.01f)
+            ? FLinearColor(0.88f, 0.10f, 0.12f, EdgeAlpha)
+            : FLinearColor(0.96f, 0.48f, 0.12f, EdgeAlpha);
+        const float Edge = bLowHealth || HurtAlpha > 0.01f ? 28.f : 20.f;
+        DrawRect(EdgeColor, 0.f, 0.f, Canvas->SizeX, Edge);
+        DrawRect(EdgeColor, 0.f, Canvas->SizeY - Edge, Canvas->SizeX, Edge);
+        DrawRect(EdgeColor, 0.f, Edge, Edge, Canvas->SizeY - Edge * 2.f);
+        DrawRect(EdgeColor, Canvas->SizeX - Edge, Edge, Edge, Canvas->SizeY - Edge * 2.f);
+    }
+    if (bLowHealth && Mode->GetSessionState() == ENurserySessionState::Playing)
+    {
+        NurseryAudio::PlayDangerPulse(GetWorld());
     }
 
     const int32 Stage = Player->GetStage();
@@ -399,7 +454,6 @@ void ANurseryHUD::DrawHUD()
 
     // 3. Top-Center Subnautica-style Depth & Biome Ribbon.
     {
-        const float DepthM = FMath::Max(0.f, (100.f - Player->GetActorLocation().Z) * 0.01f);
         const TCHAR* BiomeName = DepthM < 5.5f ? TEXT("SUNLIT SHALLOWS")
             : DepthM < 9.5f ? TEXT("TWILIGHT REEF WALL") : TEXT("ABYSSAL DROP-OFF");
         const FLinearColor BiomeColor = DepthM < 5.5f ? HUDPalette::AquaGlow
@@ -462,6 +516,11 @@ void ANurseryHUD::DrawHUD()
         DrawAAABar(BarX, BarY, BarW, BarH, GrowthFrac,
             HUDPalette::EvoCyan, TEXT("EVOLUTION"),
             Stage >= 4 ? TEXT("APEX") : FString::Printf(TEXT("%.0f%%"), FMath::Clamp(GrowthFrac, 0.f, 1.f) * 100.f), SmallFont);
+
+        // Species Active Ability [E] slot docked beside the Vitality Cluster.
+        const FString AbilityName = Player->IsClownfish() ? TEXT("REEF DART") : TEXT("AMBUSH LUNGE");
+        const FLinearColor AbilityAccent = Player->IsClownfish() ? HUDPalette::AquaGlow : HUDPalette::GoldGlow;
+        DrawAbilitySlot(ClusterX + ClusterW + 12.f, Canvas->SizeY - 80.f, AbilityName, AbilityAccent, 0.f, false, SmallFont);
     }
 
     // 5. Top-Right Ecosystem Quest Card.
@@ -631,6 +690,16 @@ void ANurseryHUD::DrawHUD()
         DrawDiamond(FVector2D(BannerX + 18.f, 81.f), 5.f, HUDPalette::AquaGlow, HUDPalette::TextBright);
         DrawShadowText(Banner, BannerX + 32.f, 71.f, HUDPalette::AquaGlow, MediumFont, 1.12f);
     }
+    else if (bLowHealth)
+    {
+        const FString Warning = TEXT("! LOW VITALITY  ·  EVADE PREDATORS OR EAT TO RECOVER");
+        float TextW = 0.f, TextH = 0.f;
+        GetTextSize(Warning, TextW, TextH, SmallFont, 0.96f);
+        const float PillW = TextW + 38.f;
+        const float BannerX = (Canvas->SizeX - PillW) * 0.5f;
+        DrawGlassPanel(BannerX, 54.f, PillW, 28.f, FLinearColor(0.32f, 0.05f, 0.06f, 0.88f), HUDPalette::CoralRed, false);
+        DrawShadowText(Warning, BannerX + 19.f, 60.f, FLinearColor(1.f, 0.78f, 0.72f, 1.f), SmallFont, 0.96f);
+    }
 
     // 9. First-meal / Plankton / Nest diamond pin marker.
     FVector GuideWorld = FVector::ZeroVector;
@@ -708,14 +777,15 @@ void ANurseryHUD::DrawHUD()
     {
         const float HelpX = 24.f;
         const float HelpY = 22.f;
-        DrawGlassPanel(HelpX, HelpY, 378.f, 174.f, HUDPalette::DeepGlass, HUDPalette::AquaGlow, true);
+        DrawGlassPanel(HelpX, HelpY, 392.f, 196.f, HUDPalette::DeepGlass, HUDPalette::AquaGlow, true);
         DrawShadowText(TEXT("CONTROLS  ([H] CLOSE)"), HelpX + 14.f, HelpY + 10.f, HUDPalette::GoldGlow, SmallFont, 1.0f);
         DrawShadowText(TEXT("W/S + Mouse/AD : Swim & steer  |  Shift : Sprint"), HelpX + 14.f, HelpY + 36.f, HUDPalette::TextBright, SmallFont, 0.92f);
         DrawShadowText(TEXT("Left Click     : Bite prey  |  Hold LMB : Grab & Hold"), HelpX + 14.f, HelpY + 58.f, HUDPalette::TextBright, SmallFont, 0.92f);
         DrawShadowText(TEXT("Right Click    : Swallow held / Suction eat"), HelpX + 14.f, HelpY + 80.f, HUDPalette::TextBright, SmallFont, 0.92f);
-        DrawShadowText(TEXT("Mouse Wheel    : Zoom camera in / out"), HelpX + 14.f, HelpY + 102.f, HUDPalette::TextBright, SmallFont, 0.92f);
-        DrawShadowText(TEXT("F / Tab / M    : Nest / Switch Fish / Cycle Mode"), HelpX + 14.f, HelpY + 124.f, HUDPalette::TextBright, SmallFont, 0.92f);
-        DrawShadowText(TEXT("P / R / F3     : Pause / Restart / FPS Telemetry"), HelpX + 14.f, HelpY + 146.f, HUDPalette::AquaGlow, SmallFont, 0.92f);
+        DrawShadowText(TEXT("E              : Species Ability (Lunge / Reef Dart)"), HelpX + 14.f, HelpY + 102.f, HUDPalette::GoldGlow, SmallFont, 0.92f);
+        DrawShadowText(TEXT("Mouse Wheel    : Zoom camera in / out"), HelpX + 14.f, HelpY + 124.f, HUDPalette::TextBright, SmallFont, 0.92f);
+        DrawShadowText(TEXT("F / Tab / M    : Nest / Switch Fish / Cycle Mode"), HelpX + 14.f, HelpY + 146.f, HUDPalette::TextBright, SmallFont, 0.92f);
+        DrawShadowText(TEXT("P / R / F3     : Pause / Restart / FPS Telemetry"), HelpX + 14.f, HelpY + 168.f, HUDPalette::AquaGlow, SmallFont, 0.92f);
     }
 
     // 14. Live FPS / Frame-Time Telemetry Pill ([F3]).
@@ -723,7 +793,6 @@ void ANurseryHUD::DrawHUD()
     {
         const float FrameMs = FMath::Max(0.1f, Mode->GetSmoothedFrameMs());
         const float Fps = 1000.f / FrameMs;
-        const float DepthM = FMath::Max(0.f, (100.f - Player->GetActorLocation().Z) * 0.01f);
         const FString PerfText = FString::Printf(
             TEXT("FPS %.0f  ·  %.1f ms (max %.1f)  ·  Fish %d  ·  %.1fm"),
             Fps, FrameMs, Mode->GetWorstFrameMs(), Mode->GetLivingFishCount(), DepthM);

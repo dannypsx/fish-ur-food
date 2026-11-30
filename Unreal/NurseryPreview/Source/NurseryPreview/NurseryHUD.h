@@ -27,6 +27,8 @@ private:
         const FLinearColor& FillColor, const FString& Tag, const FString& ValueText, UFont* Font);
     void DrawBiteTeeth(const FVector2D& Centre, float Spread, const FLinearColor& Color, float Impact);
     void DrawRing(const FVector2D& Centre, float Radius, float Thickness, const FLinearColor& Color);
+    void DrawAbilitySlot(float X, float Y, const FString& AbilityName, const FLinearColor& Accent,
+        float CooldownFrac, bool bActive, UFont* SmallFont);
 
     void DrawTitleHub(const ANurserySwimmer* Player, const ANurseryPreviewMode* Mode,
         UFont* SmallFont, UFont* MediumFont, UFont* LargeFont);
