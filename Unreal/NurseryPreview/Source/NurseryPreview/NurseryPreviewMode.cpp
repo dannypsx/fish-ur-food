@@ -2027,7 +2027,7 @@ void ANurseryPreviewMode::BeginPlay()
 
     World->SpawnActor<ASkyAtmosphere>();
     ADirectionalLight* Sun = World->SpawnActor<ADirectionalLight>(FVector::ZeroVector, FRotator(-46, -32, 0));
-    auto* SunLight = Sun->GetComponent();
+    auto* SunLight = CastChecked<UDirectionalLightComponent>(Sun->GetLightComponent());
     SunLight->SetMobility(EComponentMobility::Movable);
     SunLight->SetIntensity(10.5f);
     SunLight->SetLightColor(FLinearColor(1.f, .91f, .78f));
