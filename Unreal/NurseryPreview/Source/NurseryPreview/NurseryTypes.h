@@ -98,6 +98,7 @@ struct FReefFish
     bool bContesting = false;
     bool bDenGuard = false;
     bool bGuardRetreated = false;
+    bool bHeldByPlayer = false;
 };
 
 struct FBloodPlume

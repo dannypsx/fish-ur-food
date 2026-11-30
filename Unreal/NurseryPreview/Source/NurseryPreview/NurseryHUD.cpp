@@ -6,37 +6,63 @@
 #include "GameFramework/PlayerController.h"
 #include "NurseryPreviewMode.h"
 
-void ANurseryHUD::DrawBiteTeeth(const FVector2D& Centre, float Spread, const FLinearColor& Color)
+void ANurseryHUD::DrawRing(const FVector2D& Centre, float Radius, float Thickness, const FLinearColor& Color)
+{
+    if (!Canvas || Color.A <= 0.01f || Radius <= 1.f)
+        return;
+
+    constexpr int32 Segments = 24;
+    for (int32 i = 0; i < Segments; ++i)
+    {
+        const float A0 = (i * UE_TWO_PI) / Segments;
+        const float A1 = ((i + 1) * UE_TWO_PI) / Segments;
+        const FVector2D P0(Centre.X + FMath::Cos(A0) * Radius, Centre.Y + FMath::Sin(A0) * Radius);
+        const FVector2D P1(Centre.X + FMath::Cos(A1) * Radius, Centre.Y + FMath::Sin(A1) * Radius);
+        Canvas->K2_DrawLine(P0, P1, Thickness, Color);
+    }
+}
+
+void ANurseryHUD::DrawBiteTeeth(const FVector2D& Centre, float Spread, const FLinearColor& Color, float Impact)
 {
     if (!Canvas || Color.A <= 0.01f)
         return;
 
-    const FLinearColor OutlineColor(0.018f, 0.069f, 0.08f, Color.A * 0.82f);
+    // Micro-shake on bite impact for tactile Feed and Grow crunch!
+    const float Time = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+    const FVector2D Shake = Impact > 0.15f
+        ? FVector2D(FMath::Sin(Time * 95.f) * Impact * 4.5f, FMath::Cos(Time * 112.f) * Impact * 3.8f)
+        : FVector2D::ZeroVector;
+    const FVector2D Origin = Centre + Shake;
 
+    const FLinearColor OutlineColor(0.014f, 0.055f, 0.070f, Color.A * 0.90f);
+    const float ScaleBoost = 1.f + Impact * 0.22f;
+
+    // Curved predator jaw arc: 6 sharp teeth per row with prominent outer canines.
     for (int32 Side = -1; Side <= 1; Side += 2)
     {
-        for (int32 Index = -2; Index <= 2; ++Index)
+        for (int32 Slot = 0; Slot < 6; ++Slot)
         {
-            const float X = Centre.X + Index * 10.f + (Side > 0 ? 3.f : 0.f);
-            const float Y = Centre.Y + Side * (Spread + 5.f - FMath::Abs(static_cast<float>(Index)) * 1.6f);
-            const float Length = (FMath::Abs(Index) == 2) ? 13.f : 10.f;
-            const float HalfW = 4.6f;
+            const float T = (Slot - 2.5f); // -2.5 .. +2.5
+            const float AbsT = FMath::Abs(T);
+            const float X = Origin.X + T * 10.5f * ScaleBoost + (Side > 0 ? 1.8f : 0.f);
+            const float CurveY = AbsT * AbsT * 1.15f;
+            const float Y = Origin.Y + Side * (Spread + 6.5f - CurveY) * ScaleBoost;
+            const bool bCanine = (Slot == 1 || Slot == 4);
+            const float Length = (bCanine ? 16.5f : (AbsT > 2.f ? 11.5f : 10.5f)) * ScaleBoost;
+            const float HalfW = (bCanine ? 4.8f : 4.1f) * ScaleBoost;
 
-            // Upper row (Side = -1) points DOWN (+Y); lower row (Side = +1) points UP (-Y).
             const float BaseY = Y + Side * (Length * 0.5f);
             const float TipY = Y - Side * (Length * 0.5f);
 
-            // Dark teal outline triangle slightly larger behind each tooth.
             FCanvasTriangleItem Outline(
-                FVector2D(X - HalfW - 1.4f, BaseY + Side * 1.0f),
-                FVector2D(X + HalfW + 1.4f, BaseY + Side * 1.0f),
-                FVector2D(X, TipY - Side * 1.5f),
+                FVector2D(X - HalfW - 1.6f, BaseY + Side * 1.2f),
+                FVector2D(X + HalfW + 1.6f, BaseY + Side * 1.2f),
+                FVector2D(X, TipY - Side * 2.0f),
                 GWhiteTexture);
             Outline.SetColor(OutlineColor);
             Outline.BlendMode = SE_BLEND_Translucent;
             Canvas->DrawItem(Outline);
 
-            // Enamel tooth triangle (Pale on whiff, Amber on bite contact).
             FCanvasTriangleItem Tooth(
                 FVector2D(X - HalfW, BaseY),
                 FVector2D(X + HalfW, BaseY),
@@ -46,6 +72,15 @@ void ANurseryHUD::DrawBiteTeeth(const FVector2D& Centre, float Spread, const FLi
             Tooth.BlendMode = SE_BLEND_Translucent;
             Canvas->DrawItem(Tooth);
         }
+    }
+
+    // Expanding shockwave ring + corner bite sparks on contact!
+    if (Impact > 0.05f)
+    {
+        const float Expand = 1.f - Impact;
+        const float RingRadius = FMath::Lerp(16.f, 52.f, Expand);
+        DrawRing(Origin, RingRadius, 2.4f * Impact + 0.8f,
+            FLinearColor(1.f, 0.78f, 0.36f, Impact * 0.85f));
     }
 }
 
@@ -353,27 +388,56 @@ void ANurseryHUD::DrawHUD()
         }
     }
 
-    // Unity-matching bite teeth crosshair: appears ONLY during active bite at projected mouth position.
-    if (Player->IsBiteActive())
+    // High-impact Feed and Grow bite teeth crosshair (active bite OR clamping held prey).
+    if (Player->IsBiteActive() || Mode->IsHoldingPrey())
     {
         const float ScaleRatio = Player->GetCurrentScale() / NurseryRules::StageScale(1, PlayerSpecies);
         const FVector BiteWorld = Player->GetMouthLocation() + Player->GetAimDirection() * (12.f * ScaleRatio);
         const FVector Projected = Project(BiteWorld);
         if (Projected.Z > 0.f)
         {
+            const bool bHolding = Mode->IsHoldingPrey();
             const float Elapsed = Player->GetBiteElapsed();
             const float Windup = 0.14f;
-            const float Open = Elapsed < Windup
-                ? FMath::SmoothStep(0.f, 1.f, Elapsed / Windup)
-                : 1.f - FMath::SmoothStep(0.f, 1.f, (Elapsed - Windup) / 0.12f);
-            const float Fade = 1.f - FMath::SmoothStep(0.f, 1.f, (Elapsed - 0.27f) / 0.18f);
-            const bool bHit = Player->GetBitePunch() > 0.f;
+            const float Open = bHolding ? 0.25f
+                : (Elapsed < Windup
+                    ? FMath::SmoothStep(0.f, 1.f, Elapsed / Windup)
+                    : 1.f - FMath::SmoothStep(0.f, 1.f, (Elapsed - Windup) / 0.12f));
+            const float Fade = bHolding ? 0.92f
+                : (1.f - FMath::SmoothStep(0.f, 1.f, (Elapsed - 0.27f) / 0.18f));
+            const float Impact = Player->GetBitePunch();
+            const bool bHit = Impact > 0.f || bHolding;
             FLinearColor Enamel = bHit
-                ? FLinearColor(1.f, 0.73f, 0.46f, Fade)
-                : FLinearColor(0.93f, 0.97f, 0.98f, Fade * 0.68f);
-            const float Spread = FMath::Lerp(3.f, 18.f, Open);
-            DrawBiteTeeth(FVector2D(Projected.X, Projected.Y), Spread, Enamel);
+                ? FLinearColor(1.f, 0.78f, 0.42f, Fade)
+                : FLinearColor(0.93f, 0.97f, 0.98f, Fade * 0.72f);
+            const float Spread = FMath::Lerp(3.f, 20.f, Open);
+            DrawBiteTeeth(FVector2D(Projected.X, Projected.Y), Spread, Enamel, Impact);
         }
+    }
+
+    // Contracting cyan suction ring on RMB swallow/suction pulse.
+    if (Player->GetSuctionTime() > 0.f)
+    {
+        const FVector Projected = Project(Player->GetMouthLocation());
+        if (Projected.Z > 0.f)
+        {
+            const float T = FMath::Clamp(Player->GetSuctionTime() / 0.28f, 0.f, 1.f);
+            DrawRing(FVector2D(Projected.X, Projected.Y), FMath::Lerp(10.f, 44.f, T), 2.0f,
+                FLinearColor(0.45f, 0.96f, 0.88f, T * 0.75f));
+        }
+    }
+
+    // Holding prey status bar at bottom-center.
+    if (Mode->IsHoldingPrey() && !Mode->IsRoundWon())
+    {
+        const FString HoldText = FString::Printf(TEXT("HOLDING %s  —  [RMB] SWALLOW  |  RELEASE [LMB] TO DROP"),
+            *Mode->GetHeldPreyName().ToUpper());
+        float TextW = 0.f, TextH = 0.f;
+        GetTextSize(HoldText, TextW, TextH, SmallFont, 1.0f);
+        const float HoldX = (Canvas->SizeX - TextW) * 0.5f;
+        const float HoldY = Canvas->SizeY - 108.f;
+        DrawRect(FLinearColor(0.24f, 0.14f, 0.04f, 0.86f), HoldX - 14.f, HoldY - 5.f, TextW + 28.f, TextH + 10.f);
+        DrawText(HoldText, FLinearColor(1.f, 0.84f, 0.46f, 1.f), HoldX, HoldY, SmallFont, 1.0f);
     }
 
     // World-projected damage numbers on living fish hits only.

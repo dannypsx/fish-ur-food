@@ -12,6 +12,9 @@ class UStaticMeshComponent;
 class USpringArmComponent;
 class AStaticMeshActor;
 class UInstancedStaticMeshComponent;
+class UDirectionalLightComponent;
+class USkyLightComponent;
+class UExponentialHeightFogComponent;
 
 UCLASS()
 class NURSERYPREVIEW_API ANurserySwimmer : public APawn
@@ -34,10 +37,12 @@ public:
     float GetCurrentScale() const { return CurrentScale; }
     float GetGrowthBannerTime() const { return GrowthBannerTime; }
     bool IsSprinting() const { return bSprinting; }
+    bool IsHoldingBite() const { return bHoldingBite; }
     bool IsBiteActive() const { return BiteElapsed >= 0.f; }
     float GetBiteElapsed() const { return BiteElapsed; }
     float GetBiteOpening() const { return BiteOpening; }
     float GetBitePunch() const { return BitePunch; }
+    float GetSuctionTime() const { return SuctionTimer; }
     float GetOuchTime() const { return OuchTime; }
 
     FVector GetMouthLocation() const;
@@ -65,9 +70,11 @@ private:
     void Strafe(float Value);
     void Turn(float Value);
     void LookUp(float Value);
+    void ZoomCamera(float Value);
     void StartSprint();
     void StopSprint();
     void Bite();
+    void ReleaseBite();
     void Swallow();
     void TendNest();
     void SwitchSpecies();
@@ -90,6 +97,7 @@ private:
     EPlayerSpecies Species = EPlayerSpecies::CoralHind;
     FVector2D SwimInput = FVector2D::ZeroVector;
     bool bSprinting = false;
+    bool bHoldingBite = false;
     float Health = 100.f;
     float MaxHealth = 100.f;
     float Stamina = 100.f;
@@ -102,11 +110,14 @@ private:
     float BaseMeshYaw = 0.f;
     float SwimPace = 0.f;
     float SwimPhase = 0.f;
+    float TurnBend = 0.f;
+    float DesiredArmLength = 295.f;
     float BiteElapsed = -1.f;
     float BiteRecovery = 0.f;
     float BiteOpening = 0.f;
     bool bBiteResolved = false;
     float BitePunch = 0.f;
+    float SuctionTimer = 0.f;
     float OuchTime = 0.f;
     float GrowthBannerTime = 0.f;
     double NextSwallowTime = 0.0;
@@ -124,6 +135,9 @@ public:
     bool ResolvePlayerBite(ANurserySwimmer* Player, const FVector& Origin, const FVector& Aim);
     FMealPrompt QueryPlayerMeal(const ANurserySwimmer* Player) const;
     bool TryPlayerSwallow(ANurserySwimmer* Player);
+    void ReleaseHeldPrey(ANurserySwimmer* Player);
+    bool IsHoldingPrey() const { return HeldFishIndex != INDEX_NONE && ReefFish.IsValidIndex(HeldFishIndex) && !ReefFish[HeldFishIndex].bRemoved; }
+    FString GetHeldPreyName() const;
 
     bool IsRivalContesting() const { return ActiveSpecies == EPlayerSpecies::CoralHind && FirstGoal == EFirstMealGoal::ContestCatch; }
     bool IsPlayerHiddenAtHideout(const FVector& PlayerPos) const;
@@ -203,6 +217,9 @@ private:
     void AdvanceTimedClock(float DeltaSeconds, ANurserySwimmer* Player);
     void BuildMarineSnow();
     void AdvanceMarineSnow(float DeltaSeconds, const ANurserySwimmer* Player);
+    void AdvanceHeldPrey(float DeltaSeconds, ANurserySwimmer* Player);
+    void PullSuctionFood(float DeltaSeconds, const ANurserySwimmer* Player);
+    void UpdateUnderwaterAtmosphere(const ANurserySwimmer* Player);
     void RefillPreyIfLow(float DeltaSeconds);
     void UpdateBeacons(const ANurserySwimmer* Player);
     void LoadProgress();
@@ -224,6 +241,8 @@ private:
     int32 FirstCatchIndex = INDEX_NONE;
     int32 ScavengerIndex = INDEX_NONE;
     int32 DenGuardIndex = INDEX_NONE;
+    int32 HeldFishIndex = INDEX_NONE;
+    float HoldClampTimer = 0.f;
     int32 BroodFed = 0;
     int32 Provisions = 0;
     int32 ForageIndex = 0;
@@ -256,4 +275,7 @@ private:
     TWeakObjectPtr<AStaticMeshActor> DenBeacon;
     TWeakObjectPtr<AStaticMeshActor> NestBeacon;
     TWeakObjectPtr<UInstancedStaticMeshComponent> MarineSnowMesh;
+    TWeakObjectPtr<UDirectionalLightComponent> SunLightComp;
+    TWeakObjectPtr<USkyLightComponent> SkyLightComp;
+    TWeakObjectPtr<UExponentialHeightFogComponent> FogComp;
 };

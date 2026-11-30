@@ -15,5 +15,6 @@ public:
 private:
     void DrawBar(float X, float Y, float Width, float Height, float Fraction,
         const FLinearColor& FillColor, const FString& Label);
-    void DrawBiteTeeth(const FVector2D& Centre, float Spread, const FLinearColor& Color);
+    void DrawBiteTeeth(const FVector2D& Centre, float Spread, const FLinearColor& Color, float Impact);
+    void DrawRing(const FVector2D& Centre, float Radius, float Thickness, const FLinearColor& Color);
 };
