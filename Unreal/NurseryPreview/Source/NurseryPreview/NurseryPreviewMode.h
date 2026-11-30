@@ -2,130 +2,15 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
-#include "GameFramework/Pawn.h"
+#include "NurserySwimmer.h"
 #include "NurseryTypes.h"
 #include "NurseryPreviewMode.generated.h"
 
-class UCameraComponent;
-class UCapsuleComponent;
-class UStaticMeshComponent;
-class USpringArmComponent;
 class AStaticMeshActor;
 class UInstancedStaticMeshComponent;
 class UDirectionalLightComponent;
 class USkyLightComponent;
 class UExponentialHeightFogComponent;
-
-UCLASS()
-class NURSERYPREVIEW_API ANurserySwimmer : public APawn
-{
-    GENERATED_BODY()
-
-public:
-    ANurserySwimmer();
-
-    float GetHealth() const { return Health; }
-    float GetMaxHealth() const { return MaxHealth; }
-    float GetStamina() const { return Stamina; }
-    float GetGut() const { return Gut; }
-    float GetDigested() const { return Digested; }
-    int32 GetStage() const { return Stage; }
-    int32 GetKills() const { return Kills; }
-    EPlayerSpecies GetPlayerSpecies() const { return Species; }
-    bool IsClownfish() const { return Species == EPlayerSpecies::Clownfish; }
-    int32 GetBiteDamage() const { return NurseryRules::BiteDamageForStage(Stage, Species); }
-    float GetCurrentScale() const { return CurrentScale; }
-    float GetGrowthBannerTime() const { return GrowthBannerTime; }
-    bool IsSprinting() const { return bActiveSprint; }
-    bool IsHoldingBite() const { return bHoldingBite; }
-    bool IsBiteActive() const { return BiteElapsed >= 0.f; }
-    float GetBiteElapsed() const { return BiteElapsed; }
-    float GetBiteOpening() const { return BiteOpening; }
-    float GetBitePunch() const { return BitePunch; }
-    float GetSuctionTime() const { return SuctionTimer; }
-    float GetOuchTime() const { return OuchTime; }
-
-    FVector GetMouthLocation() const;
-    FVector GetAimDirection() const;
-
-    bool CanStoreNutrition(float Amount) const;
-    bool AddToGut(float Amount);
-    void AdvanceDigestion(float DeltaSeconds, bool bSprintPenalty);
-    void RegisterKill() { ++Kills; }
-    void TriggerBitePunch() { BitePunch = 1.f; }
-    void ApplyPredatorDamage(float Amount);
-    void ResetToStart(const FVector& StartLocation, EPlayerSpecies NewSpecies);
-    void PromoteToStage(int32 NewStage);
-
-    bool ExecuteBite();
-    bool ExecuteSwallow();
-
-protected:
-    virtual void BeginPlay() override;
-    virtual void Tick(float DeltaSeconds) override;
-    virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
-
-private:
-    void Swim(float Value);
-    void Strafe(float Value);
-    void Turn(float Value);
-    void LookUp(float Value);
-    void ZoomCamera(float Value);
-    void StartSprint();
-    void StopSprint();
-    void Bite();
-    void ReleaseBite();
-    void Swallow();
-    void TendNest();
-    void SwitchSpecies();
-    void CycleMode();
-    void ToggleHelp();
-    void TogglePerf();
-    void ConfirmDive();
-    void TogglePause();
-    void BackToTitle();
-    void RequestRestart();
-    void ApplySpeciesAppearance();
-    void ApplyGrowthScale();
-    void AdvanceSwimPhase(float DeltaSeconds, float Rate);
-
-    UPROPERTY(VisibleAnywhere) TObjectPtr<UCapsuleComponent> Body;
-    UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Fish;
-    UPROPERTY(VisibleAnywhere) TObjectPtr<USpringArmComponent> Boom;
-    UPROPERTY(VisibleAnywhere) TObjectPtr<UCameraComponent> Camera;
-
-    EPlayerSpecies Species = EPlayerSpecies::CoralHind;
-    FVector2D SwimInput = FVector2D::ZeroVector;
-    bool bSprinting = false;
-    bool bActiveSprint = false;
-    bool bSprintExhausted = false;
-    bool bHoldingBite = false;
-    float Health = 100.f;
-    float MaxHealth = 100.f;
-    float Stamina = 100.f;
-    float Gut = 0.f;
-    float Digested = 0.f;
-    int32 Stage = 1;
-    int32 Kills = 0;
-    float CurrentScale = 1.02f;
-    float BaseMeshScale = 1.f;
-    float BaseMeshYaw = 0.f;
-    float SwimPace = 0.f;
-    float SwimPhase = 0.f;
-    float TurnBend = 0.f;
-    float VisualPitch = 0.f;
-    float VisualRoll = 0.f;
-    float DesiredArmLength = 270.f;
-    float BiteElapsed = -1.f;
-    float BiteRecovery = 0.f;
-    float BiteOpening = 0.f;
-    bool bBiteResolved = false;
-    float BitePunch = 0.f;
-    float SuctionTimer = 0.f;
-    float OuchTime = 0.f;
-    float GrowthBannerTime = 0.f;
-    double NextSwallowTime = 0.0;
-};
 
 UCLASS()
 class NURSERYPREVIEW_API ANurseryPreviewMode : public AGameModeBase
@@ -135,6 +20,7 @@ class NURSERYPREVIEW_API ANurseryPreviewMode : public AGameModeBase
 public:
     ANurseryPreviewMode();
 
+    bool IsPlayerThreatened() const { return bPlayerThreatened; }
     bool BlocksSight(const FVector& Start, const FVector& End) const;
     bool ResolvePlayerBite(ANurserySwimmer* Player, const FVector& Origin, const FVector& Aim);
     FMealPrompt QueryPlayerMeal(const ANurserySwimmer* Player) const;
@@ -213,7 +99,9 @@ private:
     bool AdvancePredatorHunt(FReefFish& Predator, float DeltaSeconds, ANurserySwimmer* Player,
         double DetectionRange, FVector& Target, float& Speed);
     void MoveReefFish(FReefFish& Fish, const FVector& DesiredHeading, float Speed,
-        float DeltaSeconds, float TurnRate, float Radius, double FloorClearance, double Ceiling, float RecoilDecay);
+        float DeltaSeconds, float TurnRate, float Radius, double FloorClearance, double Ceiling, float RecoilDecay,
+        const AActor* AttackTarget = nullptr);
+    void AdvanceMoray(FReefFish& Eel, float DeltaSeconds, ANurserySwimmer* Player);
     void AdvanceDenGuard(FReefFish& Guard, float DeltaSeconds, ANurserySwimmer* Player);
     void AdvanceDen(float DeltaSeconds, ANurserySwimmer* Player);
     void AdvanceBrood(float DeltaSeconds, ANurserySwimmer* Player);
@@ -232,6 +120,7 @@ private:
     void SaveProgress();
     void RunSmokeTest();
     bool RunPredatorSmokeTest(ANurserySwimmer* Player);
+    bool RunAbilityAndMoraySmokeTest(ANurserySwimmer* Player);
 
     TArray<FReefFish> ReefFish;
     TArray<FEdibleMorsel> Morsels;
@@ -248,6 +137,7 @@ private:
     int32 FirstCatchIndex = INDEX_NONE;
     int32 ScavengerIndex = INDEX_NONE;
     int32 DenGuardIndex = INDEX_NONE;
+    int32 MorayIndex = INDEX_NONE;
     int32 HeldFishIndex = INDEX_NONE;
     float HoldClampTimer = 0.f;
     int32 BroodFed = 0;
@@ -276,6 +166,7 @@ private:
     float SmoothedFrameMs = 16.6f;
     float WorstFrameMs = 0.f;
     bool bNestUnderThreat = false;
+    bool bPlayerThreatened = false;
     bool bRoundWon = false;
     bool bRoundLost = false;
     bool bShowHelp = false;
