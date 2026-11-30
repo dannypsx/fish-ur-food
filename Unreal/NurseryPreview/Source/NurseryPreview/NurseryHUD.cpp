@@ -3,145 +3,163 @@
 #include "CanvasItem.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
+#include "Engine/Texture2D.h"
 #include "GameFramework/PlayerController.h"
+#include "NurseryAudio.h"
 #include "NurseryPreviewMode.h"
 
-namespace HUDPalette
+namespace FgPalette
 {
-    const FLinearColor DeepGlass(0.012f, 0.032f, 0.052f, 0.86f);
-    const FLinearColor CardGlass(0.018f, 0.048f, 0.074f, 0.82f);
-    const FLinearColor AquaGlow(0.26f, 0.92f, 0.86f, 0.90f);
-    const FLinearColor AquaSoft(0.26f, 0.92f, 0.86f, 0.36f);
-    const FLinearColor GoldGlow(1.00f, 0.80f, 0.36f, 0.98f);
-    const FLinearColor CoralRed(0.92f, 0.24f, 0.24f, 0.96f);
-    const FLinearColor AmberSta(0.98f, 0.76f, 0.22f, 0.96f);
-    const FLinearColor NectarGut(0.96f, 0.48f, 0.16f, 0.96f);
-    const FLinearColor EvoCyan(0.18f, 0.88f, 0.78f, 0.96f);
-    const FLinearColor TextBright(0.94f, 0.98f, 1.00f, 0.98f);
-    const FLinearColor TextMuted(0.64f, 0.79f, 0.85f, 0.92f);
-    const FLinearColor ShadowCol(0.004f, 0.012f, 0.020f, 0.85f);
+    const FLinearColor DarkBezel(0.025f, 0.030f, 0.038f, 0.92f);
+    const FLinearColor DarkCard(0.015f, 0.020f, 0.028f, 0.80f);
+    const FLinearColor RimLight(0.32f, 0.36f, 0.42f, 0.72f);
+    const FLinearColor HealthRed(0.86f, 0.12f, 0.12f, 0.98f);
+    const FLinearColor HealthEmpty(0.18f, 0.05f, 0.06f, 0.90f);
+    const FLinearColor FoodGreen(0.46f, 0.86f, 0.14f, 0.98f);
+    const FLinearColor FoodEmpty(0.07f, 0.15f, 0.05f, 0.90f);
+    const FLinearColor StaminaGold(0.96f, 0.74f, 0.12f, 0.98f);
+    const FLinearColor StaminaEmpty(0.07f, 0.09f, 0.12f, 0.92f);
+    const FLinearColor ExpSilver(0.88f, 0.92f, 0.96f, 0.96f);
+    const FLinearColor AquaAccent(0.24f, 0.90f, 0.94f, 0.98f);
+    const FLinearColor GoldAccent(1.00f, 0.82f, 0.24f, 0.98f);
+    const FLinearColor TextWhite(0.97f, 0.98f, 1.00f, 1.00f);
+    const FLinearColor TextMuted(0.72f, 0.78f, 0.84f, 0.94f);
+    const FLinearColor OutlineBlack(0.01f, 0.01f, 0.015f, 0.95f);
 }
 
-void ANurseryHUD::DrawShadowText(const FString& Text, float X, float Y, const FLinearColor& Color,
-    UFont* Font, float Scale)
+void ANurseryHUD::EnsureUITextures()
 {
-    DrawText(Text, FLinearColor(HUDPalette::ShadowCol.R, HUDPalette::ShadowCol.G, HUDPalette::ShadowCol.B, Color.A * 0.85f),
-        X + 1.4f, Y + 1.4f, Font, Scale);
+    if (bTriedLoadingTextures)
+        return;
+    bTriedLoadingTextures = true;
+    LogoTexture = LoadObject<UTexture2D>(nullptr, TEXT("/Game/Imported/UI/T_UI_Logo.T_UI_Logo"));
+    LungeIconTexture = LoadObject<UTexture2D>(nullptr, TEXT("/Game/Imported/UI/T_UI_Icon_Lunge.T_UI_Icon_Lunge"));
+    DartIconTexture = LoadObject<UTexture2D>(nullptr, TEXT("/Game/Imported/UI/T_UI_Icon_Dart.T_UI_Icon_Dart"));
+}
+
+void ANurseryHUD::DrawBoldText(const FString& Text, float X, float Y, const FLinearColor& Color,
+    UFont* Font, float Scale, bool bThickOutline)
+{
+    const FLinearColor OutCol(0.01f, 0.01f, 0.015f, Color.A * 0.94f);
+    if (bThickOutline)
+    {
+        const float O = FMath::Max(1.4f, Scale * 1.15f);
+        DrawText(Text, OutCol, X - O, Y, Font, Scale);
+        DrawText(Text, OutCol, X + O, Y, Font, Scale);
+        DrawText(Text, OutCol, X, Y - O, Font, Scale);
+        DrawText(Text, OutCol, X, Y + O, Font, Scale);
+        DrawText(Text, OutCol, X + O, Y + O, Font, Scale);
+    }
+    else
+    {
+        DrawText(Text, OutCol, X + 1.5f, Y + 1.5f, Font, Scale);
+    }
     DrawText(Text, Color, X, Y, Font, Scale);
 }
 
-void ANurseryHUD::DrawGlassPanel(float X, float Y, float W, float H, const FLinearColor& Fill,
-    const FLinearColor& Border, bool bCornerAccents)
+void ANurseryHUD::DrawPill(float X, float Y, float W, float H, const FLinearColor& Fill, const FLinearColor& Border)
 {
-    // Main frosted glass body + subtle top glass sheen.
     DrawRect(Fill, X, Y, W, H);
-    DrawRect(FLinearColor(0.55f, 0.88f, 0.96f, 0.045f), X + 1.f, Y + 1.f, W - 2.f, FMath::Min(H * 0.38f, 22.f));
-
-    // Delicate outer frame.
-    const FLinearColor SubtleBorder(Border.R, Border.G, Border.B, Border.A * 0.45f);
-    Canvas->K2_DrawLine(FVector2D(X, Y), FVector2D(X + W, Y), 1.2f, SubtleBorder);
-    Canvas->K2_DrawLine(FVector2D(X, Y + H), FVector2D(X + W, Y + H), 1.2f, SubtleBorder);
-    Canvas->K2_DrawLine(FVector2D(X, Y), FVector2D(X, Y + H), 1.2f, SubtleBorder);
-    Canvas->K2_DrawLine(FVector2D(X + W, Y), FVector2D(X + W, Y + H), 1.2f, SubtleBorder);
-
-    // Ornate oceanic corner brackets.
-    if (bCornerAccents)
-    {
-        const float L = FMath::Min(14.f, FMath::Min(W, H) * 0.32f);
-        Canvas->K2_DrawLine(FVector2D(X, Y), FVector2D(X + L, Y), 2.0f, Border);
-        Canvas->K2_DrawLine(FVector2D(X, Y), FVector2D(X, Y + L), 2.0f, Border);
-        Canvas->K2_DrawLine(FVector2D(X + W - L, Y), FVector2D(X + W, Y), 2.0f, Border);
-        Canvas->K2_DrawLine(FVector2D(X + W, Y), FVector2D(X + W, Y + L), 2.0f, Border);
-        Canvas->K2_DrawLine(FVector2D(X, Y + H), FVector2D(X + L, Y + H), 2.0f, Border);
-        Canvas->K2_DrawLine(FVector2D(X, Y + H - L), FVector2D(X, Y + H), 2.0f, Border);
-        Canvas->K2_DrawLine(FVector2D(X + W - L, Y + H), FVector2D(X + W, Y + H), 2.0f, Border);
-        Canvas->K2_DrawLine(FVector2D(X + W, Y + H - L), FVector2D(X + W, Y + H), 2.0f, Border);
-    }
+    Canvas->K2_DrawLine(FVector2D(X, Y), FVector2D(X + W, Y), 1.4f, Border);
+    Canvas->K2_DrawLine(FVector2D(X, Y + H), FVector2D(X + W, Y + H), 1.4f, Border);
+    Canvas->K2_DrawLine(FVector2D(X, Y), FVector2D(X, Y + H), 1.4f, Border);
+    Canvas->K2_DrawLine(FVector2D(X + W, Y), FVector2D(X + W, Y + H), 1.4f, Border);
 }
 
-void ANurseryHUD::DrawDiamond(const FVector2D& Centre, float Radius, const FLinearColor& Fill, const FLinearColor& Border)
+void ANurseryHUD::DrawArcSegment(const FVector2D& Centre, float InnerR, float OuterR,
+    float StartAngleDeg, float EndAngleDeg, const FLinearColor& Fill, const FLinearColor& Border)
 {
-    const FVector2D Top(Centre.X, Centre.Y - Radius);
-    const FVector2D Right(Centre.X + Radius, Centre.Y);
-    const FVector2D Bottom(Centre.X, Centre.Y + Radius);
-    const FVector2D Left(Centre.X - Radius, Centre.Y);
+    constexpr int32 SubSteps = 5;
+    for (int32 s = 0; s < SubSteps; ++s)
+    {
+        const float A0 = FMath::DegreesToRadians(FMath::Lerp(StartAngleDeg, EndAngleDeg, static_cast<float>(s) / SubSteps));
+        const float A1 = FMath::DegreesToRadians(FMath::Lerp(StartAngleDeg, EndAngleDeg, static_cast<float>(s + 1) / SubSteps));
+        const FVector2D In0(Centre.X + FMath::Cos(A0) * InnerR, Centre.Y - FMath::Sin(A0) * InnerR);
+        const FVector2D Out0(Centre.X + FMath::Cos(A0) * OuterR, Centre.Y - FMath::Sin(A0) * OuterR);
+        const FVector2D In1(Centre.X + FMath::Cos(A1) * InnerR, Centre.Y - FMath::Sin(A1) * InnerR);
+        const FVector2D Out1(Centre.X + FMath::Cos(A1) * OuterR, Centre.Y - FMath::Sin(A1) * OuterR);
 
-    FCanvasTriangleItem TriA(Top, Right, Bottom, GWhiteTexture);
-    TriA.SetColor(Fill);
-    TriA.BlendMode = SE_BLEND_Translucent;
-    Canvas->DrawItem(TriA);
+        FCanvasTriangleItem TriA(In0, Out0, Out1, GWhiteTexture);
+        TriA.SetColor(Fill);
+        TriA.BlendMode = SE_BLEND_Translucent;
+        Canvas->DrawItem(TriA);
 
-    FCanvasTriangleItem TriB(Top, Bottom, Left, GWhiteTexture);
-    TriB.SetColor(Fill);
-    TriB.BlendMode = SE_BLEND_Translucent;
-    Canvas->DrawItem(TriB);
+        FCanvasTriangleItem TriB(In0, Out1, In1, GWhiteTexture);
+        TriB.SetColor(Fill);
+        TriB.BlendMode = SE_BLEND_Translucent;
+        Canvas->DrawItem(TriB);
 
-    Canvas->K2_DrawLine(Top, Right, 1.4f, Border);
-    Canvas->K2_DrawLine(Right, Bottom, 1.4f, Border);
-    Canvas->K2_DrawLine(Bottom, Left, 1.4f, Border);
-    Canvas->K2_DrawLine(Left, Top, 1.4f, Border);
+        Canvas->K2_DrawLine(Out0, Out1, 1.4f, Border);
+        Canvas->K2_DrawLine(In0, In1, 1.1f, Border);
+    }
+    const float R0 = FMath::DegreesToRadians(StartAngleDeg);
+    const float R1 = FMath::DegreesToRadians(EndAngleDeg);
+    Canvas->K2_DrawLine(
+        FVector2D(Centre.X + FMath::Cos(R0) * InnerR, Centre.Y - FMath::Sin(R0) * InnerR),
+        FVector2D(Centre.X + FMath::Cos(R0) * OuterR, Centre.Y - FMath::Sin(R0) * OuterR),
+        1.4f, Border);
+    Canvas->K2_DrawLine(
+        FVector2D(Centre.X + FMath::Cos(R1) * InnerR, Centre.Y - FMath::Sin(R1) * InnerR),
+        FVector2D(Centre.X + FMath::Cos(R1) * OuterR, Centre.Y - FMath::Sin(R1) * OuterR),
+        1.4f, Border);
 }
 
-void ANurseryHUD::DrawHexBadge(const FVector2D& Centre, float Radius, const FLinearColor& Fill, const FLinearColor& Border)
-{
-    FVector2D Pts[6];
-    for (int32 i = 0; i < 6; ++i)
-    {
-        const float Angle = FMath::DegreesToRadians(60.f * i - 30.f);
-        Pts[i] = Centre + FVector2D(FMath::Cos(Angle) * Radius, FMath::Sin(Angle) * Radius);
-    }
-    for (int32 i = 0; i < 6; ++i)
-    {
-        FCanvasTriangleItem Tri(Centre, Pts[i], Pts[(i + 1) % 6], GWhiteTexture);
-        Tri.SetColor(Fill);
-        Tri.BlendMode = SE_BLEND_Translucent;
-        Canvas->DrawItem(Tri);
-    }
-    for (int32 i = 0; i < 6; ++i)
-    {
-        Canvas->K2_DrawLine(Pts[i], Pts[(i + 1) % 6], 2.0f, Border);
-    }
-}
-
-void ANurseryHUD::DrawKeycap(float X, float Y, const FString& KeyLabel, UFont* Font)
-{
-    float W = 0.f, H = 0.f;
-    GetTextSize(KeyLabel, W, H, Font, 0.92f);
-    const float CapW = FMath::Max(24.f, W + 12.f);
-    const float CapH = 19.f;
-    DrawGlassPanel(X, Y, CapW, CapH, FLinearColor(0.05f, 0.14f, 0.20f, 0.92f), HUDPalette::AquaGlow, false);
-    DrawShadowText(KeyLabel, X + (CapW - W) * 0.5f, Y + 2.f, HUDPalette::AquaGlow, Font, 0.92f);
-}
-
-void ANurseryHUD::DrawAAABar(float X, float Y, float Width, float Height, float Fraction,
-    const FLinearColor& FillColor, const FString& Tag, const FString& ValueText, UFont* Font)
+void ANurseryHUD::DrawSegmentedBar(float X, float Y, float Width, float Height, int32 Segments,
+    float Fraction, const FLinearColor& ActiveColor, const FLinearColor& EmptyColor, bool bRightToLeft)
 {
     const float Clamped = FMath::Clamp(Fraction, 0.f, 1.f);
-    DrawShadowText(Tag, X, Y - 14.f, HUDPalette::TextMuted, Font, 0.85f);
-    float ValW = 0.f, ValH = 0.f;
-    GetTextSize(ValueText, ValW, ValH, Font, 0.85f);
-    DrawShadowText(ValueText, X + Width - ValW, Y - 14.f, HUDPalette::TextBright, Font, 0.85f);
+    const float Gap = 3.f;
+    const float SegW = (Width - Gap * (Segments - 1)) / Segments;
 
-    // Recessed obsidian track + border.
-    DrawRect(FLinearColor(0.008f, 0.022f, 0.038f, 0.88f), X, Y, Width, Height);
-    Canvas->K2_DrawLine(FVector2D(X, Y), FVector2D(X + Width, Y), 1.0f, HUDPalette::AquaSoft);
-    Canvas->K2_DrawLine(FVector2D(X, Y + Height), FVector2D(X + Width, Y + Height), 1.0f, HUDPalette::AquaSoft);
+    // Beveled dark housing behind all blocks.
+    DrawRect(FgPalette::DarkBezel, X - 4.f, Y - 3.f, Width + 8.f, Height + 6.f);
+    Canvas->K2_DrawLine(FVector2D(X - 4.f, Y - 3.f), FVector2D(X + Width + 4.f, Y - 3.f), 1.4f, FgPalette::RimLight);
+    Canvas->K2_DrawLine(FVector2D(X - 4.f, Y + Height + 3.f), FVector2D(X + Width + 4.f, Y + Height + 3.f), 1.4f, FgPalette::RimLight);
 
-    if (Clamped > 0.f)
+    const float ActiveUnits = Clamped * Segments;
+    for (int32 i = 0; i < Segments; ++i)
     {
-        const float FillW = (Width - 2.f) * Clamped;
-        DrawRect(FillColor, X + 1.f, Y + 1.f, FillW, Height - 2.f);
-        // Glossy top-edge specular sheen + leading bright tip.
-        DrawRect(FLinearColor(1.f, 1.f, 1.f, 0.28f), X + 1.f, Y + 1.f, FillW, FMath::Max(2.f, (Height - 2.f) * 0.36f));
-        DrawRect(FLinearColor(1.f, 1.f, 1.f, 0.65f), X + FillW - 1.f, Y + 1.f, 2.f, Height - 2.f);
+        const int32 OrderIdx = bRightToLeft ? (Segments - 1 - i) : i;
+        const float Sx = X + OrderIdx * (SegW + Gap);
+        const float SegFill = FMath::Clamp(ActiveUnits - i, 0.f, 1.f);
+
+        DrawRect(EmptyColor, Sx, Y, SegW, Height);
+        if (SegFill > 0.01f)
+        {
+            const float FillW = SegW * SegFill;
+            const float FillX = bRightToLeft ? (Sx + SegW - FillW) : Sx;
+            DrawRect(ActiveColor, FillX, Y, FillW, Height);
+            // Crisp top specular highlight on each lit block.
+            DrawRect(FLinearColor(1.f, 1.f, 1.f, 0.28f), FillX, Y, FillW, FMath::Max(2.f, Height * 0.30f));
+        }
+    }
+}
+
+void ANurseryHUD::DrawIconBox(float X, float Y, float Size, UTexture2D* Icon, const FString& KeyTag,
+    const FLinearColor& BorderColor, float CooldownFrac, bool bActive, UFont* SmallFont)
+{
+    const FLinearColor BoxFill = bActive
+        ? FLinearColor(0.24f, 0.16f, 0.03f, 0.92f)
+        : FLinearColor(0.02f, 0.03f, 0.045f, 0.92f);
+    DrawPill(X, Y, Size, Size, BoxFill, bActive ? FgPalette::GoldAccent : BorderColor);
+
+    if (Icon)
+    {
+        const float Pad = 4.f;
+        const float ReadyAlpha = CooldownFrac > 0.01f ? 0.42f : 1.0f;
+        Canvas->K2_DrawTexture(Icon, FVector2D(X + Pad, Y + Pad), FVector2D(Size - Pad * 2.f, Size - Pad * 2.f),
+            FVector2D::ZeroVector, FVector2D::UnitVector, FLinearColor(1.f, 1.f, 1.f, ReadyAlpha), BLEND_Translucent);
     }
 
-    // Subtle 25/50/75% graduation notches.
-    for (int32 Tick = 1; Tick <= 3; ++Tick)
+    if (CooldownFrac > 0.01f)
     {
-        const float TickX = X + Width * (Tick * 0.25f);
-        Canvas->K2_DrawLine(FVector2D(TickX, Y + 1.f), FVector2D(TickX, Y + Height - 1.f),
-            1.0f, FLinearColor(0.01f, 0.03f, 0.05f, 0.42f));
+        const float ShadeH = (Size - 2.f) * FMath::Clamp(CooldownFrac, 0.f, 1.f);
+        DrawRect(FLinearColor(0.01f, 0.01f, 0.02f, 0.65f), X + 1.f, Y + 1.f, Size - 2.f, ShadeH);
+    }
+
+    if (!KeyTag.IsEmpty())
+    {
+        DrawBoldText(KeyTag, X - 12.f, Y - 2.f, FgPalette::TextWhite, SmallFont, 0.95f, true);
     }
 }
 
@@ -172,191 +190,304 @@ void ANurseryHUD::DrawBiteTeeth(const FVector2D& Centre, float Spread, const FLi
         : FVector2D::ZeroVector;
     const FVector2D Origin = Centre + Shake;
 
-    const FLinearColor OutlineColor(0.014f, 0.055f, 0.070f, Color.A * 0.90f);
+    const FLinearColor OutlineColor(0.014f, 0.035f, 0.045f, Color.A * 0.92f);
     const float ScaleBoost = 1.f + Impact * 0.22f;
 
     for (int32 Side = -1; Side <= 1; Side += 2)
     {
         for (int32 Slot = 0; Slot < 6; ++Slot)
         {
-            const float T = (Slot - 2.5f);
-            const float AbsT = FMath::Abs(T);
-            const float X = Origin.X + T * 10.5f * ScaleBoost + (Side > 0 ? 1.8f : 0.f);
-            const float CurveY = AbsT * AbsT * 1.15f;
-            const float Y = Origin.Y + Side * (Spread + 6.5f - CurveY) * ScaleBoost;
-            const bool bCanine = (Slot == 1 || Slot == 4);
-            const float Length = (bCanine ? 16.5f : (AbsT > 2.f ? 11.5f : 10.5f)) * ScaleBoost;
-            const float HalfW = (bCanine ? 4.8f : 4.1f) * ScaleBoost;
+            const float T = (Slot - 2.5f) / 2.5f;
+            const float BaseX = Origin.X + T * 34.f * ScaleBoost;
+            const float Arch = (1.f - T * T) * 5.f * ScaleBoost;
+            const float BaseY = Origin.Y + Side * (Spread + 12.f - Arch);
+            const float TipY = BaseY - Side * FMath::Lerp(15.f, 9.f, FMath::Abs(T)) * ScaleBoost;
+            const float HalfWidth = FMath::Lerp(5.0f, 3.2f, FMath::Abs(T)) * ScaleBoost;
 
-            const float BaseY = Y + Side * (Length * 0.5f);
-            const float TipY = Y - Side * (Length * 0.5f);
+            const FVector2D A(BaseX - HalfWidth, BaseY);
+            const FVector2D B(BaseX + HalfWidth, BaseY);
+            const FVector2D C(BaseX - T * 2.5f, TipY);
 
-            FCanvasTriangleItem Outline(
-                FVector2D(X - HalfW - 1.6f, BaseY + Side * 1.2f),
-                FVector2D(X + HalfW + 1.6f, BaseY + Side * 1.2f),
-                FVector2D(X, TipY - Side * 2.0f),
-                GWhiteTexture);
-            Outline.SetColor(OutlineColor);
-            Outline.BlendMode = SE_BLEND_Translucent;
-            Canvas->DrawItem(Outline);
+            FCanvasTriangleItem Tri(A, B, C, GWhiteTexture);
+            Tri.SetColor(Color);
+            Tri.BlendMode = SE_BLEND_Translucent;
+            Canvas->DrawItem(Tri);
 
-            FCanvasTriangleItem Tooth(
-                FVector2D(X - HalfW, BaseY),
-                FVector2D(X + HalfW, BaseY),
-                FVector2D(X, TipY),
-                GWhiteTexture);
-            Tooth.SetColor(Color);
-            Tooth.BlendMode = SE_BLEND_Translucent;
-            Canvas->DrawItem(Tooth);
+            Canvas->K2_DrawLine(A, C, 1.3f, OutlineColor);
+            Canvas->K2_DrawLine(B, C, 1.3f, OutlineColor);
         }
     }
 
     if (Impact > 0.05f)
     {
-        const float Expand = 1.f - Impact;
-        const float RingRadius = FMath::Lerp(16.f, 52.f, Expand);
-        DrawRing(Origin, RingRadius, 2.4f * Impact + 0.8f,
-            FLinearColor(1.f, 0.78f, 0.36f, Impact * 0.85f));
+        const float RingRadius = FMath::Lerp(30.f, 58.f, 1.f - Impact);
+        DrawRing(Origin, RingRadius, 2.4f, FLinearColor(1.f, 0.86f, 0.42f, Impact * 0.85f));
+    }
+}
+
+void ANurseryHUD::DrawBottomCenterCluster(const ANurserySwimmer* Player,
+    UFont* SmallFont, UFont* MediumFont, UFont* LargeFont)
+{
+    // Iconic Feed & Grow sculpted bottom-center gauge cluster!
+    const float Cx = Canvas->SizeX * 0.5f;
+    const float BaseY = Canvas->SizeY - 36.f;
+    const int32 Stage = Player->GetStage();
+    const EPlayerSpecies Species = Player->GetPlayerSpecies();
+
+    // 1. Center semi-circular dark dome backing (radius 68px).
+    const FVector2D DomeCentre(Cx, BaseY + 4.f);
+    DrawArcSegment(DomeCentre, 0.f, 70.f, 0.f, 180.f, FgPalette::DarkBezel, FgPalette::RimLight);
+
+    // 2. Curved 8-segment golden-yellow Stamina / Boost arc along the top rim of the dome.
+    constexpr int32 ArcSegs = 8;
+    const float StaminaFrac = FMath::Clamp(Player->GetStamina() / 100.f, 0.f, 1.f);
+    const float ActiveArcSegs = StaminaFrac * ArcSegs;
+    for (int32 i = 0; i < ArcSegs; ++i)
+    {
+        // Sweep left-to-right across the top (170° -> 10°).
+        const float SegStart = 170.f - i * (160.f / ArcSegs);
+        const float SegEnd = 170.f - (i + 1) * (160.f / ArcSegs) + 2.8f;
+        const bool bLit = (i + 0.35f) <= ActiveArcSegs;
+        DrawArcSegment(DomeCentre, 44.f, 64.f, SegEnd, SegStart,
+            bLit ? FgPalette::StaminaGold : FgPalette::StaminaEmpty,
+            FLinearColor(0.02f, 0.025f, 0.03f, 0.96f));
+    }
+
+    // 3. Left Wing: 10 Segmented Red Health Blocks.
+    const float WingW = 166.f;
+    const float WingH = 15.f;
+    const float WingY = BaseY - 12.f;
+    const float HealthFrac = Player->GetHealth() / FMath::Max(1.f, Player->GetMaxHealth());
+    DrawSegmentedBar(Cx - 74.f - WingW, WingY, WingW, WingH, 10,
+        HealthFrac, FgPalette::HealthRed, FgPalette::HealthEmpty, true);
+
+    // 4. Right Wing: 10 Segmented Bright-Green Stomach/Food Blocks.
+    const float FoodFrac = Player->GetGut() / NurseryRules::StomachCapacity;
+    DrawSegmentedBar(Cx + 74.f, WingY, WingW, WingH, 10,
+        FoodFrac, FgPalette::FoodGreen, FgPalette::FoodEmpty, false);
+
+    // 5. Center Big Bold Stage Level Number + Bite Damage right below (exact Feed & Grow style).
+    const FString StageStr = FString::FromInt(Stage);
+    float StgW = 0.f, StgH = 0.f;
+    GetTextSize(StageStr, StgW, StgH, LargeFont, 1.95f);
+    DrawBoldText(StageStr, Cx - StgW * 0.5f, BaseY - 40.f,
+        Stage >= 4 ? FgPalette::GoldAccent : FgPalette::TextWhite, LargeFont, 1.95f, true);
+
+    const FString DmgStr = FString::FromInt(Player->GetBiteDamage());
+    float DmgW = 0.f, DmgH = 0.f;
+    GetTextSize(DmgStr, DmgW, DmgH, SmallFont, 1.02f);
+    DrawBoldText(DmgStr, Cx - DmgW * 0.5f, BaseY - 8.f, FLinearColor(1.f, 0.32f, 0.24f, 1.f), SmallFont, 1.02f, true);
+
+    // 6. Square [E] Ability Icon Box tucked cleanly to the right shoulder of the center dome!
+    UTexture2D* SkillIcon = Player->IsClownfish() ? DartIconTexture.Get() : LungeIconTexture.Get();
+    const FLinearColor SkillRim = Player->IsClownfish() ? FgPalette::AquaAccent : FgPalette::GoldAccent;
+    const float CooldownFrac = Player->GetAbilityCooldownRemaining() / FMath::Max(0.1f, Player->GetAbilityCooldownDuration());
+    const bool bAbilityActive = Player->IsAbilityActive();
+    DrawIconBox(Cx + 76.f, BaseY - 64.f, 44.f, SkillIcon, TEXT("E"), SkillRim, CooldownFrac, bAbilityActive, SmallFont);
+    if (Player->GetAbilityCooldownRemaining() > 0.05f && !bAbilityActive)
+    {
+        const FString CdStr = FString::Printf(TEXT("%.1f"), Player->GetAbilityCooldownRemaining());
+        float CdW = 0.f, CdH = 0.f;
+        GetTextSize(CdStr, CdW, CdH, SmallFont, 1.0f);
+        DrawBoldText(CdStr, Cx + 76.f + (44.f - CdW) * 0.5f, BaseY - 49.f, FgPalette::TextWhite, SmallFont, 1.0f, true);
+    }
+
+    // 7. Bottom Crisp Horizontal Exp / Evolution Bar spanning the entire cluster base.
+    const float ExpX = Cx - 74.f - WingW;
+    const float ExpW = (WingW + 74.f) * 2.f;
+    const float ExpY = BaseY + 12.f;
+    const float PrevThreshold = NurseryRules::StageNutritionThreshold(Stage, Species);
+    const float NextThreshold = NurseryRules::StageNutritionThreshold(Stage + 1, Species);
+    const float ExpFrac = NextThreshold > PrevThreshold
+        ? FMath::Clamp((Player->GetDigested() - PrevThreshold) / (NextThreshold - PrevThreshold), 0.f, 1.f)
+        : 1.f;
+
+    DrawBoldText(TEXT("Exp"), ExpX - 30.f, ExpY - 3.f, FgPalette::TextWhite, SmallFont, 0.90f, true);
+    DrawRect(FgPalette::DarkBezel, ExpX - 2.f, ExpY - 1.f, ExpW + 4.f, 9.f);
+    if (ExpFrac > 0.005f)
+    {
+        DrawRect(Stage >= 4 ? FgPalette::GoldAccent : FgPalette::ExpSilver, ExpX, ExpY + 1.f, ExpW * ExpFrac, 5.f);
     }
 }
 
 void ANurseryHUD::DrawTitleHub(const ANurserySwimmer* Player, const ANurseryPreviewMode* Mode,
     UFont* SmallFont, UFont* MediumFont, UFont* LargeFont)
 {
-    const float Time = GetWorld()->GetTimeSeconds();
-    const float Pulse = 0.75f + 0.25f * FMath::Sin(Time * 2.4f);
+    // Feed & Grow-style open-center 3D Fish Select Hub!
+    // Center 60% of the screen stays COMPLETELY OPEN so the live 3D fish floats in the underwater reef!
+    const float W = Canvas->SizeX;
+    const float H = Canvas->SizeY;
+    const float TimeSec = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+    const bool bClown = Player->IsClownfish();
 
-    // Subtle atmospheric vignette framing the live 3D ocean showcase.
-    const float PanelW = FMath::Clamp(Canvas->SizeX * 0.36f, 400.f, 490.f);
-    DrawRect(FLinearColor(0.008f, 0.024f, 0.042f, 0.90f), 0.f, 0.f, PanelW, Canvas->SizeY);
-    DrawRect(FLinearColor(0.008f, 0.024f, 0.042f, 0.52f), PanelW, 0.f, 65.f, Canvas->SizeY);
-    DrawRect(FLinearColor(0.008f, 0.024f, 0.042f, 0.20f), PanelW + 65.f, 0.f, 75.f, Canvas->SizeY);
-    Canvas->K2_DrawLine(FVector2D(PanelW, 0.f), FVector2D(PanelW, Canvas->SizeY), 1.5f, HUDPalette::AquaSoft);
-
-    const float X = 34.f;
-    const float InnerW = PanelW - 68.f;
-    float Y = 40.f;
-
-    // Ornate oceanic title crest.
-    DrawShadowText(TEXT("FISH UR FOOD"), X, Y, HUDPalette::TextBright, LargeFont, 1.55f);
-    Y += 42.f;
-    DrawShadowText(TEXT("ANDAMAN REEF CHRONICLES  ·  UNREAL 5"), X + 2.f, Y, HUDPalette::AquaGlow, SmallFont, 0.96f);
-    Y += 24.f;
-
-    // Filigree divider with glowing center diamond.
-    Canvas->K2_DrawLine(FVector2D(X, Y), FVector2D(X + InnerW * 0.45f, Y), 1.2f, HUDPalette::AquaSoft);
-    DrawDiamond(FVector2D(X + InnerW * 0.5f, Y), 5.5f, HUDPalette::AquaGlow, HUDPalette::TextBright);
-    Canvas->K2_DrawLine(FVector2D(X + InnerW * 0.55f, Y), FVector2D(X + InnerW, Y), 1.2f, HUDPalette::AquaSoft);
-    Y += 26.f;
-
-    // Expedition Mode Selector.
-    DrawShadowText(TEXT("EXPEDITION MODE"), X, Y + 2.f, HUDPalette::TextMuted, SmallFont, 0.92f);
-    DrawKeycap(X + InnerW - 62.f, Y, TEXT("M"), SmallFont);
-    DrawShadowText(TEXT("Cycle"), X + InnerW - 34.f, Y + 2.f, HUDPalette::TextMuted, SmallFont, 0.88f);
-    Y += 26.f;
-
-    const TCHAR* Modes[] = { TEXT("NURSERY"), TEXT("FREE SWIM"), TEXT("TIMED 10:00") };
-    const int32 ActiveModeIdx = static_cast<int32>(Mode->GetDiveMode());
-    const float TabW = (InnerW - 12.f) / 3.f;
-    for (int32 i = 0; i < 3; ++i)
+    // Soft dark left-edge & top-edge cinematic vignette strips (never covering the center fish!).
+    for (int32 i = 0; i < 6; ++i)
     {
-        const float TabX = X + i * (TabW + 6.f);
-        const bool bSel = (i == ActiveModeIdx);
-        DrawGlassPanel(TabX, Y, TabW, 34.f,
-            bSel ? FLinearColor(0.06f, 0.28f, 0.34f, 0.94f) : HUDPalette::CardGlass,
-            bSel ? HUDPalette::AquaGlow : HUDPalette::AquaSoft, bSel);
-        if (bSel)
-            DrawRect(HUDPalette::AquaGlow, TabX + 4.f, Y + 31.f, TabW - 8.f, 2.5f);
-        DrawShadowText(Modes[i], TabX + 12.f, Y + 9.f,
-            bSel ? HUDPalette::TextBright : HUDPalette::TextMuted, SmallFont, 0.92f);
+        const float StripW = 260.f - i * 38.f;
+        DrawRect(FLinearColor(0.005f, 0.012f, 0.022f, 0.14f), 0.f, 0.f, StripW, H);
     }
-    Y += 54.f;
+    DrawRect(FLinearColor(0.005f, 0.012f, 0.022f, 0.42f), 0.f, 0.f, W, 86.f);
 
-    // Species Selection Cards.
-    DrawShadowText(TEXT("SELECT SPECIES"), X, Y + 2.f, HUDPalette::TextMuted, SmallFont, 0.92f);
-    DrawKeycap(X + InnerW - 76.f, Y, TEXT("TAB"), SmallFont);
-    DrawShadowText(TEXT("Switch"), X + InnerW - 38.f, Y + 2.f, HUDPalette::TextMuted, SmallFont, 0.88f);
-    Y += 28.f;
-
-    const bool bHind = !Player->IsClownfish();
-
-    // Card 1: Coral Hind
-    DrawGlassPanel(X, Y, InnerW, 92.f,
-        bHind ? FLinearColor(0.16f, 0.08f, 0.05f, 0.92f) : HUDPalette::CardGlass,
-        bHind ? HUDPalette::GoldGlow : HUDPalette::AquaSoft, bHind);
-    DrawRect(bHind ? HUDPalette::GoldGlow : HUDPalette::AquaSoft, X, Y, 4.f, 92.f);
-    const FString HindName = Mode->IsCoralHindCleared()
-        ? TEXT("CORAL HIND   ★ CLEARED")
-        : TEXT("CORAL HIND");
-    DrawShadowText(HindName, X + 16.f, Y + 10.f, bHind ? HUDPalette::GoldGlow : HUDPalette::TextMuted, MediumFont, 1.05f);
-    DrawShadowText(TEXT("APEX REEF PREDATOR  ·  GRAB, TEAR & CLAIM DEN"), X + 16.f, Y + 36.f, HUDPalette::AquaGlow, SmallFont, 0.84f);
-    DrawShadowText(TEXT("Hold LMB to clamp prey, RMB to suction-swallow, hold deep den 12s."),
-        X + 16.f, Y + 58.f, HUDPalette::TextMuted, SmallFont, 0.86f);
-    Y += 104.f;
-
-    // Card 2: Ocellaris Clownfish
-    DrawGlassPanel(X, Y, InnerW, 92.f,
-        !bHind ? FLinearColor(0.05f, 0.18f, 0.18f, 0.92f) : HUDPalette::CardGlass,
-        !bHind ? HUDPalette::AquaGlow : HUDPalette::AquaSoft, !bHind);
-    DrawRect(!bHind ? HUDPalette::AquaGlow : HUDPalette::AquaSoft, X, Y, 4.f, 92.f);
-    const FString ClownName = Mode->IsClownfishCleared()
-        ? TEXT("OCELLARIS CLOWNFISH   ★ CLEARED")
-        : TEXT("OCELLARIS CLOWNFISH");
-    DrawShadowText(ClownName, X + 16.f, Y + 10.f, !bHind ? HUDPalette::AquaGlow : HUDPalette::TextMuted, MediumFont, 1.05f);
-    DrawShadowText(TEXT("SYMBIOTIC FORAGER  ·  SHELTER, NEST & RAISE BROOD"), X + 16.f, Y + 36.f, HUDPalette::GoldGlow, SmallFont, 0.84f);
-    DrawShadowText(TEXT("Forage glowing plankton, shelter from predators, raise 3 fry."),
-        X + 16.f, Y + 58.f, HUDPalette::TextMuted, SmallFont, 0.86f);
-    Y += 110.f;
-
-    // Best Timed Score Crest.
-    if (Mode->GetBestTimedScore() > 0)
+    // 1. TOP-LEFT: Real Custom FISH UR FOOD Emblem Logo!
+    float LeftY = 26.f;
+    if (LogoTexture)
     {
-        DrawGlassPanel(X, Y, InnerW, 30.f, FLinearColor(0.12f, 0.09f, 0.03f, 0.85f), HUDPalette::GoldGlow, false);
-        DrawDiamond(FVector2D(X + 16.f, Y + 15.f), 5.f, HUDPalette::GoldGlow, HUDPalette::TextBright);
-        DrawShadowText(FString::Printf(TEXT("BEST TIMED RECORD:  %d / 100 PTS"), Mode->GetBestTimedScore()),
-            X + 30.f, Y + 7.f, HUDPalette::GoldGlow, SmallFont, 0.95f);
-        Y += 44.f;
+        const float LogoW = 228.f;
+        const float LogoH = LogoW * (472.f / 512.f);
+        Canvas->K2_DrawTexture(LogoTexture, FVector2D(28.f, LeftY), FVector2D(LogoW, LogoH),
+            FVector2D::ZeroVector, FVector2D::UnitVector, FLinearColor::White, BLEND_Translucent);
+        LeftY += LogoH + 28.f;
+    }
+    else
+    {
+        DrawBoldText(TEXT("FISH UR FOOD"), 34.f, LeftY + 12.f, FgPalette::AquaAccent, LargeFont, 1.9f, true);
+        LeftY += 84.f;
     }
 
-    // Glowing Primary CTA: DIVE INTO THE REEF.
-    const FLinearColor DiveRim(0.32f, 0.96f, 0.88f, Pulse);
-    DrawGlassPanel(X, Y, InnerW, 50.f, FLinearColor(0.10f, 0.44f, 0.46f, 0.94f), DiveRim, true);
-    DrawRect(FLinearColor(0.38f, 0.96f, 0.88f, 0.18f * Pulse), X + 2.f, Y + 2.f, InnerW - 4.f, 22.f);
-    DrawShadowText(TEXT("DIVE INTO THE REEF"), X + 22.f, Y + 14.f, HUDPalette::TextBright, MediumFont, 1.15f);
-    DrawKeycap(X + InnerW - 104.f, Y + 15.f, TEXT("ENTER / LMB"), SmallFont);
+    // 2. LEFT NAVIGATION LIST (clean bold typography — ZERO boxy buttons!).
+    const TCHAR* ModeName = Mode->GetDiveMode() == ENurseryDiveMode::FreeSwim ? TEXT("FREE SWIM")
+        : Mode->GetDiveMode() == ENurseryDiveMode::Timed ? TEXT("TIMED 10:00") : TEXT("NURSERY");
 
-    // Subtle bottom-left build/control footer.
-    DrawShadowText(TEXT("W/S Swim  ·  Mouse/A/D Steer  ·  Shift Sprint  ·  Wheel Zoom  ·  P Pause"),
-        X, Canvas->SizeY - 30.f, FLinearColor(0.56f, 0.72f, 0.78f, 0.80f), SmallFont, 0.84f);
+    DrawBoldText(TEXT("Fish select  >"), 36.f, LeftY, FgPalette::TextWhite, LargeFont, 1.48f, true);
+    DrawBoldText(TEXT("[Tab] Switch species"), 38.f, LeftY + 34.f, FgPalette::AquaAccent, SmallFont, 0.92f, true);
+    LeftY += 74.f;
+
+    DrawBoldText(FString::Printf(TEXT("Mode: %s"), ModeName), 36.f, LeftY, FgPalette::GoldAccent, MediumFont, 1.24f, true);
+    DrawBoldText(TEXT("[M] Cycle game mode"), 38.f, LeftY + 26.f, FgPalette::TextMuted, SmallFont, 0.88f, true);
+    LeftY += 62.f;
+
+    DrawBoldText(TEXT("Controls  [H]"), 36.f, LeftY, FgPalette::TextWhite, MediumFont, 1.18f, true);
+    LeftY += 42.f;
+
+    DrawBoldText(TEXT("Quit  [Esc]"), 36.f, H - 54.f, FgPalette::TextMuted, MediumFont, 1.10f, true);
+
+    // 3. TOP-CENTER: Species Selector Header (just like Feed & Grow's top fish carousel!).
+    {
+        const FString HindLabel = TEXT("CORAL HIND");
+        const FString ClownLabel = TEXT("CLOWNFISH");
+        const FString ActiveName = bClown ? TEXT("Ocellaris Clownfish") : TEXT("Coral Hind Grouper");
+
+        float Hw = 0.f, Hh = 0.f, Cw = 0.f, Ch = 0.f, Aw = 0.f, Ah = 0.f;
+        GetTextSize(HindLabel, Hw, Hh, MediumFont, bClown ? 1.0f : 1.18f);
+        GetTextSize(ClownLabel, Cw, Ch, MediumFont, bClown ? 1.18f : 1.0f);
+        GetTextSize(ActiveName, Aw, Ah, LargeFont, 1.72f);
+
+        const float Gap = 46.f;
+        const float RowW = Hw + Gap + Cw;
+        const float RowX = (W - RowW) * 0.5f;
+        DrawBoldText(HindLabel, RowX, 16.f,
+            bClown ? FgPalette::TextMuted : FgPalette::GoldAccent, MediumFont, bClown ? 1.0f : 1.18f, true);
+        DrawBoldText(ClownLabel, RowX + Hw + Gap, 16.f,
+            bClown ? FgPalette::AquaAccent : FgPalette::TextMuted, MediumFont, bClown ? 1.18f : 1.0f, true);
+
+        // Selected active species name prominently beneath.
+        DrawBoldText(ActiveName, (W - Aw) * 0.5f, 44.f, FgPalette::TextWhite, LargeFont, 1.72f, true);
+    }
+
+    // 4. RIGHT COLUMN: Compact Feed & Grow "Stats" + "Abilities" Card!
+    {
+        const float CardW = 278.f;
+        const float CardX = W - CardW - 26.f;
+        const float CardY = H * 0.28f;
+        const float CardH = 312.f;
+
+        // Top dark tab "Stats".
+        DrawRect(FgPalette::DarkBezel, CardX, CardY - 28.f, 108.f, 28.f);
+        DrawBoldText(TEXT("Stats"), CardX + 26.f, CardY - 22.f, FgPalette::TextWhite, MediumFont, 1.15f, true);
+
+        // Main dark translucent stats container.
+        DrawRect(FgPalette::DarkCard, CardX, CardY, CardW, CardH);
+
+        struct FStatLine { const TCHAR* Name; const TCHAR* Val; FLinearColor Col; };
+        const FStatLine Rows[7] = {
+            { TEXT("Health:"),      bClown ? TEXT("65")       : TEXT("100"),      FLinearColor(0.96f, 0.34f, 0.24f, 1.f) },
+            { TEXT("Damage:"),      bClown ? TEXT("10")       : TEXT("24"),       FLinearColor(0.98f, 0.56f, 0.16f, 1.f) },
+            { TEXT("Weight:"),      bClown ? TEXT("0.18 KG")  : TEXT("2.40 KG"),  FLinearColor(0.96f, 0.88f, 0.68f, 1.f) },
+            { TEXT("Bite speed:"),  bClown ? TEXT("2.4/s")    : TEXT("1.8/s"),    FgPalette::AquaAccent },
+            { TEXT("Max speed:"),   bClown ? TEXT("8.2 m/s")  : TEXT("9.8 m/s"),  FLinearColor(0.68f, 0.94f, 0.26f, 1.f) },
+            { TEXT("Growth:"),      TEXT("4 Stages"),                              FgPalette::GoldAccent },
+            { TEXT("Playstyle:"),   bClown ? TEXT("Shelter & Brood") : TEXT("Ambush Predator"), FgPalette::TextWhite },
+        };
+
+        float Sy = CardY + 14.f;
+        for (const FStatLine& R : Rows)
+        {
+            DrawBoldText(R.Name, CardX + 14.f, Sy, R.Col, SmallFont, 0.98f, false);
+            DrawBoldText(R.Val, CardX + 132.f, Sy, R.Col, SmallFont, 0.98f, false);
+            Sy += 23.f;
+        }
+
+        // Abilities section with real custom PNG icon!
+        Sy += 12.f;
+        const FString AbilTitle = TEXT("Abilities");
+        float AtW = 0.f, AtH = 0.f;
+        GetTextSize(AbilTitle, AtW, AtH, MediumFont, 1.22f);
+        DrawBoldText(AbilTitle, CardX + (CardW - AtW) * 0.5f, Sy, FgPalette::TextWhite, MediumFont, 1.22f, true);
+        Sy += 30.f;
+
+        UTexture2D* SkillIcon = bClown ? DartIconTexture.Get() : LungeIconTexture.Get();
+        const float SlotSize = 62.f;
+        const float SlotX = CardX + 18.f;
+        DrawIconBox(SlotX, Sy, SlotSize, SkillIcon, TEXT(""), FgPalette::TextWhite, 0.f, false, SmallFont);
+
+        DrawBoldText(bClown ? TEXT("Reef Dart [E]") : TEXT("Ambush Lunge [E]"),
+            SlotX + SlotSize + 14.f, Sy + 10.f,
+            bClown ? FgPalette::AquaAccent : FgPalette::GoldAccent, SmallFont, 1.02f, true);
+        DrawBoldText(bClown ? TEXT("Quick evade & break aggro") : TEXT("Burst lunge & wide bite"),
+            SlotX + SlotSize + 14.f, Sy + 32.f, FgPalette::TextMuted, SmallFont, 0.85f, false);
+    }
+
+    // 5. BOTTOM-CENTER: Bold Iconic PLAY Button (exact Feed & Grow center-bottom CTA!).
+    {
+        const float Pulse = 1.f + 0.04f * FMath::Sin(TimeSec * 4.2f);
+        const FString PlayText = TEXT("PLAY");
+        float Pw = 0.f, Ph = 0.f;
+        GetTextSize(PlayText, Pw, Ph, LargeFont, 2.25f * Pulse);
+        const float PlayX = (W - Pw) * 0.5f + 16.f;
+        const float PlayY = H - 108.f;
+
+        // Crisp circular Play triangle icon to the left of PLAY.
+        const FVector2D TriCenter(PlayX - 32.f, PlayY + Ph * 0.52f);
+        DrawRing(TriCenter, 22.f * Pulse, 3.0f, FgPalette::TextWhite);
+        FCanvasTriangleItem PlayTri(
+            TriCenter + FVector2D(-6.f, -10.f) * Pulse,
+            TriCenter + FVector2D(-6.f, 10.f) * Pulse,
+            TriCenter + FVector2D(12.f, 0.f) * Pulse,
+            GWhiteTexture);
+        PlayTri.SetColor(FgPalette::TextWhite);
+        PlayTri.BlendMode = SE_BLEND_Translucent;
+        Canvas->DrawItem(PlayTri);
+
+        DrawBoldText(PlayText, PlayX, PlayY, FgPalette::TextWhite, LargeFont, 2.25f * Pulse, true);
+
+        const FString Hint = TEXT("PRESS [SPACE] OR [ENTER] TO DIVE");
+        float Hw = 0.f, Hh = 0.f;
+        GetTextSize(Hint, Hw, Hh, SmallFont, 0.96f);
+        DrawBoldText(Hint, (W - Hw) * 0.5f, PlayY + Ph + 10.f, FgPalette::GoldAccent, SmallFont, 0.96f, true);
+    }
 }
 
 void ANurseryHUD::DrawPauseModal(UFont* SmallFont, UFont* MediumFont, UFont* LargeFont)
 {
-    DrawRect(FLinearColor(0.006f, 0.018f, 0.030f, 0.72f), 0.f, 0.f, Canvas->SizeX, Canvas->SizeY);
-    const float BoxW = 460.f, BoxH = 264.f;
-    const float BoxX = (Canvas->SizeX - BoxW) * 0.5f;
-    const float BoxY = (Canvas->SizeY - BoxH) * 0.5f;
+    const float W = Canvas->SizeX;
+    const float H = Canvas->SizeY;
+    DrawRect(FLinearColor(0.005f, 0.012f, 0.022f, 0.65f), 0.f, 0.f, W, H);
 
-    DrawGlassPanel(BoxX, BoxY, BoxW, BoxH, HUDPalette::DeepGlass, HUDPalette::AquaGlow, true);
-    DrawShadowText(TEXT("DIVE PAUSED"), BoxX + 158.f, BoxY + 20.f, HUDPalette::TextBright, LargeFont, 1.15f);
-    Canvas->K2_DrawLine(FVector2D(BoxX + 36.f, BoxY + 56.f), FVector2D(BoxX + BoxW - 36.f, BoxY + 56.f),
-        1.2f, HUDPalette::AquaSoft);
+    const float ModalW = 360.f;
+    const float ModalH = 228.f;
+    const float Mx = (W - ModalW) * 0.5f;
+    const float My = (H - ModalH) * 0.5f;
+    DrawPill(Mx, My, ModalW, ModalH, FgPalette::DarkBezel, FgPalette::RimLight);
 
-    DrawKeycap(BoxX + 42.f, BoxY + 74.f, TEXT("P / ENTER"), SmallFont);
-    DrawShadowText(TEXT("Resume Underwater Dive"), BoxX + 144.f, BoxY + 76.f, HUDPalette::AquaGlow, SmallFont, 1.02f);
+    const FString Title = TEXT("PAUSED");
+    float Tw = 0.f, Th = 0.f;
+    GetTextSize(Title, Tw, Th, LargeFont, 1.65f);
+    DrawBoldText(Title, (W - Tw) * 0.5f, My + 22.f, FgPalette::TextWhite, LargeFont, 1.65f, true);
 
-    DrawKeycap(BoxX + 42.f, BoxY + 108.f, TEXT("R"), SmallFont);
-    DrawShadowText(TEXT("Restart Current Round"), BoxX + 144.f, BoxY + 110.f, HUDPalette::TextBright, SmallFont, 1.02f);
-
-    DrawKeycap(BoxX + 42.f, BoxY + 142.f, TEXT("BACKSPACE"), SmallFont);
-    DrawShadowText(TEXT("Return to Species & Mode Hub"), BoxX + 144.f, BoxY + 144.f, HUDPalette::TextBright, SmallFont, 1.02f);
-
-    Canvas->K2_DrawLine(FVector2D(BoxX + 36.f, BoxY + 186.f), FVector2D(BoxX + BoxW - 36.f, BoxY + 186.f),
-        1.0f, HUDPalette::AquaSoft);
-    DrawShadowText(TEXT("Hold LMB: Grab & Hold Prey   |   RMB: Swallow / Suction"),
-        BoxX + 44.f, BoxY + 202.f, HUDPalette::GoldGlow, SmallFont, 0.90f);
-    DrawShadowText(TEXT("W/S: Swim  ·  A/D + Mouse: Steer  ·  Shift: Sprint  ·  Wheel: Zoom"),
-        BoxX + 44.f, BoxY + 226.f, HUDPalette::TextMuted, SmallFont, 0.86f);
+    DrawBoldText(TEXT("[P / Enter]   Resume Dive"), Mx + 52.f, My + 82.f, FgPalette::AquaAccent, MediumFont, 1.10f, true);
+    DrawBoldText(TEXT("[R]           Restart Round"), Mx + 52.f, My + 114.f, FgPalette::TextWhite, MediumFont, 1.06f, true);
+    DrawBoldText(TEXT("[Tab]         Switch Fish"), Mx + 52.f, My + 144.f, FgPalette::TextWhite, MediumFont, 1.06f, true);
+    DrawBoldText(TEXT("[Esc]         Back to Main Menu"), Mx + 52.f, My + 174.f, FgPalette::GoldAccent, MediumFont, 1.06f, true);
 }
 
 void ANurseryHUD::DrawHUD()
@@ -364,6 +495,8 @@ void ANurseryHUD::DrawHUD()
     Super::DrawHUD();
     if (!Canvas || !GetWorld())
         return;
+
+    EnsureUITextures();
 
     const APlayerController* PC = GetOwningPlayerController();
     const ANurserySwimmer* Player = PC ? Cast<ANurserySwimmer>(PC->GetPawn()) : nullptr;
@@ -375,166 +508,108 @@ void ANurseryHUD::DrawHUD()
     UFont* MediumFont = GEngine ? GEngine->GetMediumFont() : SmallFont;
     UFont* LargeFont = GEngine ? GEngine->GetLargeFont() : MediumFont;
 
-    // 1. Title Hub Screen.
+    const float DepthM = FMath::Max(0.f, (100.f - Player->GetActorLocation().Z) * 0.01f);
+    NurseryAudio::UpdateUnderwaterAmbience(GetWorld(), DepthM, Mode->GetSessionState() != ENurserySessionState::Playing);
+
+    // 1. Open-Center Title / Fish Select Hub.
     if (Mode->GetSessionState() == ENurserySessionState::Title)
     {
         DrawTitleHub(Player, Mode, SmallFont, MediumFont, LargeFont);
         return;
     }
 
-    // 2. Crimson edge hurt vignette on predator bite.
-    if (Player->GetOuchTime() > 0.f)
+    // 2. Crimson Bite / Low-Vitality Edge Vignette + Underwater Heartbeat Audio.
+    const float HealthFrac = Player->GetHealth() / FMath::Max(1.f, Player->GetMaxHealth());
+    const bool bLowHealth = HealthFrac < 0.35f && !Mode->IsRoundWon();
+    const bool bPredatorAlert = !Mode->IsRoundWon()
+        && (Mode->IsPlayerThreatened() || Mode->IsRivalContesting() || (Player->IsClownfish() && Mode->IsNestUnderThreat()));
+    const float HurtAlpha = Player->GetOuchTime() > 0.f
+        ? FMath::Clamp(Player->GetOuchTime() / 0.48f, 0.f, 1.f) * 0.42f
+        : 0.f;
+    const float TimeSec = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+    const float PulseWave = 0.5f + 0.5f * FMath::Sin(TimeSec * (bLowHealth ? 5.2f : 3.4f));
+    const float DangerAlpha = bLowHealth ? (0.10f + 0.14f * PulseWave)
+        : (bPredatorAlert ? (0.05f + 0.08f * PulseWave) : 0.f);
+    const float EdgeAlpha = FMath::Max(HurtAlpha, DangerAlpha);
+    if (EdgeAlpha > 0.01f)
     {
-        const float Alpha = FMath::Clamp(Player->GetOuchTime() / 0.48f, 0.f, 1.f) * 0.38f;
-        const FLinearColor HurtColor(0.88f, 0.10f, 0.12f, Alpha);
-        const float Edge = 28.f;
-        DrawRect(HurtColor, 0.f, 0.f, Canvas->SizeX, Edge);
-        DrawRect(HurtColor, 0.f, Canvas->SizeY - Edge, Canvas->SizeX, Edge);
-        DrawRect(HurtColor, 0.f, Edge, Edge, Canvas->SizeY - Edge * 2.f);
-        DrawRect(HurtColor, Canvas->SizeX - Edge, Edge, Edge, Canvas->SizeY - Edge * 2.f);
+        const FLinearColor EdgeColor = (bLowHealth || HurtAlpha > 0.01f)
+            ? FLinearColor(0.88f, 0.10f, 0.12f, EdgeAlpha)
+            : FLinearColor(0.96f, 0.48f, 0.12f, EdgeAlpha);
+        const float Edge = bLowHealth || HurtAlpha > 0.01f ? 26.f : 18.f;
+        DrawRect(EdgeColor, 0.f, 0.f, Canvas->SizeX, Edge);
+        DrawRect(EdgeColor, 0.f, Canvas->SizeY - Edge, Canvas->SizeX, Edge);
+        DrawRect(EdgeColor, 0.f, Edge, Edge, Canvas->SizeY - Edge * 2.f);
+        DrawRect(EdgeColor, Canvas->SizeX - Edge, Edge, Edge, Canvas->SizeY - Edge * 2.f);
+    }
+    if (bLowHealth && Mode->GetSessionState() == ENurserySessionState::Playing)
+    {
+        NurseryAudio::PlayDangerPulse(GetWorld());
     }
 
     const int32 Stage = Player->GetStage();
     const EPlayerSpecies PlayerSpecies = Player->GetPlayerSpecies();
 
-    // 3. Top-Center Subnautica-style Depth & Biome Ribbon.
+    // 3. Minimalist Top-Left Stat / Objective Whisper (clean floating bold text, zero clutter boxes — like Image 2!).
     {
-        const float DepthM = FMath::Max(0.f, (100.f - Player->GetActorLocation().Z) * 0.01f);
-        const TCHAR* BiomeName = DepthM < 5.5f ? TEXT("SUNLIT SHALLOWS")
-            : DepthM < 9.5f ? TEXT("TWILIGHT REEF WALL") : TEXT("ABYSSAL DROP-OFF");
-        const FLinearColor BiomeColor = DepthM < 5.5f ? HUDPalette::AquaGlow
-            : DepthM < 9.5f ? FLinearColor(0.45f, 0.78f, 1.f, 0.96f)
-            : FLinearColor(0.64f, 0.52f, 1.f, 0.96f);
-        const FString Ribbon = FString::Printf(TEXT("DEPTH  %.1fm   ·   %s"), DepthM, BiomeName);
-        float RibW = 0.f, RibH = 0.f;
-        GetTextSize(Ribbon, RibW, RibH, SmallFont, 0.92f);
-        const float PillW = RibW + 38.f;
-        const float PillX = (Canvas->SizeX - PillW) * 0.5f;
-        DrawGlassPanel(PillX, 16.f, PillW, 26.f, HUDPalette::DeepGlass, BiomeColor, false);
-        DrawDiamond(FVector2D(PillX + 14.f, 29.f), 4.f, BiomeColor, HUDPalette::TextBright);
-        DrawShadowText(Ribbon, PillX + 26.f, 22.f, BiomeColor, SmallFont, 0.92f);
-    }
-
-    // 4. Bottom-Left AAA Vitality & Evolution Cluster (Hex Stage Crest + 4 glossy beveled bars).
-    {
-        const float ClusterX = 24.f;
-        const float ClusterW = 304.f;
-        const float ClusterH = 148.f;
-        const float ClusterY = Canvas->SizeY - ClusterH - 22.f;
-
-        DrawGlassPanel(ClusterX, ClusterY, ClusterW, ClusterH, HUDPalette::DeepGlass, HUDPalette::AquaGlow, true);
-
-        // Hexagonal Stage Crest on the left side of the cluster.
-        const FVector2D HexCentre(ClusterX + 42.f, ClusterY + ClusterH * 0.5f);
-        const FLinearColor StageAccent = Stage >= 4 ? HUDPalette::GoldGlow : HUDPalette::AquaGlow;
-        DrawHexBadge(HexCentre, 28.f, FLinearColor(0.03f, 0.11f, 0.16f, 0.95f), StageAccent);
-        DrawShadowText(TEXT("STG"), HexCentre.X - 11.f, HexCentre.Y - 16.f, HUDPalette::TextMuted, SmallFont, 0.78f);
-        DrawShadowText(FString::FromInt(Stage), HexCentre.X - 6.f, HexCentre.Y - 3.f, StageAccent, LargeFont, 1.05f);
-        DrawShadowText(FString::Printf(TEXT("DMG %d"), Player->GetBiteDamage()),
-            ClusterX + 16.f, ClusterY + ClusterH - 22.f, HUDPalette::GoldGlow, SmallFont, 0.80f);
-
-        // 4 Beveled Vital Bars on the right side of the cluster.
-        const float BarX = ClusterX + 84.f;
-        const float BarW = ClusterW - 98.f;
-        const float BarH = 9.f;
-        float BarY = ClusterY + 24.f;
-
-        DrawAAABar(BarX, BarY, BarW, BarH, Player->GetHealth() / FMath::Max(1.f, Player->GetMaxHealth()),
-            HUDPalette::CoralRed, TEXT("VITALITY"),
-            FString::Printf(TEXT("%.0f/%.0f"), Player->GetHealth(), Player->GetMaxHealth()), SmallFont);
-        BarY += 32.f;
-
-        DrawAAABar(BarX, BarY, BarW, BarH, Player->GetStamina() / 100.f,
-            HUDPalette::AmberSta, TEXT("STAMINA"),
-            FString::Printf(TEXT("%.0f%%"), Player->GetStamina()), SmallFont);
-        BarY += 32.f;
-
-        DrawAAABar(BarX, BarY, BarW, BarH, Player->GetGut() / NurseryRules::StomachCapacity,
-            HUDPalette::NectarGut, TEXT("STOMACH"),
-            FString::Printf(TEXT("%.0f%%"), (Player->GetGut() / NurseryRules::StomachCapacity) * 100.f), SmallFont);
-        BarY += 32.f;
-
-        const float PrevThreshold = NurseryRules::StageNutritionThreshold(Stage, PlayerSpecies);
-        const float NextThreshold = NurseryRules::StageNutritionThreshold(Stage + 1, PlayerSpecies);
-        const float GrowthFrac = NextThreshold > PrevThreshold
-            ? (Player->GetDigested() - PrevThreshold) / (NextThreshold - PrevThreshold)
-            : 1.f;
-        DrawAAABar(BarX, BarY, BarW, BarH, GrowthFrac,
-            HUDPalette::EvoCyan, TEXT("EVOLUTION"),
-            Stage >= 4 ? TEXT("APEX") : FString::Printf(TEXT("%.0f%%"), FMath::Clamp(GrowthFrac, 0.f, 1.f) * 100.f), SmallFont);
-    }
-
-    // 5. Top-Right Ecosystem Quest Card.
-    {
-        const TCHAR* SpeciesLabel = Player->IsClownfish() ? TEXT("OCELLARIS CLOWNFISH") : TEXT("CORAL HIND");
-        const TCHAR* ModeLabel = Mode->GetDiveMode() == ENurseryDiveMode::FreeSwim ? TEXT("FREE SWIM")
-            : Mode->GetDiveMode() == ENurseryDiveMode::Timed ? TEXT("TIMED") : TEXT("NURSERY");
-        const float CardW = 412.f;
-        const float CardX = Canvas->SizeX - CardW - 22.f;
-        const float CardY = 16.f;
-        DrawGlassPanel(CardX, CardY, CardW, 66.f, HUDPalette::DeepGlass, HUDPalette::AquaGlow, true);
-        DrawRect(Player->IsClownfish() ? HUDPalette::AquaGlow : HUDPalette::GoldGlow, CardX, CardY, 3.5f, 66.f);
-
-        DrawShadowText(FString::Printf(TEXT("%s  ·  %s"), SpeciesLabel, ModeLabel),
-            CardX + 14.f, CardY + 8.f, HUDPalette::GoldGlow, SmallFont, 0.94f);
-        DrawShadowText(Mode->GetObjectiveText(Player),
-            CardX + 14.f, CardY + 28.f, HUDPalette::TextBright, SmallFont, 0.90f);
-        DrawShadowText(TEXT("[P] Pause   [H] Controls   [Tab] Fish   [F3] Perf"),
-            CardX + 14.f, CardY + 48.f, HUDPalette::TextMuted, SmallFont, 0.80f);
-
-        float SubY = CardY + 74.f;
-        if (Mode->GetDiveMode() == ENurseryDiveMode::Timed)
-        {
-            const int32 TotalSec = FMath::CeilToInt(FMath::Max(0.f, Mode->GetTimedRemaining()));
-            const int32 Min = TotalSec / 60;
-            const int32 Sec = TotalSec % 60;
-            DrawGlassPanel(CardX + CardW - 230.f, SubY, 230.f, 26.f, HUDPalette::DeepGlass, HUDPalette::GoldGlow, false);
-            DrawShadowText(FString::Printf(TEXT("TIME %02d:%02d   ·   SCORE %d/100"), Min, Sec, Mode->GetTimedScore(Player)),
-                CardX + CardW - 218.f, SubY + 6.f, HUDPalette::GoldGlow, SmallFont, 0.92f);
-            SubY += 32.f;
-        }
+        const float SizeCm = NurseryRules::GetProfile(Player->IsClownfish() ? ENurserySpecies::Clownfish : ENurserySpecies::CoralHind).BodyLengthCm
+            * (Player->GetCurrentScale() / NurseryRules::StageScale(1, PlayerSpecies));
+        DrawBoldText(FString::Printf(TEXT("Size: %.0f cm   ·   Depth: %.1fm"), SizeCm, DepthM),
+            20.f, 16.f, FgPalette::TextWhite, SmallFont, 0.96f, true);
+        DrawBoldText(Mode->GetObjectiveText(Player),
+            20.f, 38.f, FgPalette::GoldAccent, SmallFont, 0.96f, true);
 
         if (Player->IsClownfish() && !Mode->IsRoundWon())
         {
             if (Mode->IsNestUnderThreat())
-            {
-                DrawGlassPanel(CardX + CardW - 250.f, SubY, 250.f, 26.f, FLinearColor(0.36f, 0.05f, 0.06f, 0.90f), HUDPalette::CoralRed, false);
-                DrawShadowText(TEXT("! NEST UNDER THREAT — RETURN"), CardX + CardW - 238.f, SubY + 6.f, FLinearColor(1.f, 0.72f, 0.64f, 1.f), SmallFont, 0.92f);
-            }
+                DrawBoldText(TEXT("! NEST UNDER THREAT — RETURN"), 20.f, 60.f, FgPalette::HealthRed, SmallFont, 1.0f, true);
             else if (Mode->GetNestState() == ENestState::Eggs)
-            {
-                DrawGlassPanel(CardX + CardW - 220.f, SubY, 220.f, 26.f, HUDPalette::DeepGlass, HUDPalette::GoldGlow, false);
-                DrawShadowText(FString::Printf(TEXT("EGGS HATCHING:  %.1fs"), Mode->GetEggTimeRemaining()),
-                    CardX + CardW - 208.f, SubY + 6.f, HUDPalette::GoldGlow, SmallFont, 0.92f);
-            }
+                DrawBoldText(FString::Printf(TEXT("Eggs Hatching: %.1fs"), Mode->GetEggTimeRemaining()), 20.f, 60.f, FgPalette::GoldAccent, SmallFont, 0.96f, true);
             else if (Mode->GetNestState() == ENestState::Fry)
-            {
-                DrawGlassPanel(CardX + CardW - 270.f, SubY, 270.f, 26.f, HUDPalette::DeepGlass, HUDPalette::AquaGlow, false);
-                DrawShadowText(FString::Printf(TEXT("FRY FED %d/3  ·  FOOD %d/3 ([F] FEED)"), Mode->GetBroodFed(), Mode->GetProvisions()),
-                    CardX + CardW - 258.f, SubY + 6.f, HUDPalette::AquaGlow, SmallFont, 0.92f);
-            }
+                DrawBoldText(FString::Printf(TEXT("Fry Fed %d/3  ·  Food %d/3 ([F] Feed)"), Mode->GetBroodFed(), Mode->GetProvisions()), 20.f, 60.f, FgPalette::AquaAccent, SmallFont, 0.96f, true);
+            else if (Mode->IsPlayerInShelter(Player->GetActorLocation()))
+                DrawBoldText(TEXT("SAFE IN SHELTER"), 20.f, 60.f, FgPalette::FoodGreen, SmallFont, 0.96f, true);
         }
     }
 
-    // Clownfish Safe Shelter indicator above vital cluster.
-    if (Player->IsClownfish() && !Mode->IsRoundWon() && Mode->IsPlayerInShelter(Player->GetActorLocation()))
+    // 4. Minimalist Top-Right Pills (Timed Score + Optional F3 FPS — exact Image 1 style!).
     {
-        const float SafeY = Canvas->SizeY - 204.f;
-        DrawGlassPanel(24.f, SafeY, 178.f, 24.f, FLinearColor(0.04f, 0.24f, 0.19f, 0.88f), HUDPalette::AquaGlow, false);
-        DrawDiamond(FVector2D(38.f, SafeY + 12.f), 4.f, HUDPalette::AquaGlow, HUDPalette::TextBright);
-        DrawShadowText(TEXT("SAFE IN SHELTER"), 50.f, SafeY + 5.f, HUDPalette::AquaGlow, SmallFont, 0.90f);
+        float RightX = Canvas->SizeX - 20.f;
+        if (Mode->IsPerfVisible())
+        {
+            const float FrameMs = FMath::Max(0.1f, Mode->GetSmoothedFrameMs());
+            const FString FpsStr = FString::Printf(TEXT("FPS: %.0f"), 1000.f / FrameMs);
+            float Fw = 0.f, Fh = 0.f;
+            GetTextSize(FpsStr, Fw, Fh, SmallFont, 1.02f);
+            RightX -= (Fw + 20.f);
+            DrawPill(RightX, 14.f, Fw + 20.f, 26.f, FgPalette::DarkCard, FgPalette::RimLight);
+            DrawBoldText(FpsStr, RightX + 10.f, 19.f, FgPalette::TextWhite, SmallFont, 1.02f, false);
+            RightX -= 10.f;
+        }
+        if (Mode->GetDiveMode() == ENurseryDiveMode::Timed)
+        {
+            const int32 TotalSec = FMath::CeilToInt(FMath::Max(0.f, Mode->GetTimedRemaining()));
+            const FString TimeStr = FString::Printf(TEXT("%02d:%02d   ·   %d"), TotalSec / 60, TotalSec % 60, Mode->GetTimedScore(Player));
+            float Tw = 0.f, Th = 0.f;
+            GetTextSize(TimeStr, Tw, Th, SmallFont, 1.06f);
+            RightX -= (Tw + 22.f);
+            DrawPill(RightX, 14.f, Tw + 22.f, 26.f, FgPalette::DarkCard, FgPalette::GoldAccent);
+            DrawBoldText(TimeStr, RightX + 11.f, 19.f, FgPalette::GoldAccent, SmallFont, 1.06f, false);
+        }
     }
 
-    // 6. Rival Shelter & Stage 3 Den World Markers + Right-Edge Vertical Den Hold Bar.
+    // 5. Sculpted Feed & Grow Bottom-Center Gauge Cluster!
+    DrawBottomCenterCluster(Player, SmallFont, MediumFont, LargeFont);
+
+    // 6. World-Projected Shelter, Den & Guide Markers.
     if (Mode->IsRivalContesting())
     {
         const FVector ScreenPos = Project(Mode->GetHideoutLocation());
         if (ScreenPos.Z > 0.f)
         {
-            const float MarkerX = FMath::Clamp(ScreenPos.X, 60.f, Canvas->SizeX - 180.f);
-            const float MarkerY = FMath::Clamp(ScreenPos.Y, 80.f, Canvas->SizeY - 60.f);
-            DrawGlassPanel(MarkerX - 8.f, MarkerY - 6.f, 152.f, 24.f, FLinearColor(0.04f, 0.28f, 0.19f, 0.86f), HUDPalette::AquaGlow, false);
-            DrawShadowText(TEXT("SHELTER (HIDE)"), MarkerX + 4.f, MarkerY - 1.f, HUDPalette::AquaGlow, SmallFont, 0.92f);
+            const float Mx = FMath::Clamp(ScreenPos.X, 60.f, Canvas->SizeX - 160.f);
+            const float My = FMath::Clamp(ScreenPos.Y, 80.f, Canvas->SizeY - 120.f);
+            DrawBoldText(TEXT("HIDE SHELTER"), Mx, My, FgPalette::FoodGreen, SmallFont, 1.02f, true);
         }
     }
 
@@ -543,96 +618,25 @@ void ANurseryHUD::DrawHUD()
         const FVector DenScreen = Project(Mode->GetDenLocation());
         if (DenScreen.Z > 0.f)
         {
-            const float MarkerX = FMath::Clamp(DenScreen.X, 60.f, Canvas->SizeX - 170.f);
-            const float MarkerY = FMath::Clamp(DenScreen.Y, 80.f, Canvas->SizeY - 60.f);
-            const FString DenLabel = Mode->IsDenGuardCleared() ? TEXT("DEN · HOLD 12s") : TEXT("DEN · GUARDED");
-            DrawGlassPanel(MarkerX - 8.f, MarkerY - 6.f, 146.f, 24.f, FLinearColor(0.24f, 0.16f, 0.04f, 0.88f), HUDPalette::GoldGlow, false);
-            DrawShadowText(DenLabel, MarkerX + 4.f, MarkerY - 1.f, HUDPalette::GoldGlow, SmallFont, 0.92f);
+            const float Mx = FMath::Clamp(DenScreen.X, 60.f, Canvas->SizeX - 160.f);
+            const float My = FMath::Clamp(DenScreen.Y, 80.f, Canvas->SizeY - 120.f);
+            DrawBoldText(Mode->IsDenGuardCleared() ? TEXT("DEN · HOLD 12s") : TEXT("DEN · GUARDED"),
+                Mx, My, FgPalette::GoldAccent, SmallFont, 1.02f, true);
         }
 
         const float HoldFrac = FMath::Clamp(Mode->GetDenHoldTime() / NurseryRules::DenHoldRequiredSeconds, 0.f, 1.f);
-        const float BarRightX = Canvas->SizeX - 42.f;
-        const float BarTopY = Canvas->SizeY * 0.30f;
-        const float BarHeight = Canvas->SizeY * 0.40f;
-        DrawGlassPanel(BarRightX, BarTopY, 18.f, BarHeight, HUDPalette::DeepGlass, HUDPalette::GoldGlow, false);
-        if (HoldFrac > 0.f)
+        if (HoldFrac > 0.005f)
         {
-            const float FillH = (BarHeight - 4.f) * HoldFrac;
-            DrawRect(HUDPalette::GoldGlow, BarRightX + 2.f, BarTopY + BarHeight - 2.f - FillH, 14.f, FillH);
+            const float BarW = 220.f;
+            const float Bx = (Canvas->SizeX - BarW) * 0.5f;
+            const float By = 74.f;
+            DrawPill(Bx, By, BarW, 14.f, FgPalette::DarkBezel, FgPalette::GoldAccent);
+            DrawRect(FgPalette::GoldAccent, Bx + 2.f, By + 2.f, (BarW - 4.f) * HoldFrac, 10.f);
+            DrawBoldText(FString::Printf(TEXT("CLAIMING DEN %.1fs"), Mode->GetDenHoldTime()),
+                Bx + 44.f, By - 18.f, FgPalette::GoldAccent, SmallFont, 0.96f, true);
         }
-        DrawShadowText(FString::Printf(TEXT("DEN %.1fs"), Mode->GetDenHoldTime()),
-            BarRightX - 58.f, BarTopY + BarHeight + 8.f, HUDPalette::GoldGlow, SmallFont, 0.92f);
     }
 
-    // 7. Contextual Bottom-Center Action Prompts (Eat / Swallow / Holding Prey).
-    const FMealPrompt Meal = Mode->QueryPlayerMeal(Player);
-    if (Meal.bAvailable && !Mode->IsRoundWon())
-    {
-        const FString Prompt = Meal.Label.ToUpper();
-        float TextW = 0.f, TextH = 0.f;
-        GetTextSize(Prompt, TextW, TextH, SmallFont, 0.96f);
-        const float PillW = TextW + 74.f;
-        const float PillX = (Canvas->SizeX - PillW) * 0.5f;
-        const float PillY = Canvas->SizeY - 68.f;
-        DrawGlassPanel(PillX, PillY, PillW, 30.f, HUDPalette::DeepGlass, HUDPalette::AquaGlow, true);
-        DrawKeycap(PillX + 10.f, PillY + 5.f, TEXT("RMB"), SmallFont);
-        DrawShadowText(Prompt, PillX + 54.f, PillY + 7.f, HUDPalette::TextBright, SmallFont, 0.96f);
-    }
-
-    if (Mode->IsHoldingPrey() && !Mode->IsRoundWon())
-    {
-        const FString HoldText = FString::Printf(TEXT("HOLDING %s  ·  [RMB] SWALLOW  ·  RELEASE [LMB] TO DROP"),
-            *Mode->GetHeldPreyName().ToUpper());
-        float TextW = 0.f, TextH = 0.f;
-        GetTextSize(HoldText, TextW, TextH, SmallFont, 0.92f);
-        const float PillW = TextW + 32.f;
-        const float HoldX = (Canvas->SizeX - PillW) * 0.5f;
-        const float HoldY = Canvas->SizeY - 106.f;
-        DrawGlassPanel(HoldX, HoldY, PillW, 28.f, FLinearColor(0.20f, 0.11f, 0.03f, 0.90f), HUDPalette::GoldGlow, true);
-        DrawShadowText(HoldText, HoldX + 16.f, HoldY + 6.f, HUDPalette::GoldGlow, SmallFont, 0.92f);
-    }
-
-    // 8. Celebration / Stage-Up / Time-Up Banner.
-    if (Mode->IsRoundWon())
-    {
-        const FString Banner = Mode->GetDiveMode() == ENurseryDiveMode::Timed
-            ? FString::Printf(TEXT("TIMED VICTORY!  ·  SCORE %d / 100  ·  PRESS [R] TO PLAY AGAIN"), Mode->GetTimedScore(Player))
-            : Player->IsClownfish()
-                ? TEXT("STAGE 4 APEX  ·  BROOD RAISED!  ·  PRESS [R] TO PLAY AGAIN")
-                : TEXT("STAGE 4 APEX  ·  DEEP DEN CLAIMED!  ·  PRESS [R] TO PLAY AGAIN");
-        float TextW = 0.f, TextH = 0.f;
-        GetTextSize(Banner, TextW, TextH, MediumFont, 1.08f);
-        const float PillW = TextW + 56.f;
-        const float BannerX = (Canvas->SizeX - PillW) * 0.5f;
-        DrawGlassPanel(BannerX, 62.f, PillW, 40.f, FLinearColor(0.04f, 0.22f, 0.19f, 0.92f), HUDPalette::GoldGlow, true);
-        DrawDiamond(FVector2D(BannerX + 18.f, 82.f), 5.f, HUDPalette::GoldGlow, HUDPalette::TextBright);
-        DrawShadowText(Banner, BannerX + 32.f, 72.f, HUDPalette::GoldGlow, MediumFont, 1.08f);
-    }
-    else if (Mode->IsRoundLost())
-    {
-        const FString Banner = FString::Printf(TEXT("TIME EXPIRED  ·  SCORE %d / 100  ·  PRESS [R] TO RETRY"),
-            Mode->GetTimedScore(Player));
-        float TextW = 0.f, TextH = 0.f;
-        GetTextSize(Banner, TextW, TextH, MediumFont, 1.08f);
-        const float PillW = TextW + 44.f;
-        const float BannerX = (Canvas->SizeX - PillW) * 0.5f;
-        DrawGlassPanel(BannerX, 62.f, PillW, 40.f, FLinearColor(0.32f, 0.06f, 0.06f, 0.92f), HUDPalette::CoralRed, true);
-        DrawShadowText(Banner, BannerX + 22.f, 72.f, FLinearColor(1.f, 0.80f, 0.72f, 1.f), MediumFont, 1.08f);
-    }
-    else if (Player->GetGrowthBannerTime() > 0.f)
-    {
-        const FString Banner = FString::Printf(TEXT("EVOLVED TO STAGE %d  ·  BITE DAMAGE %d"),
-            Stage, Player->GetBiteDamage());
-        float TextW = 0.f, TextH = 0.f;
-        GetTextSize(Banner, TextW, TextH, MediumFont, 1.12f);
-        const float PillW = TextW + 56.f;
-        const float BannerX = (Canvas->SizeX - PillW) * 0.5f;
-        DrawGlassPanel(BannerX, 62.f, PillW, 38.f, HUDPalette::DeepGlass, HUDPalette::AquaGlow, true);
-        DrawDiamond(FVector2D(BannerX + 18.f, 81.f), 5.f, HUDPalette::AquaGlow, HUDPalette::TextBright);
-        DrawShadowText(Banner, BannerX + 32.f, 71.f, HUDPalette::AquaGlow, MediumFont, 1.12f);
-    }
-
-    // 9. First-meal / Plankton / Nest diamond pin marker.
     FVector GuideWorld = FVector::ZeroVector;
     FString GuideLabel;
     FLinearColor GuideColor;
@@ -640,14 +644,71 @@ void ANurseryHUD::DrawHUD()
     {
         const FVector Screen = Project(GuideWorld + FVector(0.f, 0.f, 24.f));
         if (Screen.Z > 0.f && Screen.X > 40.f && Screen.X < Canvas->SizeX - 120.f
-            && Screen.Y > 60.f && Screen.Y < Canvas->SizeY - 60.f)
+            && Screen.Y > 60.f && Screen.Y < Canvas->SizeY - 120.f)
         {
-            DrawDiamond(FVector2D(Screen.X, Screen.Y), 6.f, HUDPalette::DeepGlass, GuideColor);
-            DrawShadowText(GuideLabel, Screen.X + 11.f, Screen.Y - 7.f, GuideColor, SmallFont, 0.88f);
+            DrawRing(FVector2D(Screen.X, Screen.Y), 6.f, 1.8f, GuideColor);
+            DrawBoldText(GuideLabel, Screen.X + 12.f, Screen.Y - 8.f, GuideColor, SmallFont, 0.92f, true);
         }
     }
 
-    // 10. High-Impact Bite Teeth Crosshair & Suction Ring (center screen stays clear while swimming).
+    // 7. Contextual Eat / Hold Prompts cleanly above the Bottom-Center Cluster (never colliding!).
+    const FMealPrompt Meal = Mode->QueryPlayerMeal(Player);
+    if (Mode->IsHoldingPrey() && !Mode->IsRoundWon())
+    {
+        const FString HoldText = FString::Printf(TEXT("HOLDING %s  ·  [RMB] SWALLOW  ·  RELEASE [LMB] DROP"),
+            *Mode->GetHeldPreyName().ToUpper());
+        float Tw = 0.f, Th = 0.f;
+        GetTextSize(HoldText, Tw, Th, SmallFont, 1.0f);
+        DrawBoldText(HoldText, (Canvas->SizeX - Tw) * 0.5f, Canvas->SizeY - 134.f, FgPalette::GoldAccent, SmallFont, 1.0f, true);
+    }
+    else if (Meal.bAvailable && !Mode->IsRoundWon())
+    {
+        const FString Prompt = FString::Printf(TEXT("[RMB] %s"), *Meal.Label.ToUpper());
+        float Tw = 0.f, Th = 0.f;
+        GetTextSize(Prompt, Tw, Th, SmallFont, 1.04f);
+        DrawBoldText(Prompt, (Canvas->SizeX - Tw) * 0.5f, Canvas->SizeY - 134.f, FgPalette::AquaAccent, SmallFont, 1.04f, true);
+    }
+
+    // 8. Top-Center Victory / Evolution / Low-Health Banner.
+    if (Mode->IsRoundWon())
+    {
+        const FString Banner = Mode->GetDiveMode() == ENurseryDiveMode::Timed
+            ? FString::Printf(TEXT("VICTORY!  SCORE %d/100  ·  [R] PLAY AGAIN"), Mode->GetTimedScore(Player))
+            : TEXT("APEX STAGE 4!  ·  PRESS [R] TO PLAY AGAIN");
+        float Tw = 0.f, Th = 0.f;
+        GetTextSize(Banner, Tw, Th, LargeFont, 1.35f);
+        DrawBoldText(Banner, (Canvas->SizeX - Tw) * 0.5f, 38.f, FgPalette::GoldAccent, LargeFont, 1.35f, true);
+    }
+    else if (Mode->IsRoundLost())
+    {
+        const FString Banner = FString::Printf(TEXT("TIME UP  ·  SCORE %d/100  ·  [R] RETRY"), Mode->GetTimedScore(Player));
+        float Tw = 0.f, Th = 0.f;
+        GetTextSize(Banner, Tw, Th, LargeFont, 1.35f);
+        DrawBoldText(Banner, (Canvas->SizeX - Tw) * 0.5f, 38.f, FgPalette::HealthRed, LargeFont, 1.35f, true);
+    }
+    else if (Player->GetGrowthBannerTime() > 0.f)
+    {
+        const FString Banner = FString::Printf(TEXT("STAGE %d  ·  DAMAGE %d"), Stage, Player->GetBiteDamage());
+        float Tw = 0.f, Th = 0.f;
+        GetTextSize(Banner, Tw, Th, LargeFont, 1.45f);
+        DrawBoldText(Banner, (Canvas->SizeX - Tw) * 0.5f, 44.f, FgPalette::GoldAccent, LargeFont, 1.45f, true);
+    }
+    else if (bLowHealth)
+    {
+        const FString Warn = TEXT("LOW HEALTH — EAT OR RETREAT");
+        float Tw = 0.f, Th = 0.f;
+        GetTextSize(Warn, Tw, Th, MediumFont, 1.05f);
+        DrawBoldText(Warn, (Canvas->SizeX - Tw) * 0.5f, 44.f, FgPalette::HealthRed, MediumFont, 1.05f, true);
+    }
+    else if (Mode->IsPlayerThreatened() && !Mode->IsRoundWon())
+    {
+        const FString Warn = TEXT("! PREDATOR STALKING — USE [E] OR EVADE");
+        float Tw = 0.f, Th = 0.f;
+        GetTextSize(Warn, Tw, Th, SmallFont, 1.02f);
+        DrawBoldText(Warn, (Canvas->SizeX - Tw) * 0.5f, 44.f, FgPalette::GoldAccent, SmallFont, 1.02f, true);
+    }
+
+    // 9. Bite Teeth Crosshair, Suction Ring & Floating Damage Numbers.
     if (Player->IsBiteActive() || Mode->IsHoldingPrey())
     {
         const float ScaleRatio = Player->GetCurrentScale() / NurseryRules::StageScale(1, PlayerSpecies);
@@ -666,11 +727,10 @@ void ANurseryHUD::DrawHUD()
                 : (1.f - FMath::SmoothStep(0.f, 1.f, (Elapsed - 0.27f) / 0.18f));
             const float Impact = Player->GetBitePunch();
             const bool bHit = Impact > 0.f || bHolding;
-            FLinearColor Enamel = bHit
-                ? FLinearColor(1.f, 0.78f, 0.42f, Fade)
-                : FLinearColor(0.93f, 0.97f, 0.98f, Fade * 0.72f);
-            const float Spread = FMath::Lerp(3.f, 20.f, Open);
-            DrawBiteTeeth(FVector2D(Projected.X, Projected.Y), Spread, Enamel, Impact);
+            const FLinearColor Enamel = bHit
+                ? FLinearColor(1.f, 0.80f, 0.40f, Fade)
+                : FLinearColor(0.94f, 0.98f, 1.f, Fade * 0.78f);
+            DrawBiteTeeth(FVector2D(Projected.X, Projected.Y), FMath::Lerp(3.f, 20.f, Open), Enamel, Impact);
         }
     }
 
@@ -680,57 +740,41 @@ void ANurseryHUD::DrawHUD()
         if (Projected.Z > 0.f)
         {
             const float T = FMath::Clamp(Player->GetSuctionTime() / 0.28f, 0.f, 1.f);
-            DrawRing(FVector2D(Projected.X, Projected.Y), FMath::Lerp(10.f, 44.f, T), 2.0f,
-                FLinearColor(0.45f, 0.96f, 0.88f, T * 0.75f));
+            DrawRing(FVector2D(Projected.X, Projected.Y), FMath::Lerp(10.f, 44.f, T), 2.2f,
+                FLinearColor(0.36f, 0.96f, 0.92f, T * 0.78f));
         }
     }
 
-    // 11. World-projected damage numbers on living fish hits.
     for (const FDamagePopup& Popup : Mode->GetDamagePopups())
     {
         const FVector ScreenPos = Project(Popup.WorldLocation + FVector(0.f, 0.f, 28.f));
         if (ScreenPos.Z <= 0.f)
             continue;
         const float Alpha = FMath::Clamp(Popup.TimeRemaining / 0.58f, 0.f, 1.f);
-        DrawShadowText(FString::FromInt(Popup.Amount), ScreenPos.X, ScreenPos.Y - (1.f - Alpha) * 32.f,
-            FLinearColor(1.f, 0.84f, 0.34f, Alpha), MediumFont, 1.28f);
+        DrawBoldText(FString::FromInt(Popup.Amount), ScreenPos.X, ScreenPos.Y - (1.f - Alpha) * 34.f,
+            FLinearColor(1.f, 0.86f, 0.28f, Alpha), MediumFont, 1.38f, true);
     }
 
-    // 12. Pause Modal.
+    // 10. Pause Modal.
     if (Mode->GetSessionState() == ENurserySessionState::Paused)
     {
         DrawPauseModal(SmallFont, MediumFont, LargeFont);
         return;
     }
 
-    // 13. Toggleable Controls Overlay ([H]).
+    // 11. Toggleable Controls Overlay ([H]).
     if (Mode->IsHelpVisible())
     {
-        const float HelpX = 24.f;
-        const float HelpY = 22.f;
-        DrawGlassPanel(HelpX, HelpY, 378.f, 174.f, HUDPalette::DeepGlass, HUDPalette::AquaGlow, true);
-        DrawShadowText(TEXT("CONTROLS  ([H] CLOSE)"), HelpX + 14.f, HelpY + 10.f, HUDPalette::GoldGlow, SmallFont, 1.0f);
-        DrawShadowText(TEXT("W/S + Mouse/AD : Swim & steer  |  Shift : Sprint"), HelpX + 14.f, HelpY + 36.f, HUDPalette::TextBright, SmallFont, 0.92f);
-        DrawShadowText(TEXT("Left Click     : Bite prey  |  Hold LMB : Grab & Hold"), HelpX + 14.f, HelpY + 58.f, HUDPalette::TextBright, SmallFont, 0.92f);
-        DrawShadowText(TEXT("Right Click    : Swallow held / Suction eat"), HelpX + 14.f, HelpY + 80.f, HUDPalette::TextBright, SmallFont, 0.92f);
-        DrawShadowText(TEXT("Mouse Wheel    : Zoom camera in / out"), HelpX + 14.f, HelpY + 102.f, HUDPalette::TextBright, SmallFont, 0.92f);
-        DrawShadowText(TEXT("F / Tab / M    : Nest / Switch Fish / Cycle Mode"), HelpX + 14.f, HelpY + 124.f, HUDPalette::TextBright, SmallFont, 0.92f);
-        DrawShadowText(TEXT("P / R / F3     : Pause / Restart / FPS Telemetry"), HelpX + 14.f, HelpY + 146.f, HUDPalette::AquaGlow, SmallFont, 0.92f);
-    }
-
-    // 14. Live FPS / Frame-Time Telemetry Pill ([F3]).
-    if (Mode->IsPerfVisible())
-    {
-        const float FrameMs = FMath::Max(0.1f, Mode->GetSmoothedFrameMs());
-        const float Fps = 1000.f / FrameMs;
-        const float DepthM = FMath::Max(0.f, (100.f - Player->GetActorLocation().Z) * 0.01f);
-        const FString PerfText = FString::Printf(
-            TEXT("FPS %.0f  ·  %.1f ms (max %.1f)  ·  Fish %d  ·  %.1fm"),
-            Fps, FrameMs, Mode->GetWorstFrameMs(), Mode->GetLivingFishCount(), DepthM);
-        const float PillW = 396.f;
-        const float PillX = Canvas->SizeX - PillW - 22.f;
-        const float PillY = Canvas->SizeY - 38.f;
-        DrawGlassPanel(PillX, PillY, PillW, 24.f, HUDPalette::DeepGlass, HUDPalette::AquaSoft, false);
-        DrawShadowText(PerfText, PillX + 12.f, PillY + 5.f, HUDPalette::AquaGlow, SmallFont, 0.88f);
+        const float Hx = 20.f;
+        const float Hy = 92.f;
+        DrawPill(Hx, Hy, 376.f, 192.f, FgPalette::DarkBezel, FgPalette::RimLight);
+        DrawBoldText(TEXT("CONTROLS  ([H] CLOSE)"), Hx + 14.f, Hy + 10.f, FgPalette::GoldAccent, SmallFont, 1.0f, false);
+        DrawBoldText(TEXT("W/S + Mouse/AD : Swim & steer  |  Shift : Sprint"), Hx + 14.f, Hy + 36.f, FgPalette::TextWhite, SmallFont, 0.92f, false);
+        DrawBoldText(TEXT("Left Click     : Bite prey  |  Hold LMB : Grab & Hold"), Hx + 14.f, Hy + 58.f, FgPalette::TextWhite, SmallFont, 0.92f, false);
+        DrawBoldText(TEXT("Right Click    : Swallow held / Suction eat"), Hx + 14.f, Hy + 80.f, FgPalette::TextWhite, SmallFont, 0.92f, false);
+        DrawBoldText(TEXT("E              : Species Ability (Lunge / Reef Dart)"), Hx + 14.f, Hy + 102.f, FgPalette::GoldAccent, SmallFont, 0.92f, false);
+        DrawBoldText(TEXT("Mouse Wheel    : Zoom camera in / out"), Hx + 14.f, Hy + 124.f, FgPalette::TextWhite, SmallFont, 0.92f, false);
+        DrawBoldText(TEXT("F / Tab / M    : Nest / Switch Fish / Cycle Mode"), Hx + 14.f, Hy + 146.f, FgPalette::TextWhite, SmallFont, 0.92f, false);
+        DrawBoldText(TEXT("P / R / F3     : Pause / Restart / FPS Counter"), Hx + 14.f, Hy + 168.f, FgPalette::AquaAccent, SmallFont, 0.92f, false);
     }
 }

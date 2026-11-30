@@ -12,4 +12,7 @@ namespace NurseryAudio
     void PlayGrowth(UWorld* World);
     void PlayRivalCue(UWorld* World);
     void PlayNestCue(UWorld* World);
+    void PlayAbilityCue(UWorld* World, bool bPredatorLunge);
+    void PlayDangerPulse(UWorld* World);
+    void UpdateUnderwaterAmbience(UWorld* World, float DepthMeters, bool bPaused);
 }
