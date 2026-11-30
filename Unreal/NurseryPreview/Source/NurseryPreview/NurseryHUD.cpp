@@ -475,7 +475,7 @@ void ANurseryHUD::DrawHUD()
         const float HelpY = Canvas->SizeY - 196.f;
         DrawRect(FLinearColor(0.02f, 0.06f, 0.09f, 0.84f), HelpX, HelpY, 370.f, 172.f);
         DrawText(TEXT("CONTROLS  ([H] Close)"), FLinearColor(0.96f, 0.86f, 0.54f, 1.f), HelpX + 12.f, HelpY + 10.f, SmallFont, 1.05f);
-        DrawText(TEXT("WASD / Mouse  : Swim & steer  |  Shift : Sprint"), FLinearColor(0.9f, 0.96f, 1.f, 0.95f), HelpX + 12.f, HelpY + 36.f, SmallFont, 1.0f);
+        DrawText(TEXT("W/S + Mouse/AD: Swim & steer | Shift: Sprint | Wheel: Zoom"), FLinearColor(0.9f, 0.96f, 1.f, 0.95f), HelpX + 12.f, HelpY + 36.f, SmallFont, 1.0f);
         DrawText(TEXT("Left Click    : Bite prey or tear carcass"), FLinearColor(0.9f, 0.96f, 1.f, 0.95f), HelpX + 12.f, HelpY + 58.f, SmallFont, 1.0f);
         DrawText(TEXT("Right Click   : Swallow whole / eat flesh / plankton"), FLinearColor(0.9f, 0.96f, 1.f, 0.95f), HelpX + 12.f, HelpY + 80.f, SmallFont, 1.0f);
         DrawText(TEXT("F             : Lay eggs & feed fry (Clownfish)"), FLinearColor(0.9f, 0.96f, 1.f, 0.95f), HelpX + 12.f, HelpY + 102.f, SmallFont, 1.0f);

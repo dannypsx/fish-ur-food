@@ -559,12 +559,33 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     }
 
     const FRotator Aim = GetController() ? GetControlRotation() : GetActorRotation();
-    const FVector Forward = Aim.Vector();
-    const FVector Right = FRotationMatrix(FRotator(0, Aim.Yaw, 0)).GetUnitAxis(EAxis::Y);
-    const float TargetPace = SwimInput.X * (bActiveSprint ? 700.f : 370.f);
-    SwimPace = FMath::FInterpConstantTo(SwimPace, TargetPace, DeltaSeconds, 800.f);
-    const FVector StrafeVel = Right * (SwimInput.Y * 260.f);
-    const FVector Velocity = Forward * (SwimPace + LungeSpeed) + StrafeVel;
+
+    // Real fish movement: A/D steers/turns left & right (no sideways FPS crab-strafing!).
+    if (!FMath::IsNearlyZero(SwimInput.Y))
+    {
+        AddControllerYawInput(SwimInput.Y * 1.45f * DeltaSeconds * 60.f * 0.025f);
+        TurnBend = FMath::Clamp(TurnBend + SwimInput.Y * 3.8f * DeltaSeconds, -1.f, 1.f);
+    }
+
+    // Smoothly turn the fish's 3D body toward camera aim (like Unity PlayerController & Feed and Grow).
+    const FRotator TargetBodyRot(0.f, Aim.Yaw, 0.f);
+    const FRotator CurrentBodyRot = GetActorRotation();
+    const float YawDelta = FRotator::NormalizeAxis(TargetBodyRot.Yaw - CurrentBodyRot.Yaw);
+    const FRotator SmoothedBodyRot = FMath::RInterpTo(CurrentBodyRot, TargetBodyRot, DeltaSeconds, 7.5f);
+    SetActorRotation(SmoothedBodyRot);
+
+    // Drive body curve (TurnBend) and natural banking from actual yaw turn difference!
+    const float TargetBend = FMath::Clamp(YawDelta / 28.f, -1.f, 1.f);
+    TurnBend = FMath::FInterpTo(TurnBend, TargetBend, DeltaSeconds, 8.f);
+
+    // Thrust strictly along the fish's nose direction (forward W / gentle back-paddle S).
+    const float ClampedPitch = FMath::Clamp(FRotator::NormalizeAxis(Aim.Pitch), -58.f, 58.f);
+    const FVector SwimForward = FRotator(ClampedPitch, SmoothedBodyRot.Yaw, 0.f).Vector();
+    const float TargetPace = SwimInput.X > 0.f
+        ? SwimInput.X * (bActiveSprint ? 700.f : 370.f)
+        : SwimInput.X * 150.f;
+    SwimPace = FMath::FInterpConstantTo(SwimPace, TargetPace, DeltaSeconds, 760.f);
+    const FVector Velocity = SwimForward * (SwimPace + LungeSpeed);
 
     FVector Move = Velocity * DeltaSeconds;
     const FVector Position = GetActorLocation();
@@ -572,26 +593,28 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     Move.Y = FMath::Clamp(Position.Y + Move.Y, -3900., 3900.) - Position.Y;
     Move.Z = FMath::Clamp(Position.Z + Move.Z, Seabed(Position.X + Move.X, Position.Y + Move.Y) + 60., -55.) - Position.Z;
     AddActorWorldOffset(Move, true);
-    SetActorRotation(FRotator(0, Aim.Yaw, 0));
 
-    // Smooth body pitch & slight bank while turning/swimming; tail wave, TurnBend & jaw open run in material WPO!
-    TurnBend = FMath::FInterpTo(TurnBend, 0.f, DeltaSeconds, 5.5f);
+    // Smooth body pitch, natural turn bank, and speed-driven tail beat amplitude!
     SuctionTimer = FMath::Max(0.f, SuctionTimer - DeltaSeconds);
     const float ScaleRatio = CurrentScale / NurseryRules::StageScale(1, Species);
     Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength, DesiredArmLength * FMath::Lerp(1.f, ScaleRatio, 0.55f), DeltaSeconds, 7.f);
 
     FRotator FishPose = Fish->GetRelativeRotation();
-    FishPose.Pitch = -FMath::Clamp(FRotator::NormalizeAxis(Aim.Pitch), -55.f, 55.f);
+    FishPose.Pitch = FMath::FInterpTo(FishPose.Pitch, -ClampedPitch, DeltaSeconds, 9.f);
     const float SpeedFrac = FMath::Clamp(FMath::Abs(SwimPace) / 700.f, 0.f, 1.f);
     FishPose.Yaw = BaseMeshYaw;
-    FishPose.Roll = FMath::Sin(Now * (bActiveSprint ? 9.f : 5.f)) * (1.5f + SpeedFrac * 2.5f) - TurnBend * 14.f;
+    const float TargetRoll = -TurnBend * 22.f + FMath::Sin(Now * (bActiveSprint ? 8.f : 3.5f)) * (0.8f + SpeedFrac * 1.8f);
+    FishPose.Roll = FMath::FInterpTo(FishPose.Roll, TargetRoll, DeltaSeconds, 8.f);
     Fish->SetRelativeRotation(FishPose);
 
     const ANurseryPreviewMode* ModeForJaw = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
     const float VisualJaw = (ModeForJaw && ModeForJaw->IsHoldingPrey()) ? FMath::Max(BiteOpening, 0.48f) : BiteOpening;
+    const float TailAmp = bActiveSprint ? 1.45f : (SpeedFrac > 0.08f ? FMath::Lerp(0.55f, 1.05f, SpeedFrac) : 0.28f);
+    const float TailRate = bActiveSprint ? 15.0f : (SpeedFrac > 0.08f ? FMath::Lerp(6.2f, 10.5f, SpeedFrac) : 3.2f);
     Fish->SetScalarParameterValueOnMaterials(TEXT("JawOpen"), VisualJaw);
     Fish->SetScalarParameterValueOnMaterials(TEXT("TurnBend"), TurnBend);
-    AdvanceSwimPhase(DeltaSeconds, bActiveSprint ? 13.5f : FMath::Lerp(6.f, 9.5f, SpeedFrac));
+    Fish->SetScalarParameterValueOnMaterials(TEXT("SwimAmp"), TailAmp);
+    AdvanceSwimPhase(DeltaSeconds, TailRate);
 
     AdvanceDigestion(DeltaSeconds, bActiveSprint);
 

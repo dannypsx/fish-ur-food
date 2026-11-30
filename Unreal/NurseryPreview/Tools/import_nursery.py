@@ -241,9 +241,9 @@ def add_fish_animation(material):
         float height = saturate((LocalPos.z - BoundsMin.z) / bodyHeight);
         float tailWeight = 1.0 - smoothstep(0.08, 0.70, along);
         float phase = SwimPhase >= 0.0 ? SwimPhase : PhaseTime * SwimRate + SwimPhaseOffset;
-        float wave = sin(phase + along * 4.0);
-        float turnArc = bodyLength * 0.095 * tailWeight * TurnBend;
-        float3 offset = float3(bodyLength * 0.055 * tailWeight * tailWeight * wave + turnArc, 0.0, 0.0);
+        float wave = sin(phase + along * 4.2);
+        float turnArc = bodyLength * 0.11 * tailWeight * TurnBend;
+        float3 offset = float3(bodyLength * 0.058 * SwimAmp * tailWeight * tailWeight * wave + turnArc, 0.0, 0.0);
 
         float jawMask = smoothstep(0.76, 0.98, along) * (1.0 - smoothstep(0.25, 0.50, height));
         float angle = JawOpen * jawMask * 0.55;
@@ -261,7 +261,8 @@ def add_fish_animation(material):
         "PhaseTime": (time_node, ""),
     }
     for name, default in (("SwimRate", 6.5), ("SwimPhase", -1.0),
-                          ("SwimPhaseOffset", 0.0), ("JawOpen", 0.0), ("TurnBend", 0.0)):
+                          ("SwimPhaseOffset", 0.0), ("SwimAmp", 1.0),
+                          ("JawOpen", 0.0), ("TurnBend", 0.0)):
         parameter = EDITOR.create_material_expression(material, unreal.MaterialExpressionScalarParameter)
         parameter.set_editor_property("parameter_name", name)
         parameter.set_editor_property("default_value", default)
