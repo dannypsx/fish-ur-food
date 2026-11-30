@@ -1,0 +1,141 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Pawn.h"
+#include "NurseryTypes.h"
+#include "NurserySwimmer.generated.h"
+
+class UCameraComponent;
+class UCapsuleComponent;
+class UStaticMeshComponent;
+class USpringArmComponent;
+class UPointLightComponent;
+
+UCLASS()
+class NURSERYPREVIEW_API ANurserySwimmer : public APawn
+{
+    GENERATED_BODY()
+
+public:
+    ANurserySwimmer();
+    virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
+
+    float GetHealth() const { return Health; }
+    float GetMaxHealth() const { return MaxHealth; }
+    float GetStamina() const { return Stamina; }
+    float GetGut() const { return Gut; }
+    float GetDigested() const { return Digested; }
+    int32 GetStage() const { return Stage; }
+    int32 GetKills() const { return Kills; }
+    EPlayerSpecies GetPlayerSpecies() const { return Species; }
+    bool IsClownfish() const { return Species == EPlayerSpecies::Clownfish; }
+    int32 GetBiteDamage() const { return NurseryRules::BiteDamageForStage(Stage, Species); }
+    float GetCurrentScale() const { return CurrentScale; }
+    float GetGrowthBannerTime() const { return GrowthBannerTime; }
+    bool IsSprinting() const { return bActiveSprint; }
+    bool IsHoldingBite() const { return bHoldingBite; }
+    bool IsBiteActive() const { return BiteElapsed >= 0.f; }
+    float GetBiteElapsed() const { return BiteElapsed; }
+    float GetBiteOpening() const { return BiteOpening; }
+    float GetBitePunch() const { return BitePunch; }
+    float GetSuctionTime() const;
+    float GetAbilityCooldownRemaining() const { return AbilityCooldownRemaining; }
+    float GetAbilityCooldownDuration() const;
+    bool IsAbilityActive() const { return AbilityTime > 0.f; }
+    FText GetAbilityDisplayName() const;
+    bool HasReefDartEvasion() const { return IsClownfish() && IsAbilityActive(); }
+    bool HasAmbushLunge() const { return !IsClownfish() && IsAbilityActive(); }
+    float GetOuchTime() const { return OuchTime; }
+
+    FVector GetMouthLocation() const;
+    FVector GetAimDirection() const;
+
+    bool CanStoreNutrition(float Amount) const;
+    bool AddToGut(float Amount);
+    void AdvanceDigestion(float DeltaSeconds, bool bSprintPenalty);
+    void RegisterKill() { ++Kills; }
+    void TriggerBitePunch() { BitePunch = 1.f; }
+    void ApplyPredatorDamage(float Amount);
+    void ResetToStart(const FVector& StartLocation, EPlayerSpecies NewSpecies);
+    void PromoteToStage(int32 NewStage);
+
+    bool ExecuteAbility();
+    bool ExecuteBite();
+    bool ExecuteSwallow();
+
+protected:
+    virtual void BeginPlay() override;
+    virtual void Tick(float DeltaSeconds) override;
+    virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
+
+private:
+    void Swim(float Value);
+    void Strafe(float Value);
+    void Turn(float Value);
+    void LookUp(float Value);
+    void ZoomCamera(float Value);
+    void StartSprint();
+    void StopSprint();
+    void Bite();
+    void ReleaseBite();
+    void Swallow();
+    void TendNest();
+    void SwitchSpecies();
+    void UseSpeciesAbility();
+    void HandleGamepadTop();
+    FVector AdvanceAbility(float DeltaSeconds);
+    void CycleMode();
+    void ToggleHelp();
+    void TogglePerf();
+    void ConfirmDive();
+    void TogglePause();
+    void BackToTitle();
+    void RequestRestart();
+    void ApplySpeciesAppearance();
+    void ApplyGrowthScale();
+    void AdvanceSwimPhase(float DeltaSeconds, float Rate);
+    void UpdateShowcase(float DeltaSeconds, bool bShowcase);
+    void UpdateUnderwaterGrade();
+
+    UPROPERTY(VisibleAnywhere) TObjectPtr<UCapsuleComponent> Body;
+    UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Fish;
+    UPROPERTY(VisibleAnywhere) TObjectPtr<USpringArmComponent> Boom;
+    UPROPERTY(VisibleAnywhere) TObjectPtr<UCameraComponent> Camera;
+    UPROPERTY(VisibleAnywhere) TObjectPtr<UPointLightComponent> ShowcaseLight;
+    float ShowcaseBlend = 0.f;
+
+    EPlayerSpecies Species = EPlayerSpecies::CoralHind;
+    FVector2D SwimInput = FVector2D::ZeroVector;
+    bool bSprinting = false;
+    bool bActiveSprint = false;
+    bool bSprintExhausted = false;
+    bool bHoldingBite = false;
+    float Health = 100.f;
+    float MaxHealth = 100.f;
+    float Stamina = 100.f;
+    float Gut = 0.f;
+    float Digested = 0.f;
+    int32 Stage = 1;
+    int32 Kills = 0;
+    float CurrentScale = 1.02f;
+    float BaseMeshScale = 1.f;
+    float BaseMeshYaw = 0.f;
+    float SwimPace = 0.f;
+    float SwimPhase = 0.f;
+    float TurnBend = 0.f;
+    float VisualPitch = 0.f;
+    float VisualRoll = 0.f;
+    float DesiredArmLength = 270.f;
+    float BiteElapsed = -1.f;
+    float BiteRecovery = 0.f;
+    float BiteOpening = 0.f;
+    bool bBiteResolved = false;
+    float BitePunch = 0.f;
+    float SuctionTimer = 0.f;
+    float AbilityTime = 0.f;
+    float AbilityCooldownRemaining = 0.f;
+    FVector AbilityDirection = FVector::ForwardVector;
+    float OuchTime = 0.f;
+    float GrowthBannerTime = 0.f;
+    double NextSwallowTime = 0.0;
+};

@@ -10,7 +10,8 @@ enum class ENurserySpecies : uint8
     Chromis,
     CoralHind,
     RivalPredator,
-    Clownfish
+    Clownfish,
+    Moray
 };
 
 enum class EPlayerSpecies : uint8
@@ -102,6 +103,7 @@ struct FReefFish
     bool bDenGuard = false;
     bool bGuardRetreated = false;
     bool bHeldByPlayer = false;
+    float CarcassRoll = 0.f;
 };
 
 struct FBloodPlume
@@ -179,8 +181,14 @@ namespace NurseryRules
             nullptr
         };
 
+        static const FSpeciesProfile Moray = {
+            TEXT("Reef moray"), 195.f, 1.63f, 22.f, 120, 5, 0, false, 0.30f, 180.f, 220.f, 400.f, 34.f,
+            TEXT("/Game/Imported/Materials/M_NurseryRival.M_NurseryRival")
+        };
+
         switch (Species)
         {
+        case ENurserySpecies::Moray:           return Moray;
         case ENurserySpecies::JuvenileChromis: return Juvenile;
         case ENurserySpecies::Chromis:         return Chromis;
         case ENurserySpecies::CoralHind:       return CoralHind;
