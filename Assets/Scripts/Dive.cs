@@ -26,6 +26,7 @@ public sealed partial class Dive : MonoBehaviour {
     readonly List<Transform> brood=new List<Transform>();
     readonly Mesh[] models=new Mesh[4];
     readonly Material[][] modelMaterials=new Material[4][];
+    readonly Mesh[][] modelLods=new Mesh[4][];
     // Hand-made models in Resources/Creatures/<id>, indexed like models[]; others keep ReefMesh.Fish().
     static readonly string[] creatureArt={null,"amphiprion_ocellaris",null,"cephalopholis_miniata"};
     SpeciesDefinition[] species;
@@ -120,6 +121,7 @@ public sealed partial class Dive : MonoBehaviour {
             var art=creatureArt[i]!=null?CreatureArt.Load(creatureArt[i],texturedSkin):null;
             models[i]=art!=null?art.mesh:ReefMesh.Fish(i);
             modelMaterials[i]=art!=null?art.materials:new[]{skin};
+            modelLods[i]=art?.lods;
         }
         var chunk=new ReefMesh();chunk.Limb(Vector3.down*.10f,Vector3.up*.11f,.17f,.07f,LagoonWorld.Tint("A92E44"),LagoonWorld.Tint("FFAC87"));
         Mesh morselMesh=chunk.Finish("Morsel");
@@ -184,7 +186,7 @@ public sealed partial class Dive : MonoBehaviour {
         };
         int prototype = profile.prototypeMesh;
         animal.model = fishModels.Rent(profile.displayName, models[prototype], position, profile.spawnScale,
-            modelMaterials[prototype]);
+            modelMaterials[prototype], modelLods[prototype]);
         animal.renderer = animal.model.GetComponent<MeshRenderer>();
         school.Add(animal);
         return animal;
