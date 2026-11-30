@@ -7,6 +7,7 @@ import unreal
 
 ROOT = Path(__file__).resolve().parents[3]
 FISH = ROOT / "Assets/Resources/Creatures/amphiprion_ocellaris"
+CORAL_HIND = ROOT / "Assets/Resources/Creatures/cephalopholis_miniata"
 REEF = ROOT / "Assets/Resources/ReefKit"
 MATERIALS = "/Game/Imported/Materials"
 ASSETS = unreal.EditorAssetLibrary
@@ -313,15 +314,15 @@ def add_foliage_sway(material):
     EDITOR.connect_material_property(custom, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
 
 
-def fish_surface(label, normal, roughness):
-    directory = "/Game/Imported/Fish/Textures"
-    albedo = import_asset(FISH / f"Ocellaris_{label}_Albedo.png", directory)
-    material = new_material(f"M_Ocellaris{label}")
+def fish_surface(folder, prefix, label, normal, roughness, tex_dir="/Game/Imported/Fish/Textures"):
+    albedo = import_asset(folder / f"{prefix}_{label}_Albedo.png", tex_dir)
+    material = new_material(f"M_{prefix}{label}")
     EDITOR.delete_all_material_expressions(material)
     wire(material, unreal.MaterialExpressionTextureSample, unreal.MaterialProperty.MP_BASE_COLOR, texture=albedo)
     wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=roughness)
+    wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.72)
     if normal:
-        texture = import_asset(FISH / f"Ocellaris_{label}_Normal.png", directory)
+        texture = import_asset(folder / f"{prefix}_{label}_Normal.png", tex_dir)
         texture.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_NORMALMAP)
         texture.set_editor_property("srgb", False)
         texture.set_editor_property("flip_green_channel", True)
@@ -332,24 +333,46 @@ def fish_surface(label, normal, roughness):
     return finish(material)
 
 
-def main():
-    fish = import_static(FISH / "amphiprion_ocellaris.fbx", "/Game/Imported/Fish", nanite=False)
-    for name in ("LimestoneBoulder", "LimestoneShelf", "Staghorn", "PlateCoral", "TubeSponges", "Seagrass", "Kelp"):
-        import_static(REEF / f"{name}.fbx", "/Game/Imported/Reef", nanite=True)
-
+def import_creature_mesh(folder, stem, prefix, slot_specs, tex_dir):
+    mesh = import_static(folder / f"{stem}.fbx", "/Game/Imported/Fish", nanite=False)
     materials = {
-        "skin": fish_surface("Skin", True, .31),
-        "fins": fish_surface("Fins", True, .46),
-        "pectoral": fish_surface("Pectoral", True, .45),
-        "eye": fish_surface("Eye", False, .18),
+        key: fish_surface(folder, prefix, label, has_normal, rough, tex_dir)
+        for key, (label, has_normal, rough) in slot_specs.items()
     }
-    for index, slot in enumerate(fish.get_editor_property("static_materials")):
+    for index, slot in enumerate(mesh.get_editor_property("static_materials")):
         label = str(slot.get_editor_property("material_slot_name")).lower()
         matches = [name for name in materials if name in label]
         if len(matches) != 1:
-            raise RuntimeError(f"Unrecognized clownfish material slot: {label}")
-        fish.set_material(index, materials[matches[0]])
-    ASSETS.save_loaded_asset(fish)
+            raise RuntimeError(f"Unrecognized {stem} material slot: {label}")
+        mesh.set_material(index, materials[matches[0]])
+    ASSETS.save_loaded_asset(mesh)
+    return mesh
+
+
+def main():
+    import_creature_mesh(
+        FISH, "amphiprion_ocellaris", "Ocellaris",
+        {
+            "skin": ("Skin", True, .28),
+            "fins": ("Fins", True, .42),
+            "pectoral": ("Pectoral", True, .42),
+            "eye": ("Eye", False, .15),
+        },
+        "/Game/Imported/Fish/Textures",
+    )
+    if (CORAL_HIND / "cephalopholis_miniata.fbx").is_file():
+        import_creature_mesh(
+            CORAL_HIND, "cephalopholis_miniata", "Grouper",
+            {
+                "skin": ("Skin", True, .26),
+                "fins": ("Fins", True, .40),
+                "pectoral": ("Pectoral", True, .40),
+                "eye": ("Eye", True, .14),
+            },
+            "/Game/Imported/Fish/GrouperTextures",
+        )
+    for name in ("LimestoneBoulder", "LimestoneShelf", "Staghorn", "PlateCoral", "TubeSponges", "Seagrass", "Kelp"):
+        import_static(REEF / f"{name}.fbx", "/Game/Imported/Reef", nanite=True)
 
     sand = surface("M_NurseryReefSand", (.38, .31, .21), .78)
     wire(sand, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.58)

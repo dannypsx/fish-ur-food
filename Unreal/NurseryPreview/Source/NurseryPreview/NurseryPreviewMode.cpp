@@ -33,6 +33,7 @@ namespace
     constexpr TCHAR PreyTag[] = TEXT("NurseryPrey");
     constexpr TCHAR WaterPath[] = TEXT("/Game/Imported/Materials/M_NurseryWaterReef.M_NurseryWaterReef");
     constexpr TCHAR ClownfishPath[] = TEXT("/Game/Imported/Fish/amphiprion_ocellaris.amphiprion_ocellaris");
+    constexpr TCHAR CoralHindPath[] = TEXT("/Game/Imported/Fish/cephalopholis_miniata.cephalopholis_miniata");
     constexpr TCHAR FleshMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryFlesh.M_NurseryFlesh");
     constexpr TCHAR BeaconMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryBeacon.M_NurseryBeacon");
     constexpr TCHAR DenBeaconMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryDenBeacon.M_NurseryDenBeacon");
@@ -78,6 +79,13 @@ namespace
     {
         const FVector Size = MeshSize(Mesh);
         return Size.Y > Size.X ? -90 : 180;
+    }
+
+    // Properly compose world/local swim orientation (Pitch, Yaw, Roll) ON TOP of the mesh's +Y->+X yaw correction
+    // so Pitch always tilts the nose up/down and Roll always banks left/right (never swapped by -90 deg Yaw!).
+    FQuat FishWorldQuat(const FRotator& SwimOrientation, float MeshYaw)
+    {
+        return SwimOrientation.Quaternion() * FRotator(0.f, MeshYaw, 0.f).Quaternion();
     }
 
     AStaticMeshActor* PlaceMesh(UWorld* World, UStaticMesh* Mesh, const FVector& Location,
@@ -180,12 +188,12 @@ ANurserySwimmer::ANurserySwimmer()
 
     Boom = CreateDefaultSubobject<USpringArmComponent>(TEXT("ChaseArm"));
     Boom->SetupAttachment(Body);
-    Boom->TargetArmLength = 295;
-    Boom->SocketOffset = FVector(0, 52, 42);
+    Boom->TargetArmLength = 270;
+    Boom->SocketOffset = FVector(0, 44, 38);
     Boom->bUsePawnControlRotation = true;
     Boom->bDoCollisionTest = true;
     Boom->bEnableCameraLag = true;
-    Boom->CameraLagSpeed = 9.f;
+    Boom->CameraLagSpeed = 12.f;
 
     Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("DiveCamera"));
     Camera->SetupAttachment(Boom, USpringArmComponent::SocketName);
@@ -209,7 +217,9 @@ void ANurserySwimmer::ApplySpeciesAppearance()
 {
     const ENurserySpecies Kind = IsClownfish() ? ENurserySpecies::Clownfish : ENurserySpecies::CoralHind;
     const FSpeciesProfile& Profile = NurseryRules::GetProfile(Kind);
-    UStaticMesh* Imported = LoadObject<UStaticMesh>(nullptr, ClownfishPath);
+    UStaticMesh* Imported = LoadObject<UStaticMesh>(nullptr, IsClownfish() ? ClownfishPath : CoralHindPath);
+    if (!Imported)
+        Imported = LoadObject<UStaticMesh>(nullptr, ClownfishPath);
     Fish->SetStaticMesh(Imported ? Imported : FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere")));
     BaseMeshScale = Imported ? static_cast<float>(ScaleToLength(Imported, Profile.BodyLengthCm)) : 0.76f;
     BaseMeshYaw = Imported ? static_cast<float>(FishYaw(Imported)) : 0.f;
@@ -221,7 +231,7 @@ void ANurserySwimmer::ApplySpeciesAppearance()
     }
     else if (Imported)
     {
-        // Restore original imported PBR clownfish materials (skin, fins, pectoral, eye).
+        // Restore original imported PBR creature materials (skin, fins, pectoral, eye).
         const int32 NumMats = Imported->GetStaticMaterials().Num();
         for (int32 Slot = 0; Slot < NumMats; ++Slot)
             Fish->SetMaterial(Slot, Imported->GetMaterial(Slot));
@@ -493,9 +503,12 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     {
         if (Mode->GetSessionState() == ENurserySessionState::Title)
         {
-            Fish->SetRelativeRotation(FRotator(-4.f, BaseMeshYaw + 26.f + 10.f * FMath::Sin(Now * 0.65), 0.f));
+            Fish->SetRelativeRotation(FishWorldQuat(
+                FRotator(-4.f, 26.f + 10.f * FMath::Sin(Now * 0.65), 0.f), BaseMeshYaw));
             Fish->SetScalarParameterValueOnMaterials(TEXT("JawOpen"), 0.f);
-            AdvanceSwimPhase(DeltaSeconds, 5.5f);
+            Fish->SetScalarParameterValueOnMaterials(TEXT("TurnBend"), 0.f);
+            Fish->SetScalarParameterValueOnMaterials(TEXT("SwimAmp"), 0.45f);
+            AdvanceSwimPhase(DeltaSeconds, 4.2f);
             const float Depth = FMath::GetMappedRangeValueClamped(FVector2D(-150, -1250), FVector2D(0, 1), GetActorLocation().Z);
             Camera->PostProcessSettings.ColorGain = FVector4(1. - Depth * .23, 1. - Depth * .06, 1. + Depth * .13, 1.);
             return;
@@ -579,16 +592,16 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
         TurnBend = FMath::Clamp(TurnBend + SwimInput.Y * 3.8f * DeltaSeconds, -1.f, 1.f);
     }
 
-    // Smoothly turn the fish's 3D body toward camera aim (like Unity PlayerController & Feed and Grow).
+    // Smoothly turn the fish's 3D body toward camera aim (snappy & fluid like Unity PlayerController).
     const FRotator TargetBodyRot(0.f, Aim.Yaw, 0.f);
     const FRotator CurrentBodyRot = GetActorRotation();
     const float YawDelta = FRotator::NormalizeAxis(TargetBodyRot.Yaw - CurrentBodyRot.Yaw);
-    const FRotator SmoothedBodyRot = FMath::RInterpTo(CurrentBodyRot, TargetBodyRot, DeltaSeconds, 7.5f);
+    const FRotator SmoothedBodyRot = FMath::RInterpTo(CurrentBodyRot, TargetBodyRot, DeltaSeconds, 10.5f);
     SetActorRotation(SmoothedBodyRot);
 
-    // Drive body curve (TurnBend) and natural banking from actual yaw turn difference!
-    const float TargetBend = FMath::Clamp(YawDelta / 28.f, -1.f, 1.f);
-    TurnBend = FMath::FInterpTo(TurnBend, TargetBend, DeltaSeconds, 8.f);
+    // Drive body curve (TurnBend) and true lateral bank (Roll) from actual yaw turn difference!
+    const float TargetBend = FMath::Clamp(YawDelta / 26.f, -1.f, 1.f);
+    TurnBend = FMath::FInterpTo(TurnBend, TargetBend, DeltaSeconds, 9.f);
 
     // Thrust strictly along the fish's nose direction (forward W / gentle back-paddle S).
     const float ClampedPitch = FMath::Clamp(FRotator::NormalizeAxis(Aim.Pitch), -58.f, 58.f);
@@ -596,7 +609,7 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     const float TargetPace = SwimInput.X > 0.f
         ? SwimInput.X * (bActiveSprint ? 700.f : 370.f)
         : SwimInput.X * 150.f;
-    SwimPace = FMath::FInterpConstantTo(SwimPace, TargetPace, DeltaSeconds, 760.f);
+    SwimPace = FMath::FInterpConstantTo(SwimPace, TargetPace, DeltaSeconds, 800.f);
     const FVector Velocity = SwimForward * (SwimPace + LungeSpeed);
 
     FVector Move = Velocity * DeltaSeconds;
@@ -606,18 +619,16 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     Move.Z = FMath::Clamp(Position.Z + Move.Z, Seabed(Position.X + Move.X, Position.Y + Move.Y) + 60., -55.) - Position.Z;
     AddActorWorldOffset(Move, true);
 
-    // Smooth body pitch, natural turn bank, and speed-driven tail beat amplitude!
+    // Properly composed quaternion: Pitch ALWAYS tilts nose up/down, Roll ALWAYS banks left/right!
     SuctionTimer = FMath::Max(0.f, SuctionTimer - DeltaSeconds);
     const float ScaleRatio = CurrentScale / NurseryRules::StageScale(1, Species);
-    Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength, DesiredArmLength * FMath::Lerp(1.f, ScaleRatio, 0.55f), DeltaSeconds, 7.f);
+    Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength, DesiredArmLength * FMath::Lerp(1.f, ScaleRatio, 0.55f), DeltaSeconds, 8.f);
 
-    FRotator FishPose = Fish->GetRelativeRotation();
-    FishPose.Pitch = FMath::FInterpTo(FishPose.Pitch, -ClampedPitch, DeltaSeconds, 9.f);
     const float SpeedFrac = FMath::Clamp(FMath::Abs(SwimPace) / 700.f, 0.f, 1.f);
-    FishPose.Yaw = BaseMeshYaw;
-    const float TargetRoll = -TurnBend * 22.f + FMath::Sin(Now * (bActiveSprint ? 8.f : 3.5f)) * (0.8f + SpeedFrac * 1.8f);
-    FishPose.Roll = FMath::FInterpTo(FishPose.Roll, TargetRoll, DeltaSeconds, 8.f);
-    Fish->SetRelativeRotation(FishPose);
+    VisualPitch = FMath::FInterpTo(VisualPitch, ClampedPitch, DeltaSeconds, 11.f);
+    const float TargetRoll = TurnBend * 18.f;
+    VisualRoll = FMath::FInterpTo(VisualRoll, TargetRoll, DeltaSeconds, 9.f);
+    Fish->SetRelativeRotation(FishWorldQuat(FRotator(VisualPitch, 0.f, VisualRoll), BaseMeshYaw));
 
     const ANurseryPreviewMode* ModeForJaw = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
     const float VisualJaw = (ModeForJaw && ModeForJaw->IsHoldingPrey()) ? FMath::Max(BiteOpening, 0.48f) : BiteOpening;
@@ -713,7 +724,10 @@ int32 ANurseryPreviewMode::SpawnFish(ENurserySpecies Species, const FVector& Loc
     int32 SchoolIndex, float Phase, bool bScavenger, bool bDenGuard)
 {
     const FSpeciesProfile& Profile = NurseryRules::GetProfile(Species);
-    UStaticMesh* Mesh = FindMesh(ClownfishPath, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+    const bool bUseCoralHindMesh = (Species == ENurserySpecies::CoralHind || Species == ENurserySpecies::RivalPredator);
+    UStaticMesh* Mesh = bUseCoralHindMesh ? LoadObject<UStaticMesh>(nullptr, CoralHindPath) : nullptr;
+    if (!Mesh)
+        Mesh = FindMesh(ClownfishPath, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
     const float MeshScale = static_cast<float>(ScaleToLength(Mesh, Profile.BodyLengthCm));
 
     FVector ClampedPos = Location;
@@ -1464,9 +1478,8 @@ void ANurseryPreviewMode::AdvanceBrood(float DeltaSeconds, ANurserySwimmer* Play
                 15.f + 10.f * FMath::Sin(Phase * 1.5f));
             Fry->SetActorLocation(Pos);
             const FVector Tangent(-FMath::Sin(Phase), FMath::Cos(Phase), 0.f);
-            FRotator Facing = Tangent.Rotation();
-            Facing.Yaw += FishYaw(Fry->GetStaticMeshComponent()->GetStaticMesh());
-            Fry->SetActorRotation(Facing);
+            const float FryMeshYaw = static_cast<float>(FishYaw(Fry->GetStaticMeshComponent()->GetStaticMesh()));
+            Fry->SetActorRotation(FishWorldQuat(Tangent.Rotation(), FryMeshYaw));
         }
     }
 }
@@ -2311,8 +2324,10 @@ void ANurseryPreviewMode::MoveReefFish(FReefFish& Fish, const FVector& DesiredHe
     }
 
     FRotator Facing = Fish.Heading.Rotation();
-    Facing.Yaw += FishYaw(Actor->GetStaticMeshComponent()->GetStaticMesh());
-    Actor->SetActorRotation(Facing);
+    Facing.Pitch = FMath::Clamp(FRotator::NormalizeAxis(Facing.Pitch), -40.f, 40.f);
+    Facing.Roll = 0.f;
+    const float MeshYaw = static_cast<float>(FishYaw(Actor->GetStaticMeshComponent()->GetStaticMesh()));
+    Actor->SetActorRotation(FishWorldQuat(Facing, MeshYaw));
 }
 
 void ANurseryPreviewMode::AdvanceSchool(float DeltaSeconds, ANurserySwimmer* Player)
@@ -2453,7 +2468,8 @@ void ANurseryPreviewMode::AdvanceSchool(float DeltaSeconds, ANurserySwimmer* Pla
 
 void ANurseryPreviewMode::RunSmokeTest()
 {
-    const bool bHasFish = LoadObject<UStaticMesh>(nullptr, ClownfishPath) != nullptr;
+    const bool bHasFish = LoadObject<UStaticMesh>(nullptr, ClownfishPath) != nullptr
+        && LoadObject<UStaticMesh>(nullptr, CoralHindPath) != nullptr;
     const bool bHasWater = LoadObject<UMaterialInterface>(nullptr, WaterPath) != nullptr;
 
     // 1. Population & schooling checks (3 juveniles + 40 chromis + 1 scavenger + 1 den guard = 45).
