@@ -189,7 +189,9 @@ private:
     bool NearSite(const FVector& Pos, const FVector& Site, float RadiusCm) const;
 
     void AdvanceSchool(float DeltaSeconds, ANurserySwimmer* Player);
-    void AdvanceScavenger(FReefFish& Rival, int32 RivalIndex, float DeltaSeconds, ANurserySwimmer* Player);
+    void AdvanceScavenger(FReefFish& Rival, float DeltaSeconds, ANurserySwimmer* Player);
+    void MoveReefFish(FReefFish& Fish, const FVector& DesiredHeading, float Speed,
+        float DeltaSeconds, float TurnRate, float Radius, double FloorClearance, double Ceiling, float RecoilDecay);
     void AdvanceDenGuard(FReefFish& Guard, float DeltaSeconds, ANurserySwimmer* Player);
     void AdvanceDen(float DeltaSeconds, ANurserySwimmer* Player);
     void AdvanceBrood(float DeltaSeconds, ANurserySwimmer* Player);

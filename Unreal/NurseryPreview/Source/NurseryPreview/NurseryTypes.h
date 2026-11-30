@@ -85,7 +85,10 @@ struct FReefFish
     int32 Health = 24;
     int32 MaxHealth = 24;
     int32 Portions = 3;
+    FVector LastThreatPosition = FVector::ZeroVector;
+    FVector LastSeenPlayerPosition = FVector::ZeroVector;
     float Fear = 0.f;
+    float PursuitMemory = 0.f;
     float CarcassLife = 0.f;
     float AttackCooldown = 0.f;
     float BaseScale = 1.f;
