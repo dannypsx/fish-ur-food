@@ -80,6 +80,7 @@ private:
     void RequestRestart();
     void ApplySpeciesAppearance();
     void ApplyGrowthScale();
+    void AdvanceSwimPhase(float DeltaSeconds, float Rate);
 
     UPROPERTY(VisibleAnywhere) TObjectPtr<UCapsuleComponent> Body;
     UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Fish;
@@ -100,6 +101,7 @@ private:
     float BaseMeshScale = 1.f;
     float BaseMeshYaw = 0.f;
     float SwimPace = 0.f;
+    float SwimPhase = 0.f;
     float BiteElapsed = -1.f;
     float BiteRecovery = 0.f;
     float BiteOpening = 0.f;
@@ -189,7 +191,9 @@ private:
     bool NearSite(const FVector& Pos, const FVector& Site, float RadiusCm) const;
 
     void AdvanceSchool(float DeltaSeconds, ANurserySwimmer* Player);
-    void AdvanceScavenger(FReefFish& Rival, int32 RivalIndex, float DeltaSeconds, ANurserySwimmer* Player);
+    void AdvanceScavenger(FReefFish& Rival, float DeltaSeconds, ANurserySwimmer* Player);
+    void MoveReefFish(FReefFish& Fish, const FVector& DesiredHeading, float Speed,
+        float DeltaSeconds, float TurnRate, float Radius, double FloorClearance, double Ceiling, float RecoilDecay);
     void AdvanceDenGuard(FReefFish& Guard, float DeltaSeconds, ANurserySwimmer* Player);
     void AdvanceDen(float DeltaSeconds, ANurserySwimmer* Player);
     void AdvanceBrood(float DeltaSeconds, ANurserySwimmer* Player);
