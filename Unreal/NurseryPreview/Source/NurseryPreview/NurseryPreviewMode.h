@@ -132,7 +132,7 @@ private:
     TArray<FVector> SnowOffsets;
 
     ENurserySessionState SessionState = ENurserySessionState::Title;
-    ENurseryDiveMode DiveMode = ENurseryDiveMode::Nursery;
+    ENurseryDiveMode DiveMode = ENurseryDiveMode::FreeSwim;
     EPlayerSpecies ActiveSpecies = EPlayerSpecies::CoralHind;
     EFirstMealGoal FirstGoal = EFirstMealGoal::HuntFirstMeal;
     ENestState NestState = ENestState::Empty;

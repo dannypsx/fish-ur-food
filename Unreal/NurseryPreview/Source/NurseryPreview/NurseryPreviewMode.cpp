@@ -488,8 +488,11 @@ void ANurserySwimmer::ApplyPredatorDamage(float Amount)
     NurseryAudio::PlayBiteHit(GetWorld());
     if (Health <= 0.f)
     {
-        if (const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
+        if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
+        {
+            Mode->ReleaseHeldPrey(this);
             ResetToStart(Mode->GetStartLocationFor(Species), Species);
+        }
     }
 }
 
@@ -1434,9 +1437,12 @@ bool ANurseryPreviewMode::TryTendNest(ANurserySwimmer* Player)
         if (BroodFed >= 3)
         {
             NestState = ENestState::Complete;
-            bRoundWon = true;
-            bClownfishCleared = true;
-            SaveProgress();
+            if (DiveMode == ENurseryDiveMode::Nursery)
+            {
+                bRoundWon = true;
+                bClownfishCleared = true;
+                SaveProgress();
+            }
             Player->PromoteToStage(4);
             UpdateBeacons(Player);
         }
@@ -2287,7 +2293,8 @@ void ANurseryPreviewMode::RefillPreyIfLow(float DeltaSeconds)
 
 void ANurseryPreviewMode::AdvanceDen(float DeltaSeconds, ANurserySwimmer* Player)
 {
-    if (!Player || Player->IsClownfish() || bRoundWon || Player->GetStage() != 3)
+    if (DiveMode != ENurseryDiveMode::Nursery || !Player || Player->IsClownfish()
+        || bRoundWon || Player->GetStage() != 3)
         return;
 
     const FVector PlayerPos = Player->GetActorLocation();
@@ -2578,6 +2585,8 @@ void ANurseryPreviewMode::AdvanceSchool(float DeltaSeconds, ANurserySwimmer* Pla
 
 void ANurseryPreviewMode::RunSmokeTest()
 {
+    const bool bFreeSwimIsDefault = DiveMode == ENurseryDiveMode::FreeSwim;
+    DiveMode = ENurseryDiveMode::Nursery; // Run the original nest and den progression checks in Nursery.
     const bool bHasFish = LoadObject<UStaticMesh>(nullptr, ClownfishPath) != nullptr
         && LoadObject<UStaticMesh>(nullptr, CoralHindPath) != nullptr;
     const bool bHasWater = LoadObject<UMaterialInterface>(nullptr, WaterPath) != nullptr;
@@ -2701,7 +2710,25 @@ void ANurseryPreviewMode::RunSmokeTest()
     }
     const bool bClownWin = bRoundWon && NestState == ENestState::Complete && BroodFed == 3 && TestPlayer->GetStage() == 4;
 
-    // 10. Timed mode (10:00), Marine Snow, and Title/Pause session flow verification.
+    // Free Swim continues after nesting and after the timed limit would have expired.
+    SetDiveMode(TestPlayer, ENurseryDiveMode::FreeSwim);
+    TestPlayer->PromoteToStage(3);
+    NestState = ENestState::Fry;
+    Provisions = 1;
+    BroodFed = 2;
+    TestPlayer->SetActorLocation(ActiveNestLocation);
+    const bool bNestIsOptional = TryTendNest(TestPlayer) && NestState == ENestState::Complete;
+    AdvanceTimedClock(NurseryRules::TimedRoundDurationSeconds + 1.f, TestPlayer);
+    const bool bFreeSwimContinues = bNestIsOptional && TestPlayer->GetStage() == 4 && !bRoundWon && !bRoundLost;
+    TestPlayer->ApplyPredatorDamage(TestPlayer->GetMaxHealth());
+    const bool bFreshLife = TestPlayer->GetStage() == 1 && TestPlayer->GetGut() == 0.f
+        && TestPlayer->GetDigested() == 0.f && TestPlayer->GetHealth() == TestPlayer->GetMaxHealth()
+        && TestPlayer->GetActorLocation().Equals(GetStartLocationFor(EPlayerSpecies::Clownfish));
+    const bool bPlaytestBasics = bFreeSwimIsDefault && bFreeSwimContinues && bFreshLife;
+    UE_LOG(LogTemp, Display, TEXT("NURSERY_M1_PLAYTEST (freeSwimDefault=%d, noForcedEnd=%d, freshLife=%d)"),
+        bFreeSwimIsDefault, bFreeSwimContinues, bFreshLife);
+
+    // Timed mode remains a separate option with a round limit.
     SetDiveMode(TestPlayer, ENurseryDiveMode::Timed);
     const bool bTimedStarted = DiveMode == ENurseryDiveMode::Timed && FMath::IsNearlyEqual(TimedRemaining, 600.f, 0.1f);
     AdvanceTimedClock(5.f, TestPlayer);
@@ -2793,7 +2820,7 @@ void ANurseryPreviewMode::RunSmokeTest()
 
     const bool bPredatorAI = RunPredatorSmokeTest(TestPlayer);
     const bool bAbilitiesAndMoray = RunAbilityAndMoraySmokeTest(TestPlayer);
-    const bool bReady = bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
+    const bool bReady = bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
         && bOpenWaterMiss && bRockBlocksSight && bKilledJuvenile && bSwallowedJuvenile
         && bHit1 && bHit2 && bTear1 && bRivalAlerted && bEat1 && bTear2 && bEat2
         && bFirstMealGutOk && bGrewToStage2 && bGrewToStage3 && bSwallowedLiveChromis
