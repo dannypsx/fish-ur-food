@@ -5,6 +5,15 @@ public sealed class LagoonWorld {
     static readonly Vector3 ReefSunDirection = new Vector3(-.39f,.82f,.42f).normalized;
     const int ReefLayer=8, ReefMask=1<<ReefLayer;
     const float ContactSkin=.025f;
+    // A rock swim-through beside the clownfish shelter (Dive.NestPoint at -0.75,-4.45,-10.4).
+    // Fish collide as capsules of radius 0.35 x scale. The mouths are 0.64 wide, so a stage-1
+    // clownfish (scale 0.8, radius 0.28) slips through and every coral hind (scale 1.02 or more,
+    // radius 0.357 or more) has to swim around the rock. The open end faces the hind that patrols
+    // around (3.2,-5.5) in the clownfish Nursery.
+    public static readonly Vector3 SwimThroughShelterEnd=new Vector3(.32f,-4.45f,-9.08f);
+    public static readonly Vector3 SwimThroughOpenEnd=new Vector3(1.64f,-4.45f,-7.44f);
+    public const float SwimThroughMouthWidth=.64f;
+    public const string SwimThroughName="Shelter swim-through";
     public static float Bed(float x,float z){return -7+1.4f*Mathf.Sin(.135f*x)+1.2f*Mathf.Cos(.17f*z)-Mathf.SmoothStep(0,5,Mathf.InverseLerp(4,30,z));}
     public static Color Tint(string hex){Color c;ColorUtility.TryParseHtmlString("#"+hex,out c);return c;}
     public static GameObject Model(string name,Mesh mesh,Material material,Transform parent=null){
@@ -211,7 +220,104 @@ public sealed class LagoonWorld {
         Place(kit[0],reefMaterial,parent,12.3f,19.6f,2.2f,3.08f,random);
         Place(kit[3],coralMaterials[0],parent,12.5f,19.1f,1.32f,4.2f,random);
         BuildReefLandmarks(parent,reefMaterial,coralMaterials);
+        BuildShelterSwimThrough(parent,reefMaterial,coralMaterials[3]);
         BuildReefGlow(formations);
+    }
+
+    // One limestone outcrop with a bore along SwimThroughShelterEnd -> SwimThroughOpenEnd. The bore
+    // is narrowest at both mouths and opens up inside, so the chase camera has room behind the fish.
+    // Hinds fit inside the wide middle but can never get past a mouth to reach it.
+    static void BuildShelterSwimThrough(Transform parent,Material rockMaterial,Material fanMaterial)
+    {
+        var random=new System.Random(118);
+        var rock=new ReefMesh();
+        var points=new System.Collections.Generic.List<Vector3>();
+        int Add(Vector3 p,Color c){points.Add(p);return rock.Vertex(p,c);}
+        void Face(int a,int b,int c,int d,Vector3 outward){
+            if(Vector3.Dot(Vector3.Cross(points[b]-points[a],points[c]-points[a]),outward)>=0)rock.Quad(a,b,c,d);
+            else rock.Quad(a,d,c,b);
+        }
+
+        const int slices=14,sides=28;
+        const float hullInset=.5f,wall=.24f;
+        Vector3 start=SwimThroughShelterEnd,end=SwimThroughOpenEnd;
+        float length=Vector3.Distance(start,end);
+        Vector3 along=(end-start)/length,across=Vector3.Cross(Vector3.up,along).normalized;
+        Color baseColor=Tint("435057"),warm=Tint("9A8C78"),pale=Tint("A9B5A7"),cavity=Tint("3A464C");
+        var ribs=new float[sides];
+        for(int j=0;j<sides;j++)ribs[j]=Range(random,.88f,1.14f);
+        // Bore cross-section at a fraction of its length: narrow at the mouths, roomy inside.
+        Vector2 Bore(float t,float angle){
+            float open=Mathf.SmoothStep(0,1,Mathf.Min(t,1-t)/.35f);
+            float wobble=1+.05f*open*Mathf.Sin(angle*3+t*12.6f);
+            return new Vector2(Mathf.Cos(angle)*Mathf.Lerp(SwimThroughMouthWidth*.5f,.68f,open),
+                Mathf.Sin(angle)*Mathf.Lerp(.62f,1f,open))*wobble;
+        }
+        var inner=new Vector3[slices+1,sides];
+        var innerIndex=new int[slices+1,sides];
+        var outerIndex=new int[slices+1,sides];
+        for(int i=0;i<=slices;i++){
+            float s=i/(float)slices;
+            Vector3 centre=Vector3.Lerp(start,end,s);
+            // The hull is shorter than the bore; the rounded mouths below close the gap.
+            float hullAt=Mathf.Lerp(hullInset,length-hullInset,s);
+            Vector3 hull=start+along*hullAt;
+            float depth=centre.y-(Bed(hull.x,hull.z)-.35f);
+            float taper=.6f+.4f*Mathf.Sqrt(Mathf.Max(0,Mathf.Sin(Mathf.PI*s)));
+            for(int j=0;j<sides;j++){
+                float angle=j*Mathf.PI*2/sides,c=Mathf.Cos(angle),sn=Mathf.Sin(angle);
+                Vector2 bore=Bore(s,angle);
+                inner[i,j]=centre+across*bore.x+Vector3.up*bore.y;
+                float rib=ribs[j]*taper*(.9f+.2f*Mathf.PerlinNoise(i*.45f+3.1f,j*.37f+7.7f));
+                var shell=new Vector2(c*1.45f*rib*(1+.45f*Mathf.Max(0,-sn)),sn>=0?sn*1.15f*rib:-Mathf.Pow(-sn,.55f)*depth);
+                float least=Bore(hullAt/length,angle).magnitude+wall;
+                if(shell.magnitude<least)shell=shell.normalized*least;
+                Vector3 outer=hull+across*shell.x+Vector3.up*shell.y;
+                float height=Mathf.InverseLerp(-depth,1.2f,shell.y);
+                Color stratum=Color.Lerp(baseColor,(i+j/3)%3==1?warm:pale,.25f+.6f*height)*Range(random,.88f,1.08f);
+                innerIndex[i,j]=Add(inner[i,j],Color.Lerp(cavity,stratum,.45f));
+                outerIndex[i,j]=Add(outer,stratum);
+            }
+        }
+        for(int i=0;i<slices;i++){
+            Vector3 centre=Vector3.Lerp(start,end,(i+.5f)/slices);
+            for(int j=0;j<sides;j++){
+                int k=(j+1)%sides;
+                Vector3 inMid=(inner[i,j]+inner[i+1,k])*.5f,outMid=(points[outerIndex[i,j]]+points[outerIndex[i+1,k]])*.5f;
+                Face(innerIndex[i,j],innerIndex[i+1,j],innerIndex[i+1,k],innerIndex[i,k],centre-inMid);
+                Face(outerIndex[i,j],outerIndex[i+1,j],outerIndex[i+1,k],outerIndex[i,k],Vector3.ProjectOnPlane(outMid-centre,along));
+            }
+        }
+        // Each mouth: a short countersink that steers a fish into the bore, then a rounded lip
+        // that curves back to the hull.
+        foreach(int i in new[]{0,slices}){
+            Vector3 facing=i==0?-along:along;
+            Vector3 mouth=i==0?start:end;
+            var rings=new int[5,sides];
+            for(int j=0;j<sides;j++){
+                Vector3 lip=inner[i,j],rim=points[outerIndex[i,j]];
+                Vector3 radial=Vector3.ProjectOnPlane(lip-mouth,along).normalized;
+                Vector3 sink=lip+radial*.16f+facing*.08f;
+                rings[0,j]=Add(lip,Color.Lerp(cavity,pale,.5f));
+                rings[1,j]=Add(sink,Color.Lerp(baseColor,pale,.55f));
+                for(int r=1;r<=2;r++){
+                    float t=r/3f;
+                    Vector3 p=Vector3.Lerp(sink,rim,t)+facing*(.22f*Mathf.Sin(Mathf.PI*t));
+                    rings[r+1,j]=Add(p,Color.Lerp(Color.Lerp(baseColor,pale,.5f),warm,.25f*r)*Range(random,.92f,1.06f));
+                }
+                rings[4,j]=outerIndex[i,j];
+            }
+            for(int r=0;r<4;r++)
+                for(int j=0;j<sides;j++){int k=(j+1)%sides;Face(rings[r,j],rings[r+1,j],rings[r+1,k],rings[r,k],facing);}
+        }
+
+        GameObject outcrop=Model(SwimThroughName,rock.Finish("Shelter swim-through rock"),rockMaterial,parent);
+        AddReefCollider(outcrop);
+        Vector3 top=Vector3.Lerp(start,end,.55f)+Vector3.up*1.12f;
+        GameObject fan=Model("Branching sea fan",MakeSeaFan(1.15f,random),fanMaterial,parent);
+        fan.transform.localPosition=top;
+        fan.transform.localRotation=Quaternion.Euler(0,Range(random,-20,20),Range(random,-8,8));
+        AddReefCollider(fan);
     }
 
     static void BuildReefLandmarks(Transform parent, Material rockMaterial, Material[] coralMaterials)
