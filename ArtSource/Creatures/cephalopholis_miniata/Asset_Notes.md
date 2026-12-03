@@ -1,4 +1,4 @@
-# Coral hind · Cephalopholis miniata (รอบแรก)
+# Coral hind · Cephalopholis miniata
 
 ไฟล์หลักคือ `cephalopholis_miniata.blend` บันทึกด้วย Blender 5.3.0 และฝังภาพไว้ครบ 8 ไฟล์ ใน repo จึงไม่เก็บ PNG แยกที่นี่ ส่วน PNG ที่เกมใช้อยู่ใน `Assets/Resources/Creatures/cephalopholis_miniata/` ภาพรวมด้านข้าง บน หน้า และตอนอ้าปากอยู่ใน `Coral_Hind_Views.jpg`
 
@@ -15,9 +15,12 @@
 - **ขนาดและทิศ:** ยาวจากปลายปากถึงปลายหาง 2.000 ม. หัวไปทาง −Y สันหลังชี้ +Z ทุกเมชมี origin ที่ (0, 0, 0)
 - **กราม:** `Jaw` เป็นขากรรไกรล่างชิ้นเดียว หมุนรอบแกน X ด้วยมุมบวกเพื่ออ้าปาก บานพับอยู่ที่ (y −0.708, z −0.092) ตรงกับกฎของ `CreatureArt.cs` (ใช้ Y สูงสุดและ Z สูงสุดของ `Jaw`) และ empty `Jaw_Hinge` วางไว้ที่จุดเดียวกัน
 - **ปาก:** empty `Mouth` อยู่ที่ (0, −0.94, −0.098) กลางช่องปาก
-- **rig ในไฟล์ยังไม่ใช่ฉบับจริง:** มี `Armature` 9 กระดูก ท่า `Swim_Loop` และ `Bite` จากรุ่นแรกของ Antigravity ซึ่งจะเปลี่ยนในรอบสอง ดูข้อ "ยังไม่ได้ทำ"
-  - **ท่า `Swim_Loop` ส่ายหางกว้างเกินจริง (0.37 BL)** วัดเทียบวิดีโออ้างอิงแล้ว ปลาว่ายช้าด้วยครีบอกเป็นหลัก
-  - **เกมตอนนี้ไม่ใช้ rig:** `export_creature.py` ส่งออกเฉพาะเมชกับ `Mouth` และการว่ายมาจาก `LagoonTextured.shader`
+- **rig (รอบสอง):** `Armature` 17 กระดูก (`Root`, `Spine_01–03`, `Tail_01–03`, `Head`, `Jaw`, `Gill_L/R`, `Pectoral_L/R`, `Pelvic_L/R`, `Dorsal`, `Anal`)
+  - น้ำหนักไม่เกิน 4 กระดูกต่อจุด และ `Jaw` ผูกกับกระดูก `Jaw` 100%
+  - ท่า 6 ท่าที่ 30 fps: `Swim_Slow` (loop 0.75 Hz, หาง 0.18 BL), `Swim_Fast` (loop 1.5 Hz, ค่าตั้งเอง ยังไม่ได้วัด), `Turn_L`, `Turn_R`, `Bite` (อ้า 0.6 rad), `Idle_Hover` (loop)
+  - ทำโดย Antigravity และผ่านการตรวจของ Claude
+- **เกม Unity ไม่ใช้ rig:** `export_creature.py` ส่งออกเฉพาะเมชในท่าพักกับ `Mouth` ส่วนการว่ายมาจาก `LagoonTextured.shader` ซึ่งอ่านจังหวะจาก `motion_spec.json` (ดูข้อ "รอบสอง")
+- **Unreal และ engine อื่น:** ใช้ `export/cephalopholis_miniata_skeletal.fbx` (กระดูก + ท่าทั้ง 6) สร้างด้วย `tools/blender/export_skeletal.py`
 
 ## จำนวนสามเหลี่ยม
 
@@ -64,8 +67,30 @@
 - **เทสต์ EditMode:** ผ่าน 24/24
 - **ภาพในฉาก Nursery:** สร้างฉากด้วย `LagoonWorld.Create()` แล้วเรนเดอร์จากกล้องตามหลังสองระยะ ตอนอ้าปาก และคู่กับปลาการ์ตูน ภาพแนบไว้ใน PR
 
-## ยังไม่ได้ทำ (รอบสองของ #29)
+## รอบสอง (#29)
 
-- **rig และท่า:** ตามชื่อกระดูกในคู่มือ (`Root`, `Head`, `Jaw`, `Spine_*`, `Tail_*`, `Pectoral_*` …) โดย `Swim_*` ใช้ครีบอกพายตามวิดีโออ้างอิง
-- **LOD**
-- **ทดสอบจริง:** กด Play ใน Nursery ทั้งตอนเล่นเป็นปลากะรังและตอนเจอปลากะรัง AI และนำเข้า Unreal (`Unreal/NurseryPreview`)
+| ไฟล์ | สามเหลี่ยม | ใช้ทำอะไร |
+|---|---:|---|
+| `cephalopholis_miniata.fbx` | 17,926 | LOD0: ตัวผู้เล่นและปลา AI ระยะใกล้ |
+| `cephalopholis_miniata_LOD1.fbx` | 8,948 | LOD1: ไม่มีฟันกับซี่กรองเหงือก |
+| `cephalopholis_miniata_LOD2.fbx` | 4,472 | LOD2: ไม่มีซี่เหงือกด้วย |
+| `motion_spec.json` | – | จังหวะว่ายของชนิดนี้ |
+
+**วิธีสร้าง LOD:**
+1. รัน `tools/blender/make_creature_lod.py` กับไฟล์ `.blend` หลัก
+2. ส่งออกด้วย `export_creature.py -- cephalopholis_miniata LOD1` (หรือ `LOD2`)
+
+**ผลตรวจของ LOD:** ตาไม่ลดสามเหลี่ยมเพื่อไม่ให้ UV พับ และปากยังอ้าได้โดยไม่มีช่องมองทะลุ
+
+**ในเกม:**
+- `CreatureArt` โหลด LOD ด้วยสเกลและวัสดุชุดเดียวกับ LOD0
+- `CreatureLod` สลับเมชของปลา AI ตามขนาดบนจอ: ช่วง 1 (สเกล 1.02) เป็น LOD1 ที่ 6.3 ม. และ LOD2 ที่ 15.3 ม.
+- ตัวผู้เล่นใช้ LOD0 เสมอ
+
+**จังหวะว่ายจาก `motion_spec.json`:**
+- ใช้ cruise 0.75 Hz และหาง 0.18 BL peak-to-peak
+- ได้ `_SwimRate` 4.71 rad/s (ปลาการ์ตูนยังเป็นค่าเดิม 6) และ `_SwimScale` 0.55 ของคลื่นเดิม
+
+**ยังไม่ได้ทดสอบ:**
+- กด Play จริงใน Nursery
+- นำ `export/cephalopholis_miniata_skeletal.fbx` เข้า Unreal เพราะเครื่องนี้ไม่มี Unreal Engine

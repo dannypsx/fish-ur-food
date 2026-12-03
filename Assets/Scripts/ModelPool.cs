@@ -20,7 +20,9 @@ internal sealed class ModelPool : IDisposable
     }
 
     // materials: one per submesh of a textured creature model; null uses the pool's material.
-    internal Transform Rent(string name, Mesh mesh, Vector3 position, float scale = 1, Material[] materials = null)
+    // lods: mesh and its lighter versions (CreatureArt); null keeps one mesh at every distance.
+    internal Transform Rent(string name, Mesh mesh, Vector3 position, float scale = 1, Material[] materials = null,
+        Mesh[] lods = null)
     {
         Transform model = entries.Get();
         model.name = name;
@@ -28,6 +30,7 @@ internal sealed class ModelPool : IDisposable
         var renderer = model.GetComponent<MeshRenderer>();
         renderer.sharedMaterials = materials ?? defaultMaterials;
         renderer.SetPropertyBlock(null);
+        model.GetComponent<CreatureLod>().Configure(lods);
         model.SetPositionAndRotation(position, Quaternion.identity);
         model.localScale = Vector3.one * scale;
         model.gameObject.SetActive(true);
@@ -47,6 +50,7 @@ internal sealed class ModelPool : IDisposable
     {
         using var measurement = CreateMarker.Auto();
         Transform model = LagoonWorld.Model("Pooled model", null, material).transform;
+        model.gameObject.AddComponent<CreatureLod>().enabled = false;
         model.gameObject.SetActive(false);
         return model;
     }

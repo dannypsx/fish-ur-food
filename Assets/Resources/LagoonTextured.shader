@@ -1,5 +1,7 @@
 // Textured version of Lagoon.shader for hand-made creature models loaded by CreatureArt.
 // UV0 = texture coordinates, UV1 = (body swing weight, jaw weight).
+// _SwimRate / _SwimScale come from the species' motion_spec.json (CreatureArt); the defaults
+// give the same wave as Lagoon.shader.
 // Uses the same swim wave, sun, caustics and ReefOptics water fog as the procedural fish.
 Shader "Abyssborne/Lagoon Textured" {
     Properties {
@@ -11,6 +13,8 @@ Shader "Abyssborne/Lagoon Textured" {
         _JawOpen ("Jaw opening", Range(0,1)) = 0
         _JawHinge ("Jaw hinge (y, z)", Vector) = (-.022, .69, 0, 0)
         _JawAngle ("Jaw angle at full opening", Float) = .6
+        _SwimRate ("Swim wave rate (rad/s)", Float) = 6
+        _SwimScale ("Swim wave amplitude scale", Float) = 1
     }
     SubShader {
         Tags { "RenderType"="Opaque" }
@@ -19,7 +23,7 @@ Shader "Abyssborne/Lagoon Textured" {
         #include "UnityCG.cginc"
         #include "ReefOptics.cginc"
 
-        float _JawOpen, _JawAngle;
+        float _JawOpen, _JawAngle, _SwimRate, _SwimScale;
         float4 _JawHinge;
         struct App {
             float4 vertex : POSITION;
@@ -37,7 +41,7 @@ Shader "Abyssborne/Lagoon Textured" {
 
         void PoseFish(inout App v) {
             float phase=unity_ObjectToWorld._m03*1.6+unity_ObjectToWorld._m23;
-            v.vertex.x+=v.anim.x*sin(_Time.y*6+phase+v.vertex.z*2.2);
+            v.vertex.x+=_SwimScale*v.anim.x*sin(_Time.y*_SwimRate+phase+v.vertex.z*2.2);
             float rotation=_JawOpen*v.anim.y*_JawAngle;
             float2 hinge=_JawHinge.xy;
             v.vertex.yz=RotateJaw(v.vertex.yz-hinge,rotation)+hinge;

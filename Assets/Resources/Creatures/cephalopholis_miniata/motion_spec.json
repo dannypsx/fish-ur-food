@@ -1,0 +1,59 @@
+{
+  "_about": "Engine-neutral swimming numbers for the coral hind (Stage S3 copy, synced with S1 checked_by update + S3 video frame measurement plate + unmeasured burst values for Swim_Fast).",
+  "contract_version": "1.0",
+  "species_id": "cephalopholis_miniata",
+  "source_video": [
+    "E:\\model_blender\\Blue_Spotted_Grouper\\animation\\20261129-1749-31.4273547.mp4",
+    "E:\\model_blender\\Blue_Spotted_Grouper\\animation\\Recording 2026-11-30 180142.mp4 (probably AI-generated)",
+    "E:\\model_blender\\Blue_Spotted_Grouper\\animation\\Recording 2026-11-30 175855.mp4 (mouth, related species)"
+  ],
+  "measured_by": [
+    "antigravity"
+  ],
+  "checked_by": [
+    "claude"
+  ],
+  "swim_style": "subcarangiform",
+  "cruise": {
+    "tail_beat_hz": 0.75,
+    "tail_amplitude_pp_bl": 0.18,
+    "speed_bl_per_s": null,
+    "mode": "labriform: pectoral rowing drives slow cruise; tail sway small",
+    "tail_amplitude_pp_bl_note": "0.18 BL pp reconciled with S3 frame measurement (previews/video_measurement_tail_amplitude.png): straight cruise in primary video is broadside-cropped, while dead-on U-turn frames f0144/f0379 measure 0.27-0.30 BL one-side. v1 Swim_Loop's 0.368 BL rejected as rig overshoot."
+  },
+  "burst": {
+    "tail_beat_hz": 1.5,
+    "tail_amplitude_pp_bl": 0.25,
+    "speed_bl_per_s": null,
+    "status": "unmeasured",
+    "note": "unmeasured: reference video has no burst swimming; chosen for fast subcarangiform escape/ambush chase (~2x cruise beat frequency, moderate wider stroke with fins folded back)"
+  },
+  "turn_power_stroke": {
+    "tail_beat_hz": 0.9,
+    "tail_excursion_one_side_bl": 0.27
+  },
+  "wave_start_bl_from_snout": 0.42,
+  "wave_amplitude_curve": "grows smoothly from wave_start to the tail tip",
+  "head_yaw_deg_max": 3,
+  "pectoral": {
+    "cruise_stroke_hz": 0.75,
+    "turn_inner_flare_deg": 70,
+    "cruise_stroke_hz_note": "S3 Swim_Slow matches 0.75 Hz cruise cycle; Claude noted ~0.5 Hz in secondary video B (low confidence, AI-generated)."
+  },
+  "dorsal": {
+    "spiny_glide_fold_deg": 35,
+    "raised_when_turning": true
+  },
+  "jaw": {
+    "hinge_blender": [
+      0.0,
+      -0.708,
+      -0.092
+    ],
+    "max_angle_rad": 0.6,
+    "bite_open_s": 0.12,
+    "bite_close_s": 0.1
+  },
+  "notes": "Re-measured on decoded 30 fps frames of 20261129-1749-31.4273547.mp4 (previews/video_measurement_tail_amplitude.png). The 501-frame portrait clip (266x438) loops a 235-frame sequence twice (f0144 == f0379). Straight cruising is filmed broadside with tail tip cropped; dead-on head-on U-turn frames f0144/f0379 measure 118 px / 432 px = 0.273 BL one-side (0.30 BL at tail-plane caudal height H=115 px). v1 Swim_Loop's 0.368 BL pp was a rig angle-stacking overshoot and is replaced by Swim_Slow at 0.75 Hz / 0.180 BL pp. Burst values are unmeasured.",
+  "status": "checked_by_claude_and_updated_for_S3_burst_unmeasured"
+}
