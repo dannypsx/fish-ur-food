@@ -223,6 +223,44 @@ void ANurseryPreviewMode::AdvanceScavenger(FReefFish& Rival, float DeltaSeconds,
         DeltaSeconds, Speed > Profile.SwimSpeedCm ? 5.f : 3.5f, 20.f, 75.0, -95.0, 5.f);
 }
 
+void ANurseryPreviewMode::AdvanceOpenPredator(FReefFish& Hunter, float DeltaSeconds, ANurserySwimmer* Player)
+{
+    // Open-water Apex AI for Great Barracuda (fast burst hunter) & Blacktip Reef Shark (wide cruiser + blood frenzy).
+    const FSpeciesProfile& Profile = NurseryRules::GetProfile(Hunter.Species);
+    AStaticMeshActor* Actor = Hunter.Actor.Get();
+    const FVector Position = Actor->GetActorLocation();
+    const double Time = GetWorld()->GetTimeSeconds();
+    const bool bShark = Hunter.Species == ENurserySpecies::ReefShark;
+    const double PatrolR = bShark ? 880.0 : 580.0;
+    const double OrbitRate = bShark ? 0.19 : 0.34;
+
+    FVector Target = Hunter.Home + FVector(
+        PatrolR * FMath::Cos(Time * OrbitRate + Hunter.Phase),
+        PatrolR * 0.72 * FMath::Sin(Time * OrbitRate + Hunter.Phase),
+        45.0 * FMath::Sin(Time * 0.45 + Hunter.Phase));
+    float Speed = Profile.SwimSpeedCm;
+
+    const double DetectRange = bShark ? 980.0 : 760.0;
+    const bool bHunting = AdvancePredatorHunt(Hunter, DeltaSeconds, Player, DetectRange, Target, Speed);
+
+    // Sharks & Barracudas surge straight toward fresh blood plumes from long range!
+    const double FrenzyRange = bShark ? 1650.0 : 1050.0;
+    if (!bHunting && BloodScentTime > 0.f
+        && FVector::DistSquared(Position, BloodScentOrigin) <= FMath::Square(FrenzyRange)
+        && FVector::DistSquared(Position, BloodScentOrigin) > FMath::Square(110.0))
+    {
+        Target = BloodScentOrigin;
+        Speed = Profile.ChaseSpeedCm * 0.85f;
+    }
+
+    Actor->GetStaticMeshComponent()->SetScalarParameterValueOnMaterials(TEXT("JawOpen"),
+        Hunter.StrikeTime > 0.f ? 1.f : (Hunter.StrikeWindup > 0.f ? 0.48f : 0.f));
+    const float TurnRate = bShark ? 3.2f : 5.2f;
+    MoveReefFish(Hunter, (Target - Position).GetSafeNormal(), Speed,
+        DeltaSeconds, TurnRate, bShark ? 32.f : 18.f, bShark ? 110.0 : 75.0, -105.0, 4.5f,
+        Hunter.StrikeTime > 0.f ? Player : nullptr);
+}
+
 bool ANurseryPreviewMode::RunPredatorSmokeTest(ANurserySwimmer* Player)
 {
     FReefFish& Rival = ReefFish[ScavengerIndex];

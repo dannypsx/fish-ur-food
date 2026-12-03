@@ -41,6 +41,8 @@ namespace
     constexpr TCHAR CoralHindPath[] = TEXT("/Game/Imported/Fish/cephalopholis_miniata.cephalopholis_miniata");
     constexpr TCHAR MorayMeshPath[] = TEXT("/Game/Imported/Fish/moray_eel.moray_eel");
     constexpr TCHAR WhaleSharkMeshPath[] = TEXT("/Game/Imported/Fish/whale_shark.whale_shark");
+    constexpr TCHAR BarracudaMeshPath[] = TEXT("/Game/Imported/Fish/barracuda.barracuda");
+    constexpr TCHAR ReefSharkMeshPath[] = TEXT("/Game/Imported/Fish/reef_shark.reef_shark");
     constexpr TCHAR CoralHindSkelPath[] = TEXT("/Game/Imported/Fish/Skeletal/cephalopholis_miniata_skeletal.cephalopholis_miniata_skeletal");
     constexpr TCHAR CoralHindAnimIdlePath[] = TEXT("/Game/Imported/Fish/Skeletal/cephalopholis_miniata_skeletal_Anim_Armature_Idle_Hover.cephalopholis_miniata_skeletal_Anim_Armature_Idle_Hover");
     constexpr TCHAR CoralHindAnimSlowPath[] = TEXT("/Game/Imported/Fish/Skeletal/cephalopholis_miniata_skeletal_Anim_Armature_Swim_Slow.cephalopholis_miniata_skeletal_Anim_Armature_Swim_Slow");
@@ -444,6 +446,8 @@ void ANurserySwimmer::SetupPlayerInputComponent(UInputComponent* Input)
     Input->BindKey(EKeys::E, IE_Pressed, this, &ANurserySwimmer::UseSpeciesAbility);
     Input->BindKey(EKeys::Gamepad_FaceButton_Top, IE_Pressed, this, &ANurserySwimmer::HandleGamepadTop);
     Input->BindAction(TEXT("CycleMode"), IE_Pressed, this, &ANurserySwimmer::CycleMode);
+    Input->BindKey(EKeys::G, IE_Pressed, this, &ANurserySwimmer::CycleMap);
+    Input->BindKey(EKeys::L, IE_Pressed, this, &ANurserySwimmer::ToggleLanguage);
     Input->BindAction(TEXT("ToggleHelp"), IE_Pressed, this, &ANurserySwimmer::ToggleHelp);
     Input->BindAction(TEXT("TogglePerf"), IE_Pressed, this, &ANurserySwimmer::TogglePerf);
     Input->BindAction(TEXT("ConfirmDive"), IE_Pressed, this, &ANurserySwimmer::ConfirmDive);
@@ -530,6 +534,22 @@ void ANurserySwimmer::CycleMode()
             : Current == ENurseryDiveMode::FreeSwim ? ENurseryDiveMode::Timed : ENurseryDiveMode::Nursery;
         Mode->SetDiveMode(this, Next);
     }
+}
+
+void ANurserySwimmer::CycleMap()
+{
+    if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
+    {
+        const ENurseryMap Next = Mode->GetActiveMap() == ENurseryMap::AndamanLagoon
+            ? ENurseryMap::AbyssalDropOff : ENurseryMap::AndamanLagoon;
+        Mode->SetActiveMap(this, Next);
+    }
+}
+
+void ANurserySwimmer::ToggleLanguage()
+{
+    if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
+        Mode->ToggleLanguage();
 }
 
 void ANurserySwimmer::ToggleHelp()
@@ -935,9 +955,13 @@ int32 ANurseryPreviewMode::SpawnFish(ENurserySpecies Species, const FVector& Loc
 {
     const FSpeciesProfile& Profile = NurseryRules::GetProfile(Species);
     const bool bMoray = Species == ENurserySpecies::Moray;
+    const bool bBarracuda = Species == ENurserySpecies::Barracuda;
+    const bool bShark = Species == ENurserySpecies::ReefShark;
     const bool bUseCoralHindMesh = Species == ENurserySpecies::CoralHind || Species == ENurserySpecies::RivalPredator;
     UStaticMesh* Mesh = bMoray ? LoadObject<UStaticMesh>(nullptr, MorayMeshPath)
-        : (bUseCoralHindMesh ? LoadObject<UStaticMesh>(nullptr, CoralHindPath) : nullptr);
+        : (bBarracuda ? LoadObject<UStaticMesh>(nullptr, BarracudaMeshPath)
+        : (bShark ? LoadObject<UStaticMesh>(nullptr, ReefSharkMeshPath)
+        : (bUseCoralHindMesh ? LoadObject<UStaticMesh>(nullptr, CoralHindPath) : nullptr)));
     if (!Mesh)
         Mesh = FindMesh(ClownfishPath, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
     const float MeshScale = static_cast<float>(ScaleToLength(Mesh, Profile.BodyLengthCm));
@@ -1166,33 +1190,37 @@ void ANurseryPreviewMode::UpdateUnderwaterAtmosphere(const ANurserySwimmer* Play
         return;
 
     const float Z = static_cast<float>(Player->GetActorLocation().Z);
+    const bool bAbyssMap = ActiveMap == ENurseryMap::AbyssalDropOff;
     const float Twilight = FMath::SmoothStep(0.f, 1.f, FMath::GetRangePct(-180.f, -680.f, Z));
     const float Abyss = FMath::SmoothStep(0.f, 1.f, FMath::GetRangePct(-680.f, -1250.f, Z));
-    const float Depth = (Twilight + Abyss) * .5f;
+    const float Depth = bAbyssMap ? FMath::Clamp(0.55f + (Twilight + Abyss) * 0.25f, 0.f, 1.f) : (Twilight + Abyss) * .5f;
 
     if (UExponentialHeightFogComponent* Fog = FogComp.Get())
     {
-        const FLinearColor Shallows(.011f, .086f, .115f);
-        const FLinearColor Sapphire(.004f, .022f, .075f);
-        const FLinearColor Navy(.001f, .006f, .025f);
+        const FLinearColor Shallows = bAbyssMap ? FLinearColor(.004f, .026f, .072f) : FLinearColor(.011f, .086f, .115f);
+        const FLinearColor Sapphire = bAbyssMap ? FLinearColor(.002f, .012f, .052f) : FLinearColor(.004f, .022f, .075f);
+        const FLinearColor Navy(.001f, .005f, .024f);
         Fog->SetFogInscatteringColor(FMath::Lerp(FMath::Lerp(Shallows, Sapphire, Twilight), Navy, Abyss));
-        Fog->SetFogDensity(FMath::Lerp(.027f, .052f, Depth));
-        Fog->SetVolumetricFogExtinctionScale(FMath::Lerp(1.10f, 1.45f, Depth));
+        Fog->SetFogDensity(FMath::Lerp(bAbyssMap ? .034f : .027f, .056f, Depth));
+        Fog->SetVolumetricFogExtinctionScale(FMath::Lerp(bAbyssMap ? 1.25f : 1.10f, 1.50f, Depth));
 
-        const FLinearColor Albedo = FMath::Lerp(FLinearColor(.19f, .52f, .63f),
-            FLinearColor(.045f, .12f, .29f), Depth);
+        const FLinearColor Albedo = bAbyssMap
+            ? FMath::Lerp(FLinearColor(.08f, .34f, .64f), FLinearColor(.03f, .09f, .28f), Depth)
+            : FMath::Lerp(FLinearColor(.19f, .52f, .63f), FLinearColor(.045f, .12f, .29f), Depth);
         Fog->SetVolumetricFogAlbedo(Albedo.ToFColor(true));
     }
 
     if (UDirectionalLightComponent* Sun = SunLightComp.Get())
     {
-        Sun->SetIntensity(FMath::Lerp(10.5f, 3.4f, Depth));
-        Sun->SetLightColor(FMath::Lerp(FLinearColor(1.f, .91f, .78f), FLinearColor(.29f, .51f, .94f), Depth));
-        Sun->SetVolumetricScatteringIntensity(FMath::Lerp(4.1f, 1.0f, Depth));
+        Sun->SetIntensity(FMath::Lerp(bAbyssMap ? 6.8f : 10.5f, 3.0f, Depth));
+        Sun->SetLightColor(bAbyssMap
+            ? FMath::Lerp(FLinearColor(.42f, .76f, 1.f), FLinearColor(.20f, .40f, .92f), Depth)
+            : FMath::Lerp(FLinearColor(1.f, .91f, .78f), FLinearColor(.29f, .51f, .94f), Depth));
+        Sun->SetVolumetricScatteringIntensity(FMath::Lerp(bAbyssMap ? 4.8f : 4.1f, 1.2f, Depth));
     }
 
     if (USkyLightComponent* Sky = SkyLightComp.Get())
-        Sky->SetIntensity(FMath::Lerp(.39f, .10f, Depth));
+        Sky->SetIntensity(FMath::Lerp(bAbyssMap ? .24f : .39f, .09f, Depth));
 }
 
 bool ANurseryPreviewMode::ResolvePlayerBite(ANurserySwimmer* Player, const FVector& Origin, const FVector& Aim)
@@ -1301,8 +1329,10 @@ bool ANurseryPreviewMode::ResolvePlayerBite(ANurserySwimmer* Player, const FVect
         if (AStaticMeshActor* DeadActor = Target.Actor.Get())
             DeadActor->GetStaticMeshComponent()->SetScalarParameterValueOnMaterials(TEXT("SwimRate"), 0.f);
         Player->RegisterKill();
-        const int32 KillReward = (Target.Species == ENurserySpecies::RivalPredator || Target.Species == ENurserySpecies::Moray)
-            ? 120 : (Target.Species == ENurserySpecies::JuvenileChromis ? 15 : 30);
+        const int32 KillReward = Target.Species == ENurserySpecies::ReefShark ? 250
+            : (Target.Species == ENurserySpecies::RivalPredator || Target.Species == ENurserySpecies::Moray) ? 120
+            : (Target.Species == ENurserySpecies::Barracuda ? 95
+            : (Target.Species == ENurserySpecies::JuvenileChromis ? 15 : 30));
         Player->AddBiomass(KillReward);
         if (Player->IsMoray())
             Player->RestoreStamina(18.f);
@@ -1726,6 +1756,22 @@ void ANurseryPreviewMode::SetDiveMode(ANurserySwimmer* Player, ENurseryDiveMode 
     RestartRound(Player);
 }
 
+void ANurseryPreviewMode::SetActiveMap(ANurserySwimmer* Player, ENurseryMap NewMap)
+{
+    ActiveMap = NewMap;
+    BuildMapLandmarkProps();
+    SaveProgress();
+    RestartRound(Player);
+    if (Player)
+        UpdateUnderwaterAtmosphere(Player);
+}
+
+void ANurseryPreviewMode::ToggleLanguage()
+{
+    Language = Language == ENurseryLanguage::English ? ENurseryLanguage::Thai : ENurseryLanguage::English;
+    SaveProgress();
+}
+
 void ANurseryPreviewMode::LoadProgress()
 {
     if (FParse::Param(FCommandLine::Get(), TEXT("NurserySmoke")))
@@ -1735,10 +1781,14 @@ void ANurseryPreviewMode::LoadProgress()
         BestTimedScore = Save->BestTimedScore;
         bCoralHindCleared = Save->bCoralHindCleared;
         bClownfishCleared = Save->bClownfishCleared;
+        bMorayCleared = Save->bMorayCleared;
         SavedTotalKills = Save->TotalKills;
-        ActiveSpecies = Save->LastSpecies == 1 ? EPlayerSpecies::Clownfish : EPlayerSpecies::CoralHind;
+        ActiveSpecies = Save->LastSpecies == 1 ? EPlayerSpecies::Clownfish
+            : (Save->LastSpecies == 2 ? EPlayerSpecies::MorayEel : EPlayerSpecies::CoralHind);
         DiveMode = Save->LastMode == 1 ? ENurseryDiveMode::FreeSwim
             : Save->LastMode == 2 ? ENurseryDiveMode::Timed : ENurseryDiveMode::Nursery;
+        ActiveMap = Save->LastMap == 1 ? ENurseryMap::AbyssalDropOff : ENurseryMap::AndamanLagoon;
+        Language = Save->LastLanguage == 1 ? ENurseryLanguage::Thai : ENurseryLanguage::English;
     }
 }
 
@@ -1752,9 +1802,12 @@ void ANurseryPreviewMode::SaveProgress()
     Save->BestTimedScore = BestTimedScore;
     Save->bCoralHindCleared = bCoralHindCleared;
     Save->bClownfishCleared = bClownfishCleared;
+    Save->bMorayCleared = bMorayCleared;
     Save->TotalKills = SavedTotalKills;
     Save->LastSpecies = static_cast<uint8>(ActiveSpecies);
     Save->LastMode = static_cast<uint8>(DiveMode);
+    Save->LastMap = static_cast<uint8>(ActiveMap);
+    Save->LastLanguage = static_cast<uint8>(Language);
     UGameplayStatics::SaveGameToSlot(Save, TEXT("NurseryProfile"), 0);
 }
 
@@ -2213,6 +2266,7 @@ void ANurseryPreviewMode::BeginPlay()
     BuildBubbleVents();
     BuildShelterSwimThrough();
     BuildWhaleShark();
+    BuildMapLandmarkProps();
 
     AStaticMeshActor* Water = PlaceMesh(World, FindMesh(TEXT("/Engine/BasicShapes/Plane.Plane")),
         FVector(0, 0, 100), FVector(130, 130, 1), FRotator(180, 0, 0), false);
@@ -2352,6 +2406,20 @@ void ANurseryPreviewMode::PopulateCreatures()
     while (Crevice.Z < -190.0 && BlocksSight(Crevice, Crevice + FVector(240.0, 0.0, 0.0)))
         Crevice.Z += 40.0;
     MorayIndex = SpawnFish(ENurserySpecies::Moray, Crevice, Crevice, 102, 2.3f);
+
+    // Outer Reef Open-Water Apex Hunters: Great Barracuda & Blacktip Reef Shark!
+    SpawnFish(ENurserySpecies::Barracuda, FVector(1950.0, 950.0, -340.0), FVector(1950.0, 950.0, -340.0), 103, 0.5f);
+    SpawnFish(ENurserySpecies::ReefShark, FVector(2720.0, -280.0, -490.0), FVector(2720.0, -280.0, -490.0), 104, 1.8f);
+
+    // Map 2 (Abyssal Drop-Off): Extra Apex Sharks, Barracuda Pack, and Deep Trench Moray!
+    if (ActiveMap == ENurseryMap::AbyssalDropOff)
+    {
+        SpawnFish(ENurserySpecies::ReefShark, FVector(920.0, 1420.0, -420.0), FVector(920.0, 1420.0, -420.0), 105, 4.1f);
+        SpawnFish(ENurserySpecies::Barracuda, FVector(-120.0, -1280.0, -360.0), FVector(-120.0, -1280.0, -360.0), 106, 2.2f);
+        SpawnFish(ENurserySpecies::Barracuda, FVector(1150.0, -1100.0, -390.0), FVector(1150.0, -1100.0, -390.0), 107, 5.0f);
+        SpawnFish(ENurserySpecies::Moray, FVector(650.0, 1180.0, Seabed(650.0, 1180.0) + 140.0),
+            FVector(650.0, 1180.0, Seabed(650.0, 1180.0) + 140.0), 108, 3.7f);
+    }
 
     // Initial zooplankton patches near clownfish shelter (matches Unity ResetDive).
     SpawnMorsel(FVector(-1065.0, -25.0, -380.0), EFoodKind::Plankton);
@@ -2706,6 +2774,68 @@ bool ANurseryPreviewMode::IsWhaleSharkOverhead(const ANurserySwimmer* Player) co
     return Diff.Size2D() < 1650.0 && Diff.Z > 40.0;
 }
 
+void ANurseryPreviewMode::BuildMapLandmarkProps()
+{
+    for (TWeakObjectPtr<AActor>& Prop : AbyssPropActors)
+        if (AActor* A = Prop.Get())
+            A->Destroy();
+    AbyssPropActors.Reset();
+
+    if (ActiveMap != ENurseryMap::AbyssalDropOff || !GetWorld())
+        return;
+
+    // Dramatic Subnautica-style Abyssal Drop-Off volcanic basalt monolith spires + towering bioluminescent corals & kelp!
+    UWorld* World = GetWorld();
+    UStaticMesh* Boulder = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Imported/Reef/LimestoneBoulder.LimestoneBoulder"));
+    UStaticMesh* Stag = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Imported/Reef/Staghorn.Staghorn"));
+    UStaticMesh* Plate = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Imported/Reef/PlateCoral.PlateCoral"));
+    UStaticMesh* Kelp = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Imported/Reef/Kelp.Kelp"));
+    const TCHAR* RockMat = TEXT("/Game/Imported/Materials/M_NurseryLimestone.M_NurseryLimestone");
+    const TCHAR* VioletMat = TEXT("/Game/Imported/Materials/M_NurseryCoralViolet.M_NurseryCoralViolet");
+    const TCHAR* AquaMat = TEXT("/Game/Imported/Materials/M_NurseryCoralAqua.M_NurseryCoralAqua");
+    const TCHAR* KelpMat = TEXT("/Game/Imported/Materials/M_NurseryKelp.M_NurseryKelp");
+
+    const FVector2D Spires[] = {
+        {-1150, 920}, {420, 1280}, {-350, -1350}, {1320, -1240},
+        {2150, 740}, {-1850, -420}, {2450, -1180}, {140, 1980}
+    };
+    for (int32 i = 0; i < UE_ARRAY_COUNT(Spires); ++i)
+    {
+        const double X = Spires[i].X;
+        const double Y = Spires[i].Y;
+        const double BaseZ = Seabed(X, Y);
+        if (Boulder)
+        {
+            // Tall monolithic basalt canyon pillar rising toward the twilight canopy.
+            AStaticMeshActor* Pillar = PlaceMesh(World, Boulder, FVector(X, Y, BaseZ + 90.0),
+                FVector(1.8f, 1.8f, 4.4f), FRotator(0.f, i * 47.f, 0.f), true);
+            ApplyMaterial(Pillar, RockMat);
+            AbyssPropActors.Add(Pillar);
+        }
+        if (Stag)
+        {
+            AStaticMeshActor* BioCrown = PlaceMesh(World, Stag, FVector(X, Y, BaseZ + 420.0),
+                FVector(1.45f), FRotator(0.f, i * 62.f, 0.f), false);
+            ApplyMaterial(BioCrown, (i % 2 == 0) ? VioletMat : AquaMat);
+            AbyssPropActors.Add(BioCrown);
+        }
+        if (Plate)
+        {
+            AStaticMeshActor* Shelf = PlaceMesh(World, Plate, FVector(X + 95.0, Y - 70.0, BaseZ + 220.0),
+                FVector(1.35f), FRotator(0.f, i * 35.f, 0.f), false);
+            ApplyMaterial(Shelf, (i % 2 == 0) ? AquaMat : VioletMat);
+            AbyssPropActors.Add(Shelf);
+        }
+        if (Kelp)
+        {
+            AStaticMeshActor* TallKelp = PlaceMesh(World, Kelp, FVector(X - 110.0, Y + 85.0, BaseZ - 15.0),
+                FVector(1.4f, 1.4f, 2.5f), FRotator(0.f, i * 29.f, 0.f), false);
+            ApplyMaterial(TallKelp, KelpMat);
+            AbyssPropActors.Add(TallKelp);
+        }
+    }
+}
+
 void ANurseryPreviewMode::BuildShelterSwimThrough()
 {
     // Port of #118 size-gated limestone swim-through tunnel beside the clownfish nest.
@@ -2955,6 +3085,11 @@ void ANurseryPreviewMode::AdvanceSchool(float DeltaSeconds, ANurserySwimmer* Pla
             AdvanceMoray(Fish, DeltaSeconds, Player);
             continue;
         }
+        if (Fish.Species == ENurserySpecies::Barracuda || Fish.Species == ENurserySpecies::ReefShark)
+        {
+            AdvanceOpenPredator(Fish, DeltaSeconds, Player);
+            continue;
+        }
         if (Fish.bScavenger)
         {
             AdvanceScavenger(Fish, DeltaSeconds, Player);
@@ -3049,8 +3184,8 @@ void ANurseryPreviewMode::RunSmokeTest()
         && LoadObject<UStaticMesh>(nullptr, CoralHindPath) != nullptr;
     const bool bHasWater = LoadObject<UMaterialInterface>(nullptr, WaterPath) != nullptr;
 
-    // 3 juveniles, 40 chromis, 2 groupers, and 1 moray.
-    const bool bPopulationOk = ReefFish.Num() == 46 && ReefFish.IsValidIndex(MorayIndex);
+    // 3 juveniles, 40 chromis, 2 groupers, 1 moray, 1 barracuda, and 1 blacktip reef shark on Andaman Lagoon.
+    const bool bPopulationOk = ReefFish.Num() == 48 && ReefFish.IsValidIndex(MorayIndex);
     AStaticMeshActor* SchoolSample = ReefFish[3].Actor.Get();
     const FVector Prior = SchoolSample->GetActorLocation();
     AdvanceSchool(.05f, nullptr);
@@ -3279,9 +3414,9 @@ void ANurseryPreviewMode::RunSmokeTest()
     const bool bPredatorAI = RunPredatorSmokeTest(TestPlayer);
     const bool bAbilitiesAndMoray = RunAbilityAndMoraySmokeTest(TestPlayer);
 
-    // 12. Verify Coral Hind 17-bone skeletal rig + #118 size-gated shelter swim-through tunnel!
+    // 12. Verify Coral Hind 17-bone skeletal rig + all 6 animation clips + #118 size-gated shelter swim-through!
     TestPlayer->ResetToStart(GetStartLocationFor(EPlayerSpecies::CoralHind), EPlayerSpecies::CoralHind);
-    const bool bSkeletalCoralHind = TestPlayer->IsUsingSkeletalMesh();
+    const bool bSkeletalCoralHind = TestPlayer->IsUsingSkeletalMesh() && TestPlayer->GetLoadedSkeletalClipCount() == 6;
     FHitResult TunnelHit;
     FCollisionQueryParams TunnelQuery(SCENE_QUERY_STAT(NurserySwimThroughSmoke), false, TestPlayer);
     const FVector BoreEntry = SwimThroughShelterEnd - (SwimThroughOpenEnd - SwimThroughShelterEnd).GetSafeNormal() * 45.0;
@@ -3293,8 +3428,8 @@ void ANurseryPreviewMode::RunSmokeTest()
         TunnelHit, BoreEntry, BoreExit, FQuat::Identity, ECC_WorldStatic,
         FCollisionShape::MakeSphere(33.0f), TunnelQuery);
     const bool bArtRound2 = bSkeletalCoralHind && bClownPasses && bHindBlocked;
-    UE_LOG(LogTemp, Display, TEXT("NURSERY_ART_ROUND2 (skeletal=%d, clownPasses=%d, hindBlocked=%d)"),
-        bSkeletalCoralHind, bClownPasses, bHindBlocked);
+    UE_LOG(LogTemp, Display, TEXT("NURSERY_ART_ROUND2 (skeletal=%d, clips=%d, clownPasses=%d, hindBlocked=%d)"),
+        TestPlayer->IsUsingSkeletalMesh(), TestPlayer->GetLoadedSkeletalClipCount(), bClownPasses, bHindBlocked);
 
     // 13. Verify Playable Giant Moray Eel (Coil Strike + 135 HP) & Majestic Overhead Whale Shark Event!
     TestPlayer->ResetToStart(GetStartLocationFor(EPlayerSpecies::MorayEel), EPlayerSpecies::MorayEel);
@@ -3312,7 +3447,27 @@ void ANurseryPreviewMode::RunSmokeTest()
     UE_LOG(LogTemp, Display, TEXT("NURSERY_MORAY_LEVIATHAN (moray=%d, coilStrike=%d, whaleShark=%d)"),
         bMorayStatsOk, bCoilFired, bWhaleSharkOk);
 
-    const bool bReady = bMorayLeviathan && bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
+    // 14. Verify Map 2 (Abyssal Drop-Off), Apex Predators (Blacktip Reef Shark + Great Barracuda), & TH/EN Toggle!
+    const bool bHasApexAssets = LoadObject<UStaticMesh>(nullptr, BarracudaMeshPath) != nullptr
+        && LoadObject<UStaticMesh>(nullptr, ReefSharkMeshPath) != nullptr;
+    SetActiveMap(TestPlayer, ENurseryMap::AbyssalDropOff);
+    int32 SharkCount = 0, BarracudaCount = 0;
+    for (const FReefFish& F : ReefFish)
+    {
+        if (F.Species == ENurserySpecies::ReefShark) ++SharkCount;
+        if (F.Species == ENurserySpecies::Barracuda) ++BarracudaCount;
+    }
+    const bool bMap2Ok = ActiveMap == ENurseryMap::AbyssalDropOff && AbyssPropActors.Num() > 0
+        && SharkCount >= 2 && BarracudaCount >= 3;
+    ToggleLanguage();
+    const bool bThaiToggleOk = IsThai();
+    ToggleLanguage();
+    SetActiveMap(TestPlayer, ENurseryMap::AndamanLagoon);
+    const bool bMap2Apex = bHasApexAssets && bMap2Ok && bThaiToggleOk && !IsThai();
+    UE_LOG(LogTemp, Display, TEXT("NURSERY_MAP2_APEX_FONT (assets=%d, map2=%d, sharks=%d, barracudas=%d, thai=%d)"),
+        bHasApexAssets, bMap2Ok, SharkCount, BarracudaCount, bThaiToggleOk);
+
+    const bool bReady = bMap2Apex && bMorayLeviathan && bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
         && bOpenWaterMiss && bRockBlocksSight && bKilledJuvenile && bSwallowedJuvenile
         && bHit1 && bHit2 && bTear1 && bRivalAlerted && bEat1 && bTear2 && bEat2
         && bFirstMealGutOk && bGrewToStage2 && bGrewToStage3 && bSwallowedLiveChromis

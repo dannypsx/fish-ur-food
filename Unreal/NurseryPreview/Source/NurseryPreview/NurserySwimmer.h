@@ -54,6 +54,11 @@ public:
     bool HasCoilStrike() const { return IsMoray() && IsAbilityActive(); }
     bool IsInCreviceAmbush() const { return IsMoray() && bCreviceAmbush; }
     bool IsUsingSkeletalMesh() const { return bUsingSkeletalMesh; }
+    int32 GetLoadedSkeletalClipCount() const
+    {
+        return (AnimIdleHover ? 1 : 0) + (AnimSwimSlow ? 1 : 0) + (AnimSwimFast ? 1 : 0)
+            + (AnimTurnL ? 1 : 0) + (AnimTurnR ? 1 : 0) + (AnimBite ? 1 : 0);
+    }
     float GetOuchTime() const { return OuchTime; }
 
     FVector GetMouthLocation() const;
@@ -94,6 +99,8 @@ private:
     void HandleGamepadTop();
     FVector AdvanceAbility(float DeltaSeconds);
     void CycleMode();
+    void CycleMap();
+    void ToggleLanguage();
     void ToggleHelp();
     void TogglePerf();
     void ConfirmDive();

@@ -414,6 +414,261 @@ def build_whale_shark():
     obj.write(OUT_DIR / "whale_shark.obj")
 
 
+def build_barracuda():
+    """Great Barracuda (Sphyraena barracuda): razor-sleek pike torpedo, jutting wolf jaw, 20 dagger fangs, forked tail."""
+    obj = ObjBuilder()
+    obj.use_mat("Barracuda_Skin")
+
+    rings = 44
+    segs = 20
+    grid = []
+    for i in range(rings + 1):
+        t = i / rings  # 0 = caudal peduncle (-72), 1 = razor snout (+78)
+        y = -72.0 + 150.0 * t
+
+        if t < 0.14:
+            k = t / 0.14
+            half_w = 1.1 + 3.4 * k
+            half_h = 1.6 + 5.2 * k
+            z_off = 0.0
+        elif t < 0.72:
+            k = (t - 0.14) / 0.58
+            swell = math.sin(k * math.pi * 0.88)
+            half_w = 4.5 + 3.4 * swell
+            half_h = 6.8 + 4.8 * swell
+            z_off = 0.0
+        elif t < 0.90:
+            k = (t - 0.72) / 0.18
+            half_w = 6.8 - 2.6 * k
+            half_h = 10.6 - 4.4 * k
+            z_off = -0.3 * k
+        else:
+            # Long pointed pike jaws with jutting lower jaw tip
+            k = (t - 0.90) / 0.10
+            taper = max(0.05, 1.0 - k ** 1.1)
+            half_w = 4.2 * (0.14 + 0.86 * taper)
+            half_h = 6.2 * (0.12 + 0.88 * taper)
+            z_off = -0.3 - 0.6 * k
+
+        row = []
+        for j in range(segs + 1):
+            ang = 2.0 * math.pi * j / segs
+            ca, sa = math.cos(ang), math.sin(ang)
+            x = ca * half_w
+            z = z_off + sa * half_h
+            # Jutting fierce underbite at snout tip
+            y_v = y + (3.2 * (t - 0.88) / 0.12 if t > 0.88 and sa < -0.15 else 0.0)
+            row.append(obj.add_v(x, y_v, z, t * 3.0, j / segs))
+        grid.append(row)
+
+    for i in range(rings):
+        for j in range(segs):
+            obj.add_quad(grid[i][j], grid[i][j + 1], grid[i + 1][j + 1], grid[i + 1][j])
+
+    obj.use_mat("Barracuda_Fins")
+    # Twin spaced dorsal fins (classic barracuda silhouette!)
+    for y_start, y_len, height in ((12.0, 18.0, 11.0), (-26.0, 17.0, 12.5)):
+        r_pts, t_pts = [], []
+        for k in range(7):
+            u = k / 6.0
+            ry = y_start - u * y_len
+            rz = 9.0
+            h = height * (math.sin(u * math.pi) ** 0.7)
+            r_pts.append((0.0, ry, rz - 1.5))
+            t_pts.append((0.0, ry - 6.5, rz + h))
+        obj.add_lofted_fin(r_pts, t_pts, lambda u: 0.7 * math.sin(u * math.pi) + 0.15)
+
+    # Anal fin mirrored under second dorsal
+    r_pts, t_pts = [], []
+    for k in range(7):
+        u = k / 6.0
+        ry = -26.0 - u * 17.0
+        h = 11.5 * (math.sin(u * math.pi) ** 0.7)
+        r_pts.append((0.0, ry, -8.0))
+        t_pts.append((0.0, ry - 6.0, -9.0 - h))
+    obj.add_lofted_fin(r_pts, t_pts, lambda u: 0.65 * math.sin(u * math.pi) + 0.15)
+
+    # Swept pectoral fins
+    for side in (-1.0, 1.0):
+        r_pts, t_pts = [], []
+        for k in range(6):
+            u = k / 5.0
+            ry = 34.0 - u * 11.0
+            sw = math.sin(u * math.pi) ** 0.8
+            r_pts.append((side * 6.5, ry, -4.0))
+            t_pts.append((side * (7.0 + 18.0 * sw), ry - 11.0 * sw, -6.0 - 4.0 * sw))
+        obj.add_lofted_fin(r_pts, t_pts, lambda u: 0.6 * math.sin(u * math.pi) + 0.12)
+
+    # Deep razor-forked chrome tail (upper & lower lobes)
+    for sign in (1.0, -1.0):
+        r_pts, t_pts = [], []
+        for k in range(8):
+            u = k / 7.0
+            ry = -68.0 - u * 6.0
+            span = 22.0 * (math.sin(u * math.pi) ** 0.65)
+            r_pts.append((0.0, ry, sign * (1.2 - u * 1.2)))
+            t_pts.append((0.0, ry - 18.0 * (0.35 + 0.65 * u), sign * (2.0 + span)))
+        obj.add_lofted_fin(r_pts, t_pts, lambda u: 0.85 * math.sin(u * math.pi) + 0.15)
+
+    # Fierce metallic-gold predator eyes
+    obj.use_mat("Barracuda_Eye")
+    for side in (-1.0, 1.0):
+        obj.add_sphere(side * 4.5, 55.0, 2.6, 1.8, 2.0, 1.8, rings=8, segs=12)
+
+    # 20 razor dagger fangs along the pike jaws
+    obj.use_mat("Barracuda_Teeth")
+    for side in (-1.0, 1.0):
+        for idx in range(5):
+            f = idx / 4.0
+            y = 58.0 + f * 17.0
+            w = (3.8 - f * 2.2) * side
+            obj.add_cone_tooth((w, y, 0.2), (w * 0.9, y - 0.5, -2.8 + f * 0.4), 0.52 - f * 0.1)
+            obj.add_cone_tooth((w * 0.9, y + 0.5, -3.5 + f * 0.4), (w * 0.8, y, -0.3), 0.48 - f * 0.08)
+
+    obj.write(OUT_DIR / "barracuda.obj")
+
+
+def build_reef_shark():
+    """Blacktip Reef Shark (Carcharhinus melanopterus): sleek requiem shark silhouette, sweeping black-tip fins, serrated teeth."""
+    obj = ObjBuilder()
+    obj.use_mat("Shark_Skin")
+
+    # 220 cm sleek Blacktip Reef Shark along Y: peduncle -92, pointed nose +112.
+    rings = 46
+    segs = 22
+    grid = []
+    for i in range(rings + 1):
+        t = i / rings
+        y = -92.0 + 204.0 * t
+
+        if t < 0.14:
+            k = t / 0.14
+            half_w = 2.4 + 6.5 * k
+            half_h = 3.2 + 7.8 * k
+            z_off = 0.0
+        elif t < 0.68:
+            k = (t - 0.14) / 0.54
+            swell = math.sin(k * math.pi * 0.85)
+            half_w = 8.9 + 14.5 * swell
+            half_h = 11.0 + 15.0 * swell
+            z_off = 1.0 * swell
+        elif t < 0.90:
+            k = (t - 0.68) / 0.22
+            half_w = 22.0 - 11.0 * (k ** 1.2)
+            half_h = 22.0 - 13.5 * (k ** 1.15)
+            z_off = 1.0 - 1.5 * k
+        else:
+            k = (t - 0.90) / 0.10
+            cap = math.sqrt(max(0.002, 1.0 - k * k))
+            half_w = 11.0 * (0.08 + 0.92 * cap)
+            half_h = 8.5 * (0.08 + 0.92 * cap)
+            z_off = -0.5
+
+        row = []
+        for j in range(segs + 1):
+            ang = 2.0 * math.pi * j / segs
+            ca, sa = math.cos(ang), math.sin(ang)
+            flat_belly = 0.80 if sa < 0.0 else 1.0
+            x = ca * half_w
+            z = z_off + sa * half_h * flat_belly
+            # Underslung shark mouth recess under snout (t=0.76..0.90)
+            if 0.76 < t < 0.90 and sa < -0.45:
+                m_env = math.sin((t - 0.76) / 0.14 * math.pi)
+                z += 3.2 * m_env
+            row.append(obj.add_v(x, y, z, t * 2.5, j / segs))
+        grid.append(row)
+
+    for i in range(rings):
+        for j in range(segs):
+            obj.add_quad(grid[i][j], grid[i][j + 1], grid[i + 1][j + 1], grid[i + 1][j])
+
+    obj.use_mat("Shark_Fins")
+    # Tall swept iconic Blacktip First Dorsal Fin
+    r_pts, t_pts = [], []
+    for k in range(9):
+        u = k / 8.0
+        ry = 34.0 - u * 44.0
+        rz = 23.0 - u * 4.0
+        h = 38.0 * (math.sin(u * math.pi) ** 0.65)
+        r_pts.append((0.0, ry, rz - 4.0))
+        t_pts.append((0.0, ry - 20.0 * (1.0 - u * 0.4), rz + h))
+    obj.add_lofted_fin(r_pts, t_pts, lambda u: 1.8 * math.sin(u * math.pi) + 0.3)
+
+    # Second Dorsal Fin
+    r_pts, t_pts = [], []
+    for k in range(7):
+        u = k / 6.0
+        ry = -44.0 - u * 20.0
+        rz = 13.0 - u * 2.0
+        h = 14.0 * (math.sin(u * math.pi) ** 0.7)
+        r_pts.append((0.0, ry, rz - 2.0))
+        t_pts.append((0.0, ry - 9.0, rz + h))
+    obj.add_lofted_fin(r_pts, t_pts, lambda u: 1.0 * math.sin(u * math.pi) + 0.2)
+
+    # Sweeping Sickle Pectoral Fins (left & right)
+    for side in (-1.0, 1.0):
+        r_pts, t_pts = [], []
+        for k in range(9):
+            u = k / 8.0
+            ry = 48.0 - u * 38.0
+            rx = side * (20.0 - u * 4.0)
+            rz = -11.0 - u * 2.0
+            sw = math.sin(u * math.pi) ** 0.7
+            r_pts.append((rx, ry, rz))
+            t_pts.append((side * (22.0 + 54.0 * sw), ry - 28.0 * sw - u * 10.0, rz - 12.0 * sw))
+        obj.add_lofted_fin(r_pts, t_pts, lambda u: 1.8 * math.sin(u * math.pi) + 0.3)
+
+    # Pelvic + Anal fins
+    for side in (-1.0, 1.0):
+        r_pts, t_pts = [], []
+        for k in range(6):
+            u = k / 5.0
+            ry = -22.0 - u * 20.0
+            sw = math.sin(u * math.pi) ** 0.8
+            r_pts.append((side * 11.0, ry, -12.0))
+            t_pts.append((side * (12.0 + 18.0 * sw), ry - 10.0 * sw, -15.0 - 5.0 * sw))
+        obj.add_lofted_fin(r_pts, t_pts, lambda u: 0.9 * math.sin(u * math.pi) + 0.2)
+
+    # Iconic heterocercal Reef Shark Tail (tall sweeping upper lobe + crisp lower lobe)
+    r_pts, t_pts = [], []
+    for k in range(10):
+        u = k / 9.0
+        ry = -86.0 - u * 14.0
+        span = 58.0 * (math.sin(u * math.pi) ** 0.62)
+        r_pts.append((0.0, ry, 2.0 - u * 4.0))
+        t_pts.append((0.0, ry - 40.0 * (0.35 + 0.65 * u), 3.0 + span))
+    obj.add_lofted_fin(r_pts, t_pts, lambda u: 1.9 * math.sin(u * math.pi) + 0.3)
+
+    r_pts, t_pts = [], []
+    for k in range(8):
+        u = k / 7.0
+        ry = -88.0 - u * 10.0
+        span = 34.0 * (math.sin(u * math.pi) ** 0.65)
+        r_pts.append((0.0, ry, -2.0))
+        t_pts.append((0.0, ry - 24.0 * (0.35 + 0.65 * u), -3.0 - span))
+    obj.add_lofted_fin(r_pts, t_pts, lambda u: 1.5 * math.sin(u * math.pi) + 0.25)
+
+    # Dark predatory shark eyes
+    obj.use_mat("Shark_Eye")
+    for side in (-1.0, 1.0):
+        obj.add_sphere(side * 12.8, 86.0, 0.8, 2.1, 2.4, 2.1, rings=8, segs=12)
+
+    # 22 serrated white shark teeth inside ventral crescent mouth
+    obj.use_mat("Shark_Teeth")
+    for side in (-1.0, 1.0):
+        for idx in range(6):
+            f = idx / 5.0
+            y = 70.0 + f * 18.0
+            w = (9.5 - f * 6.5) * side
+            obj.add_cone_tooth((w, y, -7.8), (w * 0.9, y - 0.6, -11.4), 0.92 - f * 0.14)
+            if idx < 5:
+                obj.add_cone_tooth((w * 0.92, y - 0.6, -12.6), (w * 0.85, y - 0.2, -9.2), 0.82 - f * 0.12)
+
+    obj.write(OUT_DIR / "reef_shark.obj")
+
+
 if __name__ == "__main__":
     build_moray_eel()
     build_whale_shark()
+    build_barracuda()
+    build_reef_shark()

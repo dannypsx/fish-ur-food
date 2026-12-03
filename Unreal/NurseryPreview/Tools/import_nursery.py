@@ -115,10 +115,42 @@ def surface(name, color, roughness):
     EDITOR.delete_all_material_expressions(material)
     material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
     material.set_editor_property("two_sided", False)
+    material.set_editor_property("used_with_nanite", True)
     wire(material, unreal.MaterialExpressionConstant3Vector, unreal.MaterialProperty.MP_BASE_COLOR,
          constant=unreal.LinearColor(*color, 1))
     wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=roughness)
     return finish(material)
+
+
+def local_body_coords(material):
+    """Computes normalized (along 0..1, height 0..1, lateral -1..1) in the Vertex Shader and interpolates to Pixel Shader."""
+    pos = EDITOR.create_material_expression(material, unreal.MaterialExpressionPreSkinnedPosition)
+    bounds = EDITOR.create_material_expression(material, unreal.MaterialExpressionPreSkinnedLocalBounds)
+    vs_custom = EDITOR.create_material_expression(material, unreal.MaterialExpressionCustom)
+    vs_custom.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    vs_custom.set_editor_property("code", """
+        float len = max(BoundsMax.y - BoundsMin.y, 0.001);
+        float hgt = max(BoundsMax.z - BoundsMin.z, 0.001);
+        float wid = max(BoundsMax.x - BoundsMin.x, 0.001);
+        float along = saturate((LocalPos.y - BoundsMin.y) / len);
+        float height = saturate((LocalPos.z - BoundsMin.z) / hgt);
+        float lateral = ((LocalPos.x - BoundsMin.x) / wid) * 2.0 - 1.0;
+        return float3(along, height, lateral);
+    """)
+    inputs = []
+    for name in ("LocalPos", "BoundsMin", "BoundsMax"):
+        inp = unreal.CustomInput()
+        inp.set_editor_property("input_name", name)
+        inputs.append(inp)
+    vs_custom.set_editor_property("inputs", inputs)
+    EDITOR.connect_material_expressions(pos, "", vs_custom, "LocalPos")
+    EDITOR.connect_material_expressions(bounds, "Min", vs_custom, "BoundsMin")
+    EDITOR.connect_material_expressions(bounds, "Max", vs_custom, "BoundsMax")
+
+    interp = EDITOR.create_material_expression(material, unreal.MaterialExpressionVertexInterpolator)
+    if not EDITOR.connect_material_expressions(vs_custom, "", interp, ""):
+        raise RuntimeError(f"Could not connect VertexInterpolator on {material.get_name()}")
+    return interp
 
 
 def uv_pattern(material, property_name, code, animated=False):
@@ -515,15 +547,12 @@ def build_wet_reef_fish_material(name, dorsal_rgb, flank_rgb, belly_rgb, rim_rgb
     br, bg, bb = belly_rgb
 
     # Biological countershading: dark dorsal back -> iridescent patterned flanks -> silvery belly.
-    pos = EDITOR.create_material_expression(material, unreal.MaterialExpressionPreSkinnedPosition)
-    bounds = EDITOR.create_material_expression(material, unreal.MaterialExpressionPreSkinnedLocalBounds)
+    body_coord = local_body_coords(material)
     color_custom = EDITOR.create_material_expression(material, unreal.MaterialExpressionCustom)
     color_custom.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
     color_custom.set_editor_property("code", f"""
-        float len = max(BoundsMax.y - BoundsMin.y, 0.001);
-        float hgt = max(BoundsMax.z - BoundsMin.z, 0.001);
-        float along = saturate((LocalPos.y - BoundsMin.y) / len);
-        float h = saturate((LocalPos.z - BoundsMin.z) / hgt);
+        float along = BodyCoord.x;
+        float h = BodyCoord.y;
         float bars = 0.5 + 0.5 * sin(along * 34.0 + sin(h * 9.0) * 1.2);
         float spots = 0.5 + 0.5 * sin(along * 52.0) * cos(h * 28.0);
         float3 dorsal = float3({dr:.4f}, {dg:.4f}, {db:.4f});
@@ -537,13 +566,9 @@ def build_wet_reef_fish_material(name, dorsal_rgb, flank_rgb, belly_rgb, rim_rgb
         col *= (1.0 - 0.25 * gillMask);
         return col;
     """)
-    in_p = unreal.CustomInput(); in_p.set_editor_property("input_name", "LocalPos")
-    in_min = unreal.CustomInput(); in_min.set_editor_property("input_name", "BoundsMin")
-    in_max = unreal.CustomInput(); in_max.set_editor_property("input_name", "BoundsMax")
-    color_custom.set_editor_property("inputs", [in_p, in_min, in_max])
-    EDITOR.connect_material_expressions(pos, "", color_custom, "LocalPos")
-    EDITOR.connect_material_expressions(bounds, "Min", color_custom, "BoundsMin")
-    EDITOR.connect_material_expressions(bounds, "Max", color_custom, "BoundsMax")
+    in_c = unreal.CustomInput(); in_c.set_editor_property("input_name", "BodyCoord")
+    color_custom.set_editor_property("inputs", [in_c])
+    EDITOR.connect_material_expressions(body_coord, "", color_custom, "BodyCoord")
     EDITOR.connect_material_property(color_custom, "", unreal.MaterialProperty.MP_BASE_COLOR)
 
     if scale_normal_tex:
@@ -593,7 +618,8 @@ def import_creature_mesh(folder, stem, prefix, slot_specs, tex_dir, scale_normal
 
 def import_skeletal_creature(fbx_path, destination, folder, prefix, slot_specs, tex_dir, scale_normal_tex):
     package = f"{destination}/{fbx_path.stem}"
-    if not ASSETS.does_asset_exist(package):
+    swim_clip = f"{destination}/{fbx_path.stem}_Anim_Armature_Swim_Slow"
+    if not ASSETS.does_asset_exist(package) or not ASSETS.does_asset_exist(swim_clip):
         options = unreal.FbxImportUI()
         options.set_editor_property("automated_import_should_detect_type", False)
         options.set_editor_property("mesh_type_to_import", unreal.FBXImportType.FBXIT_SKELETAL_MESH)
@@ -621,9 +647,10 @@ def import_skeletal_creature(fbx_path, destination, folder, prefix, slot_specs, 
         if len(matches) == 1:
             slot.set_editor_property("material_interface", materials[matches[0]])
     skel_mesh.set_editor_property("materials", skel_mats)
-    ASSETS.save_loaded_asset(skel_mesh)
 
     listed = ASSETS.list_assets(destination, recursive=False)
+    for asset_path in listed:
+        ASSETS.save_asset(asset_path, only_if_is_dirty=False)
     unreal.log(f"NURSERY_SKELETAL_IMPORTED ({package}, assets={listed})")
     return skel_mesh
 
@@ -637,17 +664,14 @@ def build_moray_materials(scale_normal_tex):
     wire(skin, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.14)
     wire(skin, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.92)
     wire(skin, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_METALLIC, r=.12)
-    pos = EDITOR.create_material_expression(skin, unreal.MaterialExpressionPreSkinnedPosition)
-    bounds = EDITOR.create_material_expression(skin, unreal.MaterialExpressionPreSkinnedLocalBounds)
+    body_coord = local_body_coords(skin)
     skin_col = EDITOR.create_material_expression(skin, unreal.MaterialExpressionCustom)
     skin_col.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
     skin_col.set_editor_property("code", """
-        float len = max(BoundsMax.y - BoundsMin.y, 0.001);
-        float hgt = max(BoundsMax.z - BoundsMin.z, 0.001);
-        float along = saturate((LocalPos.y - BoundsMin.y) / len);
-        float h = saturate((LocalPos.z - BoundsMin.z) / hgt);
+        float along = BodyCoord.x;
+        float h = BodyCoord.y;
         // Giant Moray (Gymnothorax javanicus) organic leopard rosettes + olive-gold nape!
-        float2 p = float2(along * 26.0, h * 9.5 + LocalPos.x * 0.24);
+        float2 p = float2(along * 26.0, h * 9.5 + BodyCoord.z * 3.0);
         float w = sin(p.x * 1.3 + cos(p.y * 1.9)) * 0.8;
         float spot = sin(p.x * 2.1 + w) * cos(p.y * 2.4 - w);
         float blotch = smoothstep(0.18, 0.62, spot);
@@ -662,10 +686,9 @@ def build_moray_materials(scale_normal_tex):
         backCol = lerp(backCol, float3(0.14, 0.22, 0.12), headTint * 0.45);
         return lerp(creamBelly, backCol, smoothstep(0.12, 0.52, h));
     """)
-    for n, e, o in (("LocalPos", pos, ""), ("BoundsMin", bounds, "Min"), ("BoundsMax", bounds, "Max")):
-        inp = unreal.CustomInput(); inp.set_editor_property("input_name", n)
-        skin_col.set_editor_property("inputs", list(skin_col.get_editor_property("inputs")) + [inp])
-        EDITOR.connect_material_expressions(e, o, skin_col, n)
+    in_c = unreal.CustomInput(); in_c.set_editor_property("input_name", "BodyCoord")
+    skin_col.set_editor_property("inputs", [in_c])
+    EDITOR.connect_material_expressions(body_coord, "", skin_col, "BodyCoord")
     EDITOR.connect_material_property(skin_col, "", unreal.MaterialProperty.MP_BASE_COLOR)
     if scale_normal_tex:
         uv = EDITOR.create_material_expression(skin, unreal.MaterialExpressionTextureCoordinate)
@@ -728,17 +751,14 @@ def build_whale_shark_materials(scale_normal_tex):
     wire_clear_coat(skin, 0.88, 0.08)
     wire(skin, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.18)
     wire(skin, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.86)
-    pos = EDITOR.create_material_expression(skin, unreal.MaterialExpressionPreSkinnedPosition)
-    bounds = EDITOR.create_material_expression(skin, unreal.MaterialExpressionPreSkinnedLocalBounds)
+    body_coord = local_body_coords(skin)
     col = EDITOR.create_material_expression(skin, unreal.MaterialExpressionCustom)
     col.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
     col.set_editor_property("code", """
-        float len = max(BoundsMax.y - BoundsMin.y, 0.001);
-        float hgt = max(BoundsMax.z - BoundsMin.z, 0.001);
-        float along = saturate((LocalPos.y - BoundsMin.y) / len);
-        float h = saturate((LocalPos.z - BoundsMin.z) / hgt);
+        float along = BodyCoord.x;
+        float h = BodyCoord.y;
         // Starry constellation white spots + subtle cream vertical bars across deep slate-sapphire back!
-        float2 grid = float2(along * 34.0, LocalPos.x * 0.14);
+        float2 grid = float2(along * 34.0, BodyCoord.z * 11.0);
         float2 cell = frac(grid) - 0.5;
         float2 cellId = floor(grid);
         float jitter = frac(sin(dot(cellId, float2(127.1, 311.7))) * 43758.5453);
@@ -751,10 +771,9 @@ def build_whale_shark_materials(scale_normal_tex):
         float3 dorsalCol = lerp(deepBack, starWhite, saturate(spot * 0.88 + bar));
         return lerp(bellyWhite, dorsalCol, smoothstep(0.32, 0.52, h));
     """)
-    for n, e, o in (("LocalPos", pos, ""), ("BoundsMin", bounds, "Min"), ("BoundsMax", bounds, "Max")):
-        inp = unreal.CustomInput(); inp.set_editor_property("input_name", n)
-        col.set_editor_property("inputs", list(col.get_editor_property("inputs")) + [inp])
-        EDITOR.connect_material_expressions(e, o, col, n)
+    in_c = unreal.CustomInput(); in_c.set_editor_property("input_name", "BodyCoord")
+    col.set_editor_property("inputs", [in_c])
+    EDITOR.connect_material_expressions(body_coord, "", col, "BodyCoord")
     EDITOR.connect_material_property(col, "", unreal.MaterialProperty.MP_BASE_COLOR)
     add_underwater_fish_sheen(skin, (0.30, 0.82, 0.98), caustic_strength=0.18)
     add_fish_animation(skin, slow_giant=True)
@@ -793,6 +812,144 @@ def import_procedural_creature(obj_path, materials_by_key):
     ASSETS.save_loaded_asset(mesh)
     unreal.log(f"NURSERY_PROC_CREATURE ({obj_path.stem}, slots={[str(s.get_editor_property('material_slot_name')) for s in mesh.get_editor_property('static_materials')]})")
     return mesh
+
+
+def build_barracuda_materials(scale_normal_tex):
+    """Chrome-silver pelagic Great Barracuda with dark dorsal chevron tiger bars & dagger fangs."""
+    skin = new_material("M_BarracudaSkin")
+    EDITOR.delete_all_material_expressions(skin)
+    wire_clear_coat(skin, 0.96, 0.04)
+    wire(skin, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.10)
+    wire(skin, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.98)
+    wire(skin, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_METALLIC, r=.58)
+    body_coord = local_body_coords(skin)
+    col = EDITOR.create_material_expression(skin, unreal.MaterialExpressionCustom)
+    col.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    col.set_editor_property("code", """
+        float along = BodyCoord.x;
+        float h = BodyCoord.y;
+        float chevron = smoothstep(0.35, 0.72, sin(along * 46.0 - h * 4.5));
+        float3 steelBack = float3(0.08, 0.16, 0.22);
+        float3 chromeFlank = float3(0.68, 0.76, 0.82);
+        float3 silverBelly = float3(0.88, 0.94, 0.98);
+        float3 body = lerp(silverBelly, chromeFlank, smoothstep(0.24, 0.56, h));
+        body = lerp(body, steelBack, smoothstep(0.62, 0.90, h));
+        float barMask = smoothstep(0.45, 0.75, h) * smoothstep(0.15, 0.78, along);
+        return lerp(body, steelBack * 0.45, chevron * barMask * 0.65);
+    """)
+    in_c = unreal.CustomInput(); in_c.set_editor_property("input_name", "BodyCoord")
+    col.set_editor_property("inputs", [in_c])
+    EDITOR.connect_material_expressions(body_coord, "", col, "BodyCoord")
+    EDITOR.connect_material_property(col, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    if scale_normal_tex:
+        uv = EDITOR.create_material_expression(skin, unreal.MaterialExpressionTextureCoordinate)
+        uv.set_editor_property("u_tiling", 7.0); uv.set_editor_property("v_tiling", 5.0)
+        ns = EDITOR.create_material_expression(skin, unreal.MaterialExpressionTextureSample)
+        ns.set_editor_property("texture", scale_normal_tex)
+        ns.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+        EDITOR.connect_material_expressions(uv, "", ns, "Coordinates")
+        EDITOR.connect_material_property(ns, "", unreal.MaterialProperty.MP_NORMAL)
+    add_underwater_fish_sheen(skin, (0.58, 0.94, 1.0), caustic_strength=0.18)
+    add_fish_animation(skin)
+    finish(skin)
+
+    fins = new_material("M_BarracudaFins")
+    EDITOR.delete_all_material_expressions(fins)
+    wire_clear_coat(fins, 0.88, 0.08)
+    wire(fins, unreal.MaterialExpressionConstant3Vector, unreal.MaterialProperty.MP_BASE_COLOR,
+         constant=unreal.LinearColor(0.22, 0.30, 0.36, 1))
+    wire(fins, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.18)
+    wire(fins, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_METALLIC, r=.30)
+    add_underwater_fish_sheen(fins, (0.55, 0.90, 0.98), caustic_strength=0.10)
+    add_fish_animation(fins)
+    finish(fins)
+
+    eye = new_material("M_BarracudaEye")
+    EDITOR.delete_all_material_expressions(eye)
+    wire_clear_coat(eye, 1.0, 0.02)
+    wire(eye, unreal.MaterialExpressionConstant3Vector, unreal.MaterialProperty.MP_BASE_COLOR,
+         constant=unreal.LinearColor(0.88, 0.84, 0.52, 1))
+    wire(eye, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.04)
+    add_fish_animation(eye)
+    finish(eye)
+
+    teeth = new_material("M_BarracudaTeeth")
+    EDITOR.delete_all_material_expressions(teeth)
+    wire(teeth, unreal.MaterialExpressionConstant3Vector, unreal.MaterialProperty.MP_BASE_COLOR,
+         constant=unreal.LinearColor(0.96, 0.95, 0.90, 1))
+    wire(teeth, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.10)
+    add_fish_animation(teeth)
+    finish(teeth)
+    return {"skin": skin, "fins": fins, "eye": eye, "teeth": teeth}
+
+
+def build_reef_shark_materials(scale_normal_tex):
+    """Blacktip Reef Shark (Carcharhinus melanopterus): sleek bronze-slate torpedo + iconic jet-black fin tips!"""
+    skin = new_material("M_SharkSkin")
+    EDITOR.delete_all_material_expressions(skin)
+    wire_clear_coat(skin, 0.86, 0.10)
+    wire(skin, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.20)
+    wire(skin, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.86)
+    wire(skin, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_METALLIC, r=.10)
+    body_coord = local_body_coords(skin)
+    col = EDITOR.create_material_expression(skin, unreal.MaterialExpressionCustom)
+    col.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    col.set_editor_property("code", """
+        float along = BodyCoord.x;
+        float h = BodyCoord.y;
+        float3 dorsal = float3(0.22, 0.24, 0.25);
+        float3 flank  = float3(0.38, 0.40, 0.39);
+        float3 belly  = float3(0.86, 0.90, 0.92);
+        // Subtle dark gill slits near t=0.66..0.74
+        float gills = smoothstep(0.65, 0.67, along) * (1.0 - smoothstep(0.73, 0.75, along))
+            * smoothstep(0.32, 0.56, h) * (1.0 - smoothstep(0.56, 0.70, h))
+            * smoothstep(0.35, 0.75, sin(along * 210.0));
+        float3 c = lerp(belly, flank, smoothstep(0.28, 0.48, h));
+        c = lerp(c, dorsal, smoothstep(0.56, 0.84, h));
+        return lerp(c, float3(0.03, 0.04, 0.05), gills * 0.75);
+    """)
+    in_c = unreal.CustomInput(); in_c.set_editor_property("input_name", "BodyCoord")
+    col.set_editor_property("inputs", [in_c])
+    EDITOR.connect_material_expressions(body_coord, "", col, "BodyCoord")
+    EDITOR.connect_material_property(col, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    add_underwater_fish_sheen(skin, (0.38, 0.78, 0.92), caustic_strength=0.16)
+    add_fish_animation(skin)
+    finish(skin)
+
+    # Iconic Blacktip Reef Shark Fins: slate base -> sharp snowy white band -> JET BLACK TIP (along UV.y)!
+    fins = new_material("M_SharkFins")
+    EDITOR.delete_all_material_expressions(fins)
+    wire_clear_coat(fins, 0.86, 0.10)
+    wire(fins, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.20)
+    wire(fins, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.84)
+    uv_pattern(fins, unreal.MaterialProperty.MP_BASE_COLOR, """
+        float tip = smoothstep(0.64, 0.80, UV.y);
+        float whiteBand = smoothstep(0.50, 0.64, UV.y) * (1.0 - tip);
+        float3 baseCol = float3(0.24, 0.27, 0.28);
+        float3 c = lerp(baseCol, float3(0.86, 0.90, 0.92), whiteBand * 0.75);
+        return lerp(c, float3(0.015, 0.018, 0.024), tip);
+    """)
+    add_underwater_fish_sheen(fins, (0.34, 0.76, 0.92), caustic_strength=0.12)
+    add_fish_animation(fins)
+    finish(fins)
+
+    eye = new_material("M_SharkEye")
+    EDITOR.delete_all_material_expressions(eye)
+    wire_clear_coat(eye, 1.0, 0.02)
+    wire(eye, unreal.MaterialExpressionConstant3Vector, unreal.MaterialProperty.MP_BASE_COLOR,
+         constant=unreal.LinearColor(0.02, 0.02, 0.03, 1))
+    wire(eye, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.03)
+    add_fish_animation(eye)
+    finish(eye)
+
+    teeth = new_material("M_SharkTeeth")
+    EDITOR.delete_all_material_expressions(teeth)
+    wire(teeth, unreal.MaterialExpressionConstant3Vector, unreal.MaterialProperty.MP_BASE_COLOR,
+         constant=unreal.LinearColor(0.96, 0.96, 0.94, 1))
+    wire(teeth, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.10)
+    add_fish_animation(teeth)
+    finish(teeth)
+    return {"skin": skin, "fins": fins, "eye": eye, "teeth": teeth}
 
 
 def main():
@@ -853,6 +1010,10 @@ def main():
         import_procedural_creature(MESH_DIR / "moray_eel.obj", build_moray_materials(scale_normal))
     if (MESH_DIR / "whale_shark.obj").is_file():
         import_procedural_creature(MESH_DIR / "whale_shark.obj", build_whale_shark_materials(scale_normal))
+    if (MESH_DIR / "barracuda.obj").is_file():
+        import_procedural_creature(MESH_DIR / "barracuda.obj", build_barracuda_materials(scale_normal))
+    if (MESH_DIR / "reef_shark.obj").is_file():
+        import_procedural_creature(MESH_DIR / "reef_shark.obj", build_reef_shark_materials(scale_normal))
 
     for name in ("LimestoneBoulder", "LimestoneShelf", "Staghorn", "PlateCoral", "TubeSponges", "Seagrass", "Kelp"):
         import_static(REEF / f"{name}.fbx", "/Game/Imported/Reef", nanite=True)

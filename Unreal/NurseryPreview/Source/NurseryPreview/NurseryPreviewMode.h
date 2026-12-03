@@ -53,6 +53,9 @@ public:
     ENurserySessionState GetSessionState() const { return SessionState; }
     bool IsPlaying() const { return SessionState == ENurserySessionState::Playing; }
     ENurseryDiveMode GetDiveMode() const { return DiveMode; }
+    ENurseryMap GetActiveMap() const { return ActiveMap; }
+    ENurseryLanguage GetLanguage() const { return Language; }
+    bool IsThai() const { return Language == ENurseryLanguage::Thai; }
     EPlayerSpecies GetActiveSpecies() const { return ActiveSpecies; }
     ENestState GetNestState() const { return NestState; }
     float GetEggTimeRemaining() const { return EggTime; }
@@ -69,6 +72,8 @@ public:
     bool TryTendNest(ANurserySwimmer* Player);
     void SwitchPlayerSpecies(ANurserySwimmer* Player, EPlayerSpecies NewSpecies);
     void SetDiveMode(ANurserySwimmer* Player, ENurseryDiveMode NewMode);
+    void SetActiveMap(ANurserySwimmer* Player, ENurseryMap NewMap);
+    void ToggleLanguage();
     void StartDive(ANurserySwimmer* Player);
     void TogglePauseState();
     void ReturnToTitle(ANurserySwimmer* Player);
@@ -105,6 +110,7 @@ private:
         float DeltaSeconds, float TurnRate, float Radius, double FloorClearance, double Ceiling, float RecoilDecay,
         const AActor* AttackTarget = nullptr);
     void AdvanceMoray(FReefFish& Eel, float DeltaSeconds, ANurserySwimmer* Player);
+    void AdvanceOpenPredator(FReefFish& Hunter, float DeltaSeconds, ANurserySwimmer* Player);
     void AdvanceDenGuard(FReefFish& Guard, float DeltaSeconds, ANurserySwimmer* Player);
     void AdvanceDen(float DeltaSeconds, ANurserySwimmer* Player);
     void AdvanceBrood(float DeltaSeconds, ANurserySwimmer* Player);
@@ -116,6 +122,7 @@ private:
     void BuildBubbleVents();
     void BuildShelterSwimThrough();
     void BuildWhaleShark();
+    void BuildMapLandmarkProps();
     void AdvanceWhaleShark(float DeltaSeconds);
     void AdvanceBubbleVents(float DeltaSeconds);
     void AdvanceMarineSnow(float DeltaSeconds, const ANurserySwimmer* Player);
@@ -139,7 +146,10 @@ private:
 
     ENurserySessionState SessionState = ENurserySessionState::Title;
     ENurseryDiveMode DiveMode = ENurseryDiveMode::FreeSwim;
+    ENurseryMap ActiveMap = ENurseryMap::AndamanLagoon;
+    ENurseryLanguage Language = ENurseryLanguage::English;
     EPlayerSpecies ActiveSpecies = EPlayerSpecies::CoralHind;
+    TArray<TWeakObjectPtr<AActor>> AbyssPropActors;
     EFirstMealGoal FirstGoal = EFirstMealGoal::HuntFirstMeal;
     ENestState NestState = ENestState::Empty;
     int32 FirstCatchIndex = INDEX_NONE;

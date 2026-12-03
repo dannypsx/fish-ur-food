@@ -18,4 +18,6 @@ public:
     UPROPERTY() int32 TotalKills = 0;
     UPROPERTY() uint8 LastSpecies = 0;
     UPROPERTY() uint8 LastMode = 0;
+    UPROPERTY() uint8 LastMap = 0;
+    UPROPERTY() uint8 LastLanguage = 0;
 };

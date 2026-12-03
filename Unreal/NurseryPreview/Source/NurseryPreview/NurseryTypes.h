@@ -11,7 +11,9 @@ enum class ENurserySpecies : uint8
     CoralHind,
     RivalPredator,
     Clownfish,
-    Moray
+    Moray,
+    Barracuda,
+    ReefShark
 };
 
 enum class EPlayerSpecies : uint8
@@ -19,6 +21,18 @@ enum class EPlayerSpecies : uint8
     CoralHind,
     Clownfish,
     MorayEel
+};
+
+enum class ENurseryMap : uint8
+{
+    AndamanLagoon,
+    AbyssalDropOff
+};
+
+enum class ENurseryLanguage : uint8
+{
+    English,
+    Thai
 };
 
 enum class EFoodKind : uint8
@@ -186,10 +200,20 @@ namespace NurseryRules
             TEXT("Giant moray"), 195.f, 1.63f, 26.f, 135, 5, 0, false, 0.30f, 180.f, 220.f, 400.f, 34.f,
             nullptr
         };
+        static const FSpeciesProfile Barracuda = {
+            TEXT("Great barracuda"), 148.f, 1.24f, 22.f, 88, 4, 0, false, 0.30f, 225.f, 470.f, 510.f, 26.f,
+            nullptr
+        };
+        static const FSpeciesProfile ReefShark = {
+            TEXT("Blacktip reef shark"), 228.f, 1.92f, 42.f, 220, 8, 0, false, 0.30f, 205.f, 380.f, 455.f, 42.f,
+            nullptr
+        };
 
         switch (Species)
         {
         case ENurserySpecies::Moray:           return Moray;
+        case ENurserySpecies::Barracuda:       return Barracuda;
+        case ENurserySpecies::ReefShark:       return ReefShark;
         case ENurserySpecies::JuvenileChromis: return Juvenile;
         case ENurserySpecies::Chromis:         return Chromis;
         case ENurserySpecies::CoralHind:       return CoralHind;
