@@ -8,6 +8,8 @@
 class UCameraComponent;
 class UCapsuleComponent;
 class UStaticMeshComponent;
+class USkeletalMeshComponent;
+class UAnimSequence;
 class USpringArmComponent;
 class UPointLightComponent;
 
@@ -45,6 +47,7 @@ public:
     FText GetAbilityDisplayName() const;
     bool HasReefDartEvasion() const { return IsClownfish() && IsAbilityActive(); }
     bool HasAmbushLunge() const { return !IsClownfish() && IsAbilityActive(); }
+    bool IsUsingSkeletalMesh() const { return bUsingSkeletalMesh; }
     float GetOuchTime() const { return OuchTime; }
 
     FVector GetMouthLocation() const;
@@ -94,14 +97,26 @@ private:
     void ApplySpeciesAppearance();
     void ApplyGrowthScale();
     void AdvanceSwimPhase(float DeltaSeconds, float Rate);
+    void UpdateSkeletalAnimation(bool bTitle, float SpeedFrac, bool bFastSwim);
     void UpdateShowcase(float DeltaSeconds, bool bShowcase);
     void UpdateUnderwaterGrade();
 
     UPROPERTY(VisibleAnywhere) TObjectPtr<UCapsuleComponent> Body;
     UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Fish;
+    UPROPERTY(VisibleAnywhere) TObjectPtr<USkeletalMeshComponent> SkeletalFish;
     UPROPERTY(VisibleAnywhere) TObjectPtr<USpringArmComponent> Boom;
     UPROPERTY(VisibleAnywhere) TObjectPtr<UCameraComponent> Camera;
     UPROPERTY(VisibleAnywhere) TObjectPtr<UPointLightComponent> ShowcaseLight;
+    UPROPERTY(Transient) TObjectPtr<UAnimSequence> AnimIdleHover;
+    UPROPERTY(Transient) TObjectPtr<UAnimSequence> AnimSwimSlow;
+    UPROPERTY(Transient) TObjectPtr<UAnimSequence> AnimSwimFast;
+    UPROPERTY(Transient) TObjectPtr<UAnimSequence> AnimTurnL;
+    UPROPERTY(Transient) TObjectPtr<UAnimSequence> AnimTurnR;
+    UPROPERTY(Transient) TObjectPtr<UAnimSequence> AnimBite;
+    UPROPERTY(Transient) TObjectPtr<UAnimSequence> ActiveSkelAnim;
+    bool bUsingSkeletalMesh = false;
+    float SkelMeshScale = 1.f;
+    FQuat SkelBaseRot = FQuat::Identity;
     float ShowcaseBlend = 0.f;
 
     EPlayerSpecies Species = EPlayerSpecies::CoralHind;

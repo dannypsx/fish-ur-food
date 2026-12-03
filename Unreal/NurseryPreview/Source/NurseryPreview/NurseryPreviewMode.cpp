@@ -4,6 +4,7 @@
 #include "NurserySave.h"
 #include "Kismet/GameplayStatics.h"
 
+#include "Animation/AnimSequence.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/DirectionalLightComponent.h"
@@ -11,11 +12,13 @@
 #include "Components/InputComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/PointLightComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/DirectionalLight.h"
 #include "Engine/ExponentialHeightFog.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/SkyLight.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
@@ -36,7 +39,64 @@ namespace
     constexpr TCHAR WaterPath[] = TEXT("/Game/Imported/Materials/M_NurseryWaterReef.M_NurseryWaterReef");
     constexpr TCHAR ClownfishPath[] = TEXT("/Game/Imported/Fish/amphiprion_ocellaris.amphiprion_ocellaris");
     constexpr TCHAR CoralHindPath[] = TEXT("/Game/Imported/Fish/cephalopholis_miniata.cephalopholis_miniata");
+    constexpr TCHAR CoralHindSkelPath[] = TEXT("/Game/Imported/Fish/Skeletal/cephalopholis_miniata_skeletal.cephalopholis_miniata_skeletal");
+    constexpr TCHAR CoralHindAnimIdlePath[] = TEXT("/Game/Imported/Fish/Skeletal/cephalopholis_miniata_skeletal_Anim_Armature_Idle_Hover.cephalopholis_miniata_skeletal_Anim_Armature_Idle_Hover");
+    constexpr TCHAR CoralHindAnimSlowPath[] = TEXT("/Game/Imported/Fish/Skeletal/cephalopholis_miniata_skeletal_Anim_Armature_Swim_Slow.cephalopholis_miniata_skeletal_Anim_Armature_Swim_Slow");
+    constexpr TCHAR CoralHindAnimFastPath[] = TEXT("/Game/Imported/Fish/Skeletal/cephalopholis_miniata_skeletal_Anim_Armature_Swim_Fast.cephalopholis_miniata_skeletal_Anim_Armature_Swim_Fast");
+    constexpr TCHAR CoralHindAnimTurnLPath[] = TEXT("/Game/Imported/Fish/Skeletal/cephalopholis_miniata_skeletal_Anim_Armature_Turn_L.cephalopholis_miniata_skeletal_Anim_Armature_Turn_L");
+    constexpr TCHAR CoralHindAnimTurnRPath[] = TEXT("/Game/Imported/Fish/Skeletal/cephalopholis_miniata_skeletal_Anim_Armature_Turn_R.cephalopholis_miniata_skeletal_Anim_Armature_Turn_R");
+    constexpr TCHAR CoralHindAnimBitePath[] = TEXT("/Game/Imported/Fish/Skeletal/cephalopholis_miniata_skeletal_Anim_Armature_Bite.cephalopholis_miniata_skeletal_Anim_Armature_Bite");
     constexpr TCHAR FleshMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryFlesh.M_NurseryFlesh");
+
+    const FVector SwimThroughShelterEnd(-908.0, 32.0, -445.0);
+    const FVector SwimThroughOpenEnd(-744.0, 164.0, -445.0);
+    constexpr double SwimThroughMouthWidth = 64.0;
+
+    FVector GetRefBoneComponentPos(const FReferenceSkeleton& RefSkel, int32 BoneIdx)
+    {
+        if (BoneIdx == INDEX_NONE)
+            return FVector::ZeroVector;
+        const TArray<FTransform>& Poses = RefSkel.GetRefBonePose();
+        FTransform Accum = Poses[BoneIdx];
+        int32 Parent = RefSkel.GetParentIndex(BoneIdx);
+        while (Parent != INDEX_NONE)
+        {
+            Accum = Accum * Poses[Parent];
+            Parent = RefSkel.GetParentIndex(Parent);
+        }
+        return Accum.GetLocation();
+    }
+
+    FQuat ComputeSkeletalBaseRotation(const USkeletalMesh* SkelMesh)
+    {
+        if (!SkelMesh)
+            return FQuat::Identity;
+        const FReferenceSkeleton& RefSkel = SkelMesh->GetRefSkeleton();
+        const int32 HeadIdx = RefSkel.FindBoneIndex(TEXT("Head"));
+        const int32 TailIdx = RefSkel.FindBoneIndex(TEXT("Tail_03"));
+        if (HeadIdx != INDEX_NONE && TailIdx != INDEX_NONE)
+        {
+            const FVector HeadPos = GetRefBoneComponentPos(RefSkel, HeadIdx);
+            const FVector TailPos = GetRefBoneComponentPos(RefSkel, TailIdx);
+            const FVector ForwardLocal = (HeadPos - TailPos).GetSafeNormal();
+            FVector UpLocal = FVector::UpVector;
+            const int32 DorsalIdx = RefSkel.FindBoneIndex(TEXT("Dorsal"));
+            const int32 AnalIdx = RefSkel.FindBoneIndex(TEXT("Anal"));
+            if (DorsalIdx != INDEX_NONE && AnalIdx != INDEX_NONE)
+            {
+                const FVector DorsalUp = (GetRefBoneComponentPos(RefSkel, DorsalIdx)
+                    - GetRefBoneComponentPos(RefSkel, AnalIdx)).GetSafeNormal();
+                if (!DorsalUp.IsNearlyZero())
+                    UpLocal = DorsalUp;
+            }
+            if (!ForwardLocal.IsNearlyZero())
+            {
+                return FRotationMatrix::MakeFromXZ(ForwardLocal, UpLocal).ToQuat().Inverse();
+            }
+        }
+        const FVector Ext = SkelMesh->GetImportedBounds().BoxExtent;
+        return FRotator(0.f, Ext.Y > Ext.X ? -90.f : 0.f, 0.f).Quaternion();
+    }
     constexpr TCHAR BeaconMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryBeacon.M_NurseryBeacon");
     constexpr TCHAR DenBeaconMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryDenBeacon.M_NurseryDenBeacon");
     constexpr TCHAR PlanktonMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryPlankton.M_NurseryPlankton");
@@ -188,6 +248,12 @@ ANurserySwimmer::ANurserySwimmer()
     Fish->SetupAttachment(Body);
     Fish->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
+    SkeletalFish = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("SkeletalFish"));
+    SkeletalFish->SetupAttachment(Body);
+    SkeletalFish->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    SkeletalFish->SetVisibility(false);
+    SkeletalFish->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+
     Boom = CreateDefaultSubobject<USpringArmComponent>(TEXT("ChaseArm"));
     Boom->SetupAttachment(Body);
     Boom->TargetArmLength = 270;
@@ -259,12 +325,93 @@ void ANurserySwimmer::ApplySpeciesAppearance()
         for (int32 Slot = 0; Slot < NumMats; ++Slot)
             Fish->SetMaterial(Slot, Imported->GetMaterial(Slot));
     }
+
+    // Use the 17-bone rigged skeletal Coral Hind + 6 real animation clips when playing Coral Hind!
+    bUsingSkeletalMesh = false;
+    ActiveSkelAnim = nullptr;
+    if (!IsClownfish())
+    {
+        if (USkeletalMesh* SkelMesh = LoadObject<USkeletalMesh>(nullptr, CoralHindSkelPath))
+        {
+            bUsingSkeletalMesh = true;
+            SkeletalFish->SetSkeletalMesh(SkelMesh);
+            const FVector BoundsSize = SkelMesh->GetImportedBounds().BoxExtent * 2.0;
+            const double LongestHoriz = FMath::Max(BoundsSize.X, BoundsSize.Y);
+            SkelMeshScale = LongestHoriz > 0.001 ? static_cast<float>(Profile.BodyLengthCm / LongestHoriz) : 1.f;
+            SkelBaseRot = ComputeSkeletalBaseRotation(SkelMesh);
+            SkeletalFish->SetRelativeRotation(SkelBaseRot);
+
+            AnimIdleHover = LoadObject<UAnimSequence>(nullptr, CoralHindAnimIdlePath);
+            AnimSwimSlow = LoadObject<UAnimSequence>(nullptr, CoralHindAnimSlowPath);
+            AnimSwimFast = LoadObject<UAnimSequence>(nullptr, CoralHindAnimFastPath);
+            AnimTurnL = LoadObject<UAnimSequence>(nullptr, CoralHindAnimTurnLPath);
+            AnimTurnR = LoadObject<UAnimSequence>(nullptr, CoralHindAnimTurnRPath);
+            AnimBite = LoadObject<UAnimSequence>(nullptr, CoralHindAnimBitePath);
+            UpdateSkeletalAnimation(true, 0.f, false);
+        }
+    }
+    SkeletalFish->SetVisibility(bUsingSkeletalMesh);
+    Fish->SetVisibility(!bUsingSkeletalMesh);
 }
 
 void ANurserySwimmer::ApplyGrowthScale()
 {
     const float Ratio = CurrentScale / NurseryRules::StageScale(1, Species);
     Fish->SetRelativeScale3D(FVector(BaseMeshScale * Ratio));
+    if (SkeletalFish)
+        SkeletalFish->SetRelativeScale3D(FVector(SkelMeshScale * Ratio));
+    // Scale collision capsule with biological growth so stage-1 clownfish (radius ~25.6cm)
+    // slips through the 64cm anemone shelter swim-through while coral hinds (>=32.6cm) cannot.
+    const float CapsuleRadius = FMath::Clamp(32.f * CurrentScale, 20.f, 75.f);
+    Body->SetCapsuleSize(CapsuleRadius, CapsuleRadius * 1.25f, true);
+}
+
+void ANurserySwimmer::UpdateSkeletalAnimation(bool bTitle, float SpeedFrac, bool bFastSwim)
+{
+    if (!bUsingSkeletalMesh || !SkeletalFish)
+        return;
+
+    UAnimSequence* Desired = AnimSwimSlow.Get();
+    bool bLoop = true;
+    float PlayRate = 1.f;
+
+    if (BiteElapsed >= 0.f && AnimBite)
+    {
+        Desired = AnimBite.Get();
+        bLoop = false;
+        PlayRate = 1.25f;
+    }
+    else if ((bTitle || SpeedFrac < 0.14f) && AnimIdleHover)
+    {
+        Desired = AnimIdleHover.Get();
+        bLoop = true;
+        PlayRate = 1.0f;
+    }
+    else if ((bFastSwim || HasAmbushLunge() || SpeedFrac > 0.70f) && AnimSwimFast)
+    {
+        Desired = AnimSwimFast.Get();
+        bLoop = true;
+        PlayRate = FMath::Lerp(0.85f, 1.35f, SpeedFrac);
+    }
+    else if (FMath::Abs(TurnBend) > 0.45f && AnimTurnL && AnimTurnR)
+    {
+        Desired = TurnBend > 0.f ? AnimTurnR.Get() : AnimTurnL.Get();
+        bLoop = true;
+        PlayRate = 1.0f;
+    }
+    else if (AnimSwimSlow)
+    {
+        Desired = AnimSwimSlow.Get();
+        bLoop = true;
+        PlayRate = FMath::Lerp(0.75f, 1.35f, SpeedFrac);
+    }
+
+    if (Desired && (Desired != ActiveSkelAnim.Get() || (Desired == AnimBite.Get() && BiteElapsed < 0.035f)))
+    {
+        SkeletalFish->PlayAnimation(Desired, bLoop);
+        ActiveSkelAnim = Desired;
+    }
+    SkeletalFish->SetPlayRate(PlayRate);
 }
 
 void ANurserySwimmer::AdvanceSwimPhase(float DeltaSeconds, float Rate)
@@ -536,13 +683,20 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
         UpdateShowcase(DeltaSeconds, bTitle);
         if (bTitle)
         {
-            Fish->SetRelativeLocation(FVector(0.0, 0.0, 4.5 * FMath::Sin(Now * 0.65)));
-            Fish->SetRelativeRotation(FishWorldQuat(
-                FRotator(-3.f, 4.f * FMath::Sin(Now * 0.37), 2.f * FMath::Sin(Now * 0.65)), BaseMeshYaw));
+            const FVector BobPos(0.0, 0.0, 4.5 * FMath::Sin(Now * 0.65));
+            const FRotator BobRot(-3.f, 4.f * FMath::Sin(Now * 0.37), 2.f * FMath::Sin(Now * 0.65));
+            Fish->SetRelativeLocation(BobPos);
+            Fish->SetRelativeRotation(FishWorldQuat(BobRot, BaseMeshYaw));
             Fish->SetScalarParameterValueOnMaterials(TEXT("JawOpen"), 0.f);
             Fish->SetScalarParameterValueOnMaterials(TEXT("TurnBend"), 0.f);
             Fish->SetScalarParameterValueOnMaterials(TEXT("SwimAmp"), 0.45f);
             AdvanceSwimPhase(DeltaSeconds, 4.2f);
+            if (bUsingSkeletalMesh && SkeletalFish)
+            {
+                SkeletalFish->SetRelativeLocation(BobPos);
+                SkeletalFish->SetRelativeRotation(BobRot.Quaternion() * SkelBaseRot);
+                UpdateSkeletalAnimation(true, 0.f, false);
+            }
             UpdateUnderwaterGrade();
             return;
         }
@@ -664,11 +818,22 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     VisualRoll = FMath::FInterpTo(VisualRoll, TargetRoll, DeltaSeconds, 9.f);
     Fish->SetRelativeLocation(FVector::ZeroVector);
     Fish->SetRelativeRotation(FishWorldQuat(FRotator(VisualPitch, 0.f, VisualRoll), BaseMeshYaw));
+    if (bUsingSkeletalMesh && SkeletalFish)
+    {
+        SkeletalFish->SetRelativeLocation(FVector::ZeroVector);
+        SkeletalFish->SetRelativeRotation(FRotator(VisualPitch, 0.f, VisualRoll).Quaternion() * SkelBaseRot);
+        UpdateSkeletalAnimation(false, SpeedFrac, bActiveSprint);
+    }
 
     const ANurseryPreviewMode* ModeForJaw = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
     const float VisualJaw = (ModeForJaw && ModeForJaw->IsHoldingPrey()) ? FMath::Max(BiteOpening, 0.48f) : BiteOpening;
-    const float TailAmp = bActiveSprint ? 1.45f : (SpeedFrac > 0.08f ? FMath::Lerp(0.55f, 1.05f, SpeedFrac) : 0.28f);
-    const float TailRate = bActiveSprint ? 15.0f : (SpeedFrac > 0.08f ? FMath::Lerp(6.2f, 10.5f, SpeedFrac) : 3.2f);
+    // Per-species motion_spec.json cadence: Coral Hind 0.75 Hz cruise / 1.5 Hz burst, Clownfish agile high-beat.
+    const float TailAmp = IsClownfish()
+        ? (bActiveSprint ? 1.45f : (SpeedFrac > 0.08f ? FMath::Lerp(0.55f, 1.05f, SpeedFrac) : 0.28f))
+        : (bActiveSprint ? 0.92f : (SpeedFrac > 0.08f ? FMath::Lerp(0.45f, 0.72f, SpeedFrac) : 0.24f));
+    const float TailRate = IsClownfish()
+        ? (bActiveSprint ? 15.0f : (SpeedFrac > 0.08f ? FMath::Lerp(6.2f, 10.5f, SpeedFrac) : 3.2f))
+        : (bActiveSprint ? 9.42f : (SpeedFrac > 0.08f ? FMath::Lerp(4.71f, 7.2f, SpeedFrac) : 2.8f));
     Fish->SetScalarParameterValueOnMaterials(TEXT("JawOpen"), VisualJaw);
     Fish->SetScalarParameterValueOnMaterials(TEXT("TurnBend"), TurnBend);
     Fish->SetScalarParameterValueOnMaterials(TEXT("SwimAmp"), TailAmp);
@@ -2019,6 +2184,7 @@ void ANurseryPreviewMode::BeginPlay()
     PopulateCreatures();
     BuildMarineSnow();
     BuildBubbleVents();
+    BuildShelterSwimThrough();
 
     AStaticMeshActor* Water = PlaceMesh(World, FindMesh(TEXT("/Engine/BasicShapes/Plane.Plane")),
         FVector(0, 0, 100), FVector(130, 130, 1), FRotator(180, 0, 0), false);
@@ -2437,6 +2603,206 @@ void ANurseryPreviewMode::MoveReefFish(FReefFish& Fish, const FVector& DesiredHe
     Facing.Roll = 0.f;
     const float MeshYaw = static_cast<float>(FishYaw(Actor->GetStaticMeshComponent()->GetStaticMesh()));
     Actor->SetActorRotation(FishWorldQuat(Facing, MeshYaw));
+
+    // Apply per-species motion_spec.json cadence on AI Coral Hinds (0.75 Hz cruise -> 1.5 Hz chase).
+    if (Fish.Species == ENurserySpecies::CoralHind)
+    {
+        const FSpeciesProfile& HindProfile = NurseryRules::GetProfile(ENurserySpecies::CoralHind);
+        const bool bBurst = Speed > HindProfile.SwimSpeedCm * 1.15f;
+        Actor->GetStaticMeshComponent()->SetScalarParameterValueOnMaterials(TEXT("SwimRate"), bBurst ? 9.42f : 4.71f);
+        Actor->GetStaticMeshComponent()->SetScalarParameterValueOnMaterials(TEXT("SwimAmp"), bBurst ? 0.90f : 0.55f);
+    }
+}
+
+void ANurseryPreviewMode::BuildShelterSwimThrough()
+{
+    // Port of #118 size-gated limestone swim-through tunnel beside the clownfish nest.
+    // Mouth diameter = 64cm: stage-1 clownfish (radius 25.6cm) darts cleanly through,
+    // while every coral hind predator (radius >= 32.6cm) is physically blocked at the mouth.
+    UWorld* World = GetWorld();
+    if (!World)
+        return;
+
+    constexpr int32 Slices = 14;
+    constexpr int32 Sides = 28;
+    constexpr double HullInset = 50.0;
+    constexpr double Wall = 24.0;
+
+    const FVector Start = SwimThroughShelterEnd;
+    const FVector End = SwimThroughOpenEnd;
+    const double Length = FVector::Dist(Start, End);
+    const FVector Along = (End - Start) / Length;
+    const FVector Across = FVector::CrossProduct(FVector::UpVector, Along).GetSafeNormal();
+
+    FRandomStream Rng(118);
+    TArray<double> Ribs;
+    Ribs.SetNum(Sides);
+    for (int32 j = 0; j < Sides; ++j)
+        Ribs[j] = Rng.FRandRange(0.88f, 1.14f);
+
+    const auto Bore = [](double T, double Angle) -> FVector2D
+    {
+        const double Edge = FMath::Clamp(FMath::Min(T, 1.0 - T) / 0.35, 0.0, 1.0);
+        const double Open = Edge * Edge * (3.0 - 2.0 * Edge);
+        const double Wobble = 1.0 + 0.05 * Open * FMath::Sin(Angle * 3.0 + T * 12.6);
+        const double HalfW = FMath::Lerp(SwimThroughMouthWidth * 0.5, 68.0, Open);
+        const double HalfH = FMath::Lerp(62.0, 100.0, Open);
+        return FVector2D(FMath::Cos(Angle) * HalfW, FMath::Sin(Angle) * HalfH) * Wobble;
+    };
+
+    TArray<FVector> Verts;
+    TArray<int32> Tris;
+    TArray<FVector2D> UVs;
+
+    auto AddVert = [&](const FVector& P) -> int32
+    {
+        const int32 Idx = Verts.Num();
+        Verts.Add(P);
+        UVs.Add(FVector2D(P.X * 0.005, P.Z * 0.005));
+        return Idx;
+    };
+    auto AddQuad = [&](int32 A, int32 B, int32 C, int32 D, const FVector& Outward)
+    {
+        const FVector N = FVector::CrossProduct(Verts[B] - Verts[A], Verts[C] - Verts[A]);
+        // Unreal front-facing winding is CW when viewed from outside (cross(B-A, C-A) points inward/LHS).
+        if (FVector::DotProduct(N, Outward) <= 0.0)
+        {
+            Tris.Add(A); Tris.Add(B); Tris.Add(C);
+            Tris.Add(A); Tris.Add(C); Tris.Add(D);
+        }
+        else
+        {
+            Tris.Add(A); Tris.Add(D); Tris.Add(C);
+            Tris.Add(A); Tris.Add(C); Tris.Add(B);
+        }
+    };
+
+    TArray<FVector> InnerPos;
+    TArray<int32> InnerIdx;
+    TArray<int32> OuterIdx;
+    InnerPos.SetNum((Slices + 1) * Sides);
+    InnerIdx.SetNum((Slices + 1) * Sides);
+    OuterIdx.SetNum((Slices + 1) * Sides);
+    auto At = [&](int32 i, int32 j) { return i * Sides + j; };
+
+    for (int32 i = 0; i <= Slices; ++i)
+    {
+        const double S = static_cast<double>(i) / Slices;
+        const FVector Centre = FMath::Lerp(Start, End, S);
+        const double HullAt = FMath::Lerp(HullInset, Length - HullInset, S);
+        const FVector Hull = Start + Along * HullAt;
+        const double Depth = FMath::Max(60.0, Centre.Z - (Seabed(Hull.X, Hull.Y) - 35.0));
+        const double Taper = 0.6 + 0.4 * FMath::Sqrt(FMath::Max(0.0, FMath::Sin(UE_DOUBLE_PI * S)));
+
+        for (int32 j = 0; j < Sides; ++j)
+        {
+            const double Angle = (j * UE_DOUBLE_TWO_PI) / Sides;
+            const double C = FMath::Cos(Angle);
+            const double Sn = FMath::Sin(Angle);
+            const FVector2D B = Bore(S, Angle);
+            const FVector InP = Centre + Across * B.X + FVector::UpVector * B.Y;
+            InnerPos[At(i, j)] = InP;
+
+            const double Noise = 0.9 + 0.2 * (0.5 + 0.5 * FMath::Sin(i * 1.45 + 3.1) * FMath::Cos(j * 1.17 + 7.7));
+            const double Rib = Ribs[j] * Taper * Noise;
+            FVector2D Shell(
+                C * 145.0 * Rib * (1.0 + 0.45 * FMath::Max(0.0, -Sn)),
+                Sn >= 0.0 ? Sn * 115.0 * Rib : -FMath::Pow(-Sn, 0.55) * Depth);
+            const double Least = Bore(HullAt / Length, Angle).Size() + Wall;
+            if (Shell.Size() < Least)
+                Shell = Shell.GetSafeNormal() * Least;
+
+            const FVector OutP = Hull + Across * Shell.X + FVector::UpVector * Shell.Y;
+            InnerIdx[At(i, j)] = AddVert(InP);
+            OuterIdx[At(i, j)] = AddVert(OutP);
+        }
+    }
+
+    for (int32 i = 0; i < Slices; ++i)
+    {
+        const FVector Centre = FMath::Lerp(Start, End, (i + 0.5) / Slices);
+        for (int32 j = 0; j < Sides; ++j)
+        {
+            const int32 k = (j + 1) % Sides;
+            const FVector InMid = (InnerPos[At(i, j)] + InnerPos[At(i + 1, k)]) * 0.5;
+            const FVector OutMid = (Verts[OuterIdx[At(i, j)]] + Verts[OuterIdx[At(i + 1, k)]]) * 0.5;
+            AddQuad(InnerIdx[At(i, j)], InnerIdx[At(i + 1, j)], InnerIdx[At(i + 1, k)], InnerIdx[At(i, k)],
+                Centre - InMid);
+            AddQuad(OuterIdx[At(i, j)], OuterIdx[At(i + 1, j)], OuterIdx[At(i + 1, k)], OuterIdx[At(i, k)],
+                FVector::VectorPlaneProject(OutMid - Centre, Along));
+        }
+    }
+
+    // Rounded countersink mouths at both ends of the tunnel.
+    for (int32 EndSlice : { 0, Slices })
+    {
+        const FVector Facing = (EndSlice == 0) ? -Along : Along;
+        const FVector Mouth = (EndSlice == 0) ? Start : End;
+        TArray<int32> Rings;
+        Rings.SetNum(5 * Sides);
+        auto RAt = [&](int32 r, int32 j) { return r * Sides + j; };
+        for (int32 j = 0; j < Sides; ++j)
+        {
+            const FVector Lip = InnerPos[At(EndSlice, j)];
+            const FVector Rim = Verts[OuterIdx[At(EndSlice, j)]];
+            const FVector Radial = FVector::VectorPlaneProject(Lip - Mouth, Along).GetSafeNormal();
+            const FVector Sink = Lip + Radial * 16.0 + Facing * 8.0;
+            Rings[RAt(0, j)] = InnerIdx[At(EndSlice, j)];
+            Rings[RAt(1, j)] = AddVert(Sink);
+            for (int32 r = 1; r <= 2; ++r)
+            {
+                const double T = r / 3.0;
+                const FVector P = FMath::Lerp(Sink, Rim, T) + Facing * (22.0 * FMath::Sin(UE_DOUBLE_PI * T));
+                Rings[RAt(r + 1, j)] = AddVert(P);
+            }
+            Rings[RAt(4, j)] = OuterIdx[At(EndSlice, j)];
+        }
+        for (int32 r = 0; r < 4; ++r)
+        {
+            for (int32 j = 0; j < Sides; ++j)
+            {
+                const int32 k = (j + 1) % Sides;
+                AddQuad(Rings[RAt(r, j)], Rings[RAt(r + 1, j)], Rings[RAt(r + 1, k)], Rings[RAt(r, k)], Facing);
+            }
+        }
+    }
+
+    // Compute smooth per-vertex normals from triangles.
+    TArray<FVector> Normals;
+    Normals.Init(FVector::ZeroVector, Verts.Num());
+    for (int32 t = 0; t + 2 < Tris.Num(); t += 3)
+    {
+        const FVector N = FVector::CrossProduct(Verts[Tris[t + 2]] - Verts[Tris[t]],
+            Verts[Tris[t + 1]] - Verts[Tris[t]]);
+        Normals[Tris[t]] += N;
+        Normals[Tris[t + 1]] += N;
+        Normals[Tris[t + 2]] += N;
+    }
+    for (FVector& N : Normals)
+        N = N.GetSafeNormal();
+
+    AActor* ArchActor = World->SpawnActor<AActor>(FVector::ZeroVector, FRotator::ZeroRotator);
+    UProceduralMeshComponent* Rock = NewObject<UProceduralMeshComponent>(ArchActor, TEXT("ShelterSwimThrough"));
+    ArchActor->SetRootComponent(Rock);
+    Rock->RegisterComponent();
+    Rock->bUseComplexAsSimpleCollision = true;
+    Rock->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+    Rock->SetCollisionObjectType(ECC_WorldStatic);
+    Rock->SetCollisionResponseToAllChannels(ECR_Block);
+    Rock->CreateMeshSection(0, Verts, Tris, Normals, UVs, {}, {}, true);
+    if (UMaterialInterface* RockMat = LoadObject<UMaterialInterface>(nullptr,
+        TEXT("/Game/Imported/Materials/M_NurseryLimestone.M_NurseryLimestone")))
+    {
+        Rock->SetMaterial(0, RockMat);
+    }
+
+    // Crown the shelter arch with a purple reef coral fan (matching #118 visual landmark).
+    const FVector Top = FMath::Lerp(Start, End, 0.55) + FVector(0.0, 0.0, 114.0);
+    if (UStaticMesh* FanMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Imported/Reef/Staghorn.Staghorn")))
+    {
+        AStaticMeshActor* Crown = PlaceMesh(World, FanMesh, Top, FVector(0.65f), FRotator(0.f, 18.f, 0.f), false);
+        ApplyMaterial(Crown, TEXT("/Game/Imported/Materials/M_NurseryCoralViolet.M_NurseryCoralViolet"));
+    }
 }
 
 void ANurseryPreviewMode::AdvanceSchool(float DeltaSeconds, ANurserySwimmer* Player)
@@ -2820,7 +3186,25 @@ void ANurseryPreviewMode::RunSmokeTest()
 
     const bool bPredatorAI = RunPredatorSmokeTest(TestPlayer);
     const bool bAbilitiesAndMoray = RunAbilityAndMoraySmokeTest(TestPlayer);
-    const bool bReady = bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
+
+    // 12. Verify Coral Hind 17-bone skeletal rig + #118 size-gated shelter swim-through tunnel!
+    TestPlayer->ResetToStart(GetStartLocationFor(EPlayerSpecies::CoralHind), EPlayerSpecies::CoralHind);
+    const bool bSkeletalCoralHind = TestPlayer->IsUsingSkeletalMesh();
+    FHitResult TunnelHit;
+    FCollisionQueryParams TunnelQuery(SCENE_QUERY_STAT(NurserySwimThroughSmoke), false, TestPlayer);
+    const FVector BoreEntry = SwimThroughShelterEnd - (SwimThroughOpenEnd - SwimThroughShelterEnd).GetSafeNormal() * 45.0;
+    const FVector BoreExit = SwimThroughOpenEnd + (SwimThroughOpenEnd - SwimThroughShelterEnd).GetSafeNormal() * 45.0;
+    const bool bClownPasses = !GetWorld()->SweepSingleByChannel(
+        TunnelHit, BoreEntry, BoreExit, FQuat::Identity, ECC_WorldStatic,
+        FCollisionShape::MakeSphere(25.6f), TunnelQuery);
+    const bool bHindBlocked = GetWorld()->SweepSingleByChannel(
+        TunnelHit, BoreEntry, BoreExit, FQuat::Identity, ECC_WorldStatic,
+        FCollisionShape::MakeSphere(33.0f), TunnelQuery);
+    const bool bArtRound2 = bSkeletalCoralHind && bClownPasses && bHindBlocked;
+    UE_LOG(LogTemp, Display, TEXT("NURSERY_ART_ROUND2 (skeletal=%d, clownPasses=%d, hindBlocked=%d)"),
+        bSkeletalCoralHind, bClownPasses, bHindBlocked);
+
+    const bool bReady = bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
         && bOpenWaterMiss && bRockBlocksSight && bKilledJuvenile && bSwallowedJuvenile
         && bHit1 && bHit2 && bTear1 && bRivalAlerted && bEat1 && bTear2 && bEat2
         && bFirstMealGutOk && bGrewToStage2 && bGrewToStage3 && bSwallowedLiveChromis

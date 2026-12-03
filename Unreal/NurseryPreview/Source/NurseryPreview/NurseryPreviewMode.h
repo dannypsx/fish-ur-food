@@ -111,6 +111,7 @@ private:
     void AdvanceTimedClock(float DeltaSeconds, ANurserySwimmer* Player);
     void BuildMarineSnow();
     void BuildBubbleVents();
+    void BuildShelterSwimThrough();
     void AdvanceBubbleVents(float DeltaSeconds);
     void AdvanceMarineSnow(float DeltaSeconds, const ANurserySwimmer* Player);
     void AdvanceHeldPrey(float DeltaSeconds, ANurserySwimmer* Player);

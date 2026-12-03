@@ -8,6 +8,7 @@ import unreal
 ROOT = Path(__file__).resolve().parents[3]
 FISH = ROOT / "Assets/Resources/Creatures/amphiprion_ocellaris"
 CORAL_HIND = ROOT / "Assets/Resources/Creatures/cephalopholis_miniata"
+CORAL_HIND_SKEL = ROOT / "ArtSource/Creatures/cephalopholis_miniata/export/cephalopholis_miniata_skeletal.fbx"
 REEF = ROOT / "Assets/Resources/ReefKit"
 UI_DIR = Path(__file__).resolve().parent / "UI"
 MATERIALS = "/Game/Imported/Materials"
@@ -390,10 +391,13 @@ def add_foliage_sway(material):
 
 
 def fish_surface(folder, prefix, label, normal, roughness, scale_normal_tex,
-                 tex_dir="/Game/Imported/Fish/Textures", slot_kind="skin"):
+                 tex_dir="/Game/Imported/Fish/Textures", slot_kind="skin", skeletal=False):
     albedo = import_asset(folder / f"{prefix}_{label}_Albedo.png", tex_dir)
-    material = new_material(f"M_{prefix}{label}")
+    mat_name = f"M_{prefix}Skel{label}" if skeletal else f"M_{prefix}{label}"
+    material = new_material(mat_name)
     EDITOR.delete_all_material_expressions(material)
+    if skeletal:
+        material.set_editor_property("used_with_skeletal_mesh", True)
 
     albedo_node = wire(material, unreal.MaterialExpressionTextureSample,
                        unreal.MaterialProperty.MP_BASE_COLOR, texture=albedo)
@@ -454,7 +458,8 @@ def fish_surface(folder, prefix, label, normal, roughness, scale_normal_tex,
         else:
             EDITOR.connect_material_property(base_norm, "", unreal.MaterialProperty.MP_NORMAL)
 
-    add_fish_animation(material)
+    if not skeletal:
+        add_fish_animation(material)
     return finish(material)
 
 
@@ -518,7 +523,7 @@ def build_wet_reef_fish_material(name, dorsal_rgb, flank_rgb, belly_rgb, rim_rgb
     return finish(material)
 
 
-def import_creature_mesh(folder, stem, prefix, slot_specs, tex_dir, scale_normal_tex):
+def import_creature_mesh(folder, stem, prefix, slot_specs, tex_dir, scale_normal_tex, lod_paths=()):
     mesh = import_static(folder / f"{stem}.fbx", "/Game/Imported/Fish", nanite=False)
     materials = {
         key: fish_surface(folder, prefix, label, has_normal, rough, scale_normal_tex, tex_dir, slot_kind=key)
@@ -530,8 +535,59 @@ def import_creature_mesh(folder, stem, prefix, slot_specs, tex_dir, scale_normal
         if len(matches) != 1:
             raise RuntimeError(f"Unrecognized {stem} material slot: {label}")
         mesh.set_material(index, materials[matches[0]])
+    if lod_paths:
+        sm_sub = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
+        for lod_idx, lod_path in enumerate(lod_paths, start=1):
+            if not lod_path.is_file():
+                continue
+            lod_mesh = import_static(lod_path, "/Game/Imported/Fish/LODs", nanite=False)
+            for index, slot in enumerate(lod_mesh.get_editor_property("static_materials")):
+                label = str(slot.get_editor_property("material_slot_name")).lower()
+                matches = [name for name in materials if name in label]
+                if len(matches) == 1:
+                    lod_mesh.set_material(index, materials[matches[0]])
+            ASSETS.save_loaded_asset(lod_mesh)
+            if sm_sub is not None:
+                sm_sub.set_lod_from_static_mesh(mesh, lod_idx, lod_mesh, 0, True)
     ASSETS.save_loaded_asset(mesh)
     return mesh
+
+
+def import_skeletal_creature(fbx_path, destination, folder, prefix, slot_specs, tex_dir, scale_normal_tex):
+    package = f"{destination}/{fbx_path.stem}"
+    if not ASSETS.does_asset_exist(package):
+        options = unreal.FbxImportUI()
+        options.set_editor_property("automated_import_should_detect_type", False)
+        options.set_editor_property("mesh_type_to_import", unreal.FBXImportType.FBXIT_SKELETAL_MESH)
+        options.set_editor_property("import_as_skeletal", True)
+        options.set_editor_property("import_mesh", True)
+        options.set_editor_property("import_animations", True)
+        options.set_editor_property("import_materials", False)
+        options.set_editor_property("import_textures", False)
+        options.set_editor_property("create_physics_asset", False)
+        import_asset(fbx_path, destination, options, replace=True)
+
+    skel_mesh = ASSETS.load_asset(package)
+    if not isinstance(skel_mesh, unreal.SkeletalMesh):
+        raise RuntimeError(f"Expected SkeletalMesh at {package}, got {type(skel_mesh)}")
+
+    materials = {
+        key: fish_surface(folder, prefix, label, has_normal, rough, scale_normal_tex, tex_dir,
+                          slot_kind=key, skeletal=True)
+        for key, (label, has_normal, rough) in slot_specs.items()
+    }
+    skel_mats = list(skel_mesh.get_editor_property("materials"))
+    for slot in skel_mats:
+        label = str(slot.get_editor_property("material_slot_name")).lower()
+        matches = [name for name in materials if name in label]
+        if len(matches) == 1:
+            slot.set_editor_property("material_interface", materials[matches[0]])
+    skel_mesh.set_editor_property("materials", skel_mats)
+    ASSETS.save_loaded_asset(skel_mesh)
+
+    listed = ASSETS.list_assets(destination, recursive=False)
+    unreal.log(f"NURSERY_SKELETAL_IMPORTED ({package}, assets={listed})")
+    return skel_mesh
 
 
 def main():
@@ -562,17 +618,31 @@ def main():
         scale_normal,
     )
     if (CORAL_HIND / "cephalopholis_miniata.fbx").is_file():
+        grouper_slots = {
+            "skin": ("Skin", True, .16),
+            "fins": ("Fins", True, .22),
+            "pectoral": ("Pectoral", True, .22),
+            "eye": ("Eye", True, .04),
+        }
         import_creature_mesh(
             CORAL_HIND, "cephalopholis_miniata", "Grouper",
-            {
-                "skin": ("Skin", True, .16),
-                "fins": ("Fins", True, .22),
-                "pectoral": ("Pectoral", True, .22),
-                "eye": ("Eye", True, .04),
-            },
+            grouper_slots,
             "/Game/Imported/Fish/GrouperTextures",
             scale_normal,
+            lod_paths=(
+                CORAL_HIND / "cephalopholis_miniata_LOD1.fbx",
+                CORAL_HIND / "cephalopholis_miniata_LOD2.fbx",
+            ),
         )
+        if CORAL_HIND_SKEL.is_file():
+            import_skeletal_creature(
+                CORAL_HIND_SKEL,
+                "/Game/Imported/Fish/Skeletal",
+                CORAL_HIND, "Grouper",
+                grouper_slots,
+                "/Game/Imported/Fish/GrouperTextures",
+                scale_normal,
+            )
 
     for name in ("LimestoneBoulder", "LimestoneShelf", "Staghorn", "PlateCoral", "TubeSponges", "Seagrass", "Kelp"):
         import_static(REEF / f"{name}.fbx", "/Game/Imported/Reef", nanite=True)
