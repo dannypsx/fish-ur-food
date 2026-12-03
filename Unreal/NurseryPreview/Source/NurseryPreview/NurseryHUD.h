@@ -26,6 +26,9 @@ private:
     UPROPERTY(Transient)
     TObjectPtr<UTexture2D> DartIconTexture = nullptr;
 
+    UPROPERTY(Transient)
+    TObjectPtr<UTexture2D> CoilStrikeIconTexture = nullptr;
+
     bool bTriedLoadingTextures = false;
 
     void EnsureUITextures();

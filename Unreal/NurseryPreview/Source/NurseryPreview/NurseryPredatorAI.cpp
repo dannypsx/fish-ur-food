@@ -16,7 +16,8 @@ namespace
 
     float PlayerLength(const ANurserySwimmer& Player)
     {
-        const ENurserySpecies Species = Player.IsClownfish() ? ENurserySpecies::Clownfish : ENurserySpecies::CoralHind;
+        const ENurserySpecies Species = Player.IsClownfish() ? ENurserySpecies::Clownfish
+            : (Player.IsMoray() ? ENurserySpecies::Moray : ENurserySpecies::CoralHind);
         return NurseryRules::GetProfile(Species).BodyLengthCm
             * Player.GetCurrentScale() / NurseryRules::StageScale(1, Player.GetPlayerSpecies());
     }

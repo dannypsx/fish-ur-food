@@ -17,7 +17,8 @@ enum class ENurserySpecies : uint8
 enum class EPlayerSpecies : uint8
 {
     CoralHind,
-    Clownfish
+    Clownfish,
+    MorayEel
 };
 
 enum class EFoodKind : uint8
@@ -182,8 +183,8 @@ namespace NurseryRules
         };
 
         static const FSpeciesProfile Moray = {
-            TEXT("Reef moray"), 195.f, 1.63f, 22.f, 120, 5, 0, false, 0.30f, 180.f, 220.f, 400.f, 34.f,
-            TEXT("/Game/Imported/Materials/M_NurseryRival.M_NurseryRival")
+            TEXT("Giant moray"), 195.f, 1.63f, 26.f, 135, 5, 0, false, 0.30f, 180.f, 220.f, 400.f, 34.f,
+            nullptr
         };
 
         switch (Species)
@@ -210,6 +211,16 @@ namespace NurseryRules
             default: return 1.95f;
             }
         }
+        if (Species == EPlayerSpecies::MorayEel)
+        {
+            switch (Stage)
+            {
+            case 1:  return 0.00f;
+            case 2:  return 0.55f;
+            case 3:  return 1.25f;
+            default: return 2.15f;
+            }
+        }
         switch (Stage)
         {
         case 1:  return 0.00f;
@@ -223,6 +234,16 @@ namespace NurseryRules
     {
         if (Species == EPlayerSpecies::Clownfish)
             return Stage <= 1 ? 0.80f : 1.13f;
+        if (Species == EPlayerSpecies::MorayEel)
+        {
+            switch (Stage)
+            {
+            case 1:  return 1.15f;
+            case 2:  return 1.48f;
+            case 3:  return 1.82f;
+            default: return 2.20f;
+            }
+        }
         switch (Stage)
         {
         case 1:  return 1.02f;
@@ -236,12 +257,27 @@ namespace NurseryRules
     {
         if (Species == EPlayerSpecies::Clownfish)
             return Stage <= 1 ? 8 : 13;
+        if (Species == EPlayerSpecies::MorayEel)
+        {
+            switch (Stage)
+            {
+            case 1:  return 24;
+            case 2:  return 32;
+            case 3:  return 42;
+            default: return 54;
+            }
+        }
         switch (Stage)
         {
         case 1:  return 17;
         case 2:  return 23;
         default: return 29;
         }
+    }
+
+    inline float MaxHealthForSpecies(EPlayerSpecies Species)
+    {
+        return Species == EPlayerSpecies::MorayEel ? 135.f : 100.f;
     }
 
     inline float ScaleAtNutrition(float Digested, EPlayerSpecies Species = EPlayerSpecies::CoralHind)

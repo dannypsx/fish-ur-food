@@ -14,6 +14,7 @@ public:
     UPROPERTY() int32 BestTimedScore = 0;
     UPROPERTY() bool bCoralHindCleared = false;
     UPROPERTY() bool bClownfishCleared = false;
+    UPROPERTY() bool bMorayCleared = false;
     UPROPERTY() int32 TotalKills = 0;
     UPROPERTY() uint8 LastSpecies = 0;
     UPROPERTY() uint8 LastMode = 0;

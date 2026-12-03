@@ -31,7 +31,11 @@ public:
     int32 GetKills() const { return Kills; }
     EPlayerSpecies GetPlayerSpecies() const { return Species; }
     bool IsClownfish() const { return Species == EPlayerSpecies::Clownfish; }
+    bool IsMoray() const { return Species == EPlayerSpecies::MorayEel; }
     int32 GetBiteDamage() const { return NurseryRules::BiteDamageForStage(Stage, Species); }
+    int32 GetBiomassScore() const { return BiomassScore; }
+    void AddBiomass(int32 Points) { BiomassScore = FMath::Max(0, BiomassScore + Points); }
+    void RestoreStamina(float Amount) { Stamina = FMath::Clamp(Stamina + Amount, 0.f, 100.f); }
     float GetCurrentScale() const { return CurrentScale; }
     float GetGrowthBannerTime() const { return GrowthBannerTime; }
     bool IsSprinting() const { return bActiveSprint; }
@@ -46,7 +50,9 @@ public:
     bool IsAbilityActive() const { return AbilityTime > 0.f; }
     FText GetAbilityDisplayName() const;
     bool HasReefDartEvasion() const { return IsClownfish() && IsAbilityActive(); }
-    bool HasAmbushLunge() const { return !IsClownfish() && IsAbilityActive(); }
+    bool HasAmbushLunge() const { return Species == EPlayerSpecies::CoralHind && IsAbilityActive(); }
+    bool HasCoilStrike() const { return IsMoray() && IsAbilityActive(); }
+    bool IsInCreviceAmbush() const { return IsMoray() && bCreviceAmbush; }
     bool IsUsingSkeletalMesh() const { return bUsingSkeletalMesh; }
     float GetOuchTime() const { return OuchTime; }
 
@@ -132,6 +138,8 @@ private:
     float Digested = 0.f;
     int32 Stage = 1;
     int32 Kills = 0;
+    int32 BiomassScore = 0;
+    bool bCreviceAmbush = false;
     float CurrentScale = 1.02f;
     float BaseMeshScale = 1.f;
     float BaseMeshYaw = 0.f;

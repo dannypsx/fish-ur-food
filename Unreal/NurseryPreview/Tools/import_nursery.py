@@ -11,6 +11,7 @@ CORAL_HIND = ROOT / "Assets/Resources/Creatures/cephalopholis_miniata"
 CORAL_HIND_SKEL = ROOT / "ArtSource/Creatures/cephalopholis_miniata/export/cephalopholis_miniata_skeletal.fbx"
 REEF = ROOT / "Assets/Resources/ReefKit"
 UI_DIR = Path(__file__).resolve().parent / "UI"
+MESH_DIR = Path(__file__).resolve().parent / "Meshes"
 MATERIALS = "/Game/Imported/Materials"
 ASSETS = unreal.EditorAssetLibrary
 EDITOR = unreal.MaterialEditingLibrary
@@ -294,7 +295,7 @@ def coral_surface(name, base_rgb, tip_rgb, glow_strength):
     return finish(material)
 
 
-def add_fish_animation(material):
+def add_fish_animation(material, serpentine=False, slow_giant=False):
     # Fish meshes are scaled to gameplay size after import. Shape the motion in
     # normalized local coordinates so it follows the mesh instead of its units.
     position = EDITOR.create_material_expression(material, unreal.MaterialExpressionPreSkinnedPosition)
@@ -303,33 +304,70 @@ def add_fish_animation(material):
 
     custom = EDITOR.create_material_expression(material, unreal.MaterialExpressionCustom)
     custom.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
-    custom.set_editor_property("code", """
-        // The fish meshes face +Y, with X lateral and Z vertical.
-        float bodyLength = max(BoundsMax.y - BoundsMin.y, 0.001);
-        float bodyHeight = max(BoundsMax.z - BoundsMin.z, 0.001);
-        float along = saturate((LocalPos.y - BoundsMin.y) / bodyLength);
-        float height = saturate((LocalPos.z - BoundsMin.z) / bodyHeight);
-        // Natural S-curve spine undulation: head stays steady while caudal fin whips fluidly.
-        float tailWeight = 1.0 - smoothstep(0.04, 0.74, along);
-        float finFlutter = pow(1.0 - smoothstep(0.0, 0.35, along), 1.6);
-        float phase = SwimPhase >= 0.0 ? SwimPhase : PhaseTime * SwimRate + SwimPhaseOffset;
-        float wave = sin(phase + along * 4.8);
-        float tipLag = sin(phase + along * 6.4 - 0.85) * 0.32 * finFlutter;
-        float turnArc = bodyLength * 0.125 * tailWeight * TurnBend;
-        float3 offset = float3(
-            bodyLength * 0.062 * SwimAmp * (tailWeight * tailWeight * wave + tipLag) + turnArc,
-            0.0,
-            bodyLength * 0.006 * SwimAmp * finFlutter * cos(phase * 0.5)
-        );
+    if serpentine:
+        # Anguilliform Giant Moray swimming: continuous traveling S-wave across the full ribbon body + wide jaw hinge.
+        wpo_code = """
+            float bodyLength = max(BoundsMax.y - BoundsMin.y, 0.001);
+            float bodyHeight = max(BoundsMax.z - BoundsMin.z, 0.001);
+            float along = saturate((LocalPos.y - BoundsMin.y) / bodyLength);
+            float height = saturate((LocalPos.z - BoundsMin.z) / bodyHeight);
+            float waveMask = 1.0 - smoothstep(0.0, 0.88, along);
+            float headSteady = 1.0 - smoothstep(0.82, 0.96, along);
+            float phase = SwimPhase >= 0.0 ? SwimPhase : PhaseTime * SwimRate + SwimPhaseOffset;
+            float wave = sin(phase + along * 9.8);
+            float turnArc = bodyLength * 0.14 * waveMask * TurnBend;
+            float3 offset = float3(
+                bodyLength * 0.068 * SwimAmp * (0.20 + 0.80 * waveMask) * headSteady * wave + turnArc,
+                0.0,
+                bodyLength * 0.010 * SwimAmp * waveMask * cos(phase * 0.5 + along * 5.0)
+            );
+            float jawMask = smoothstep(0.84, 0.99, along) * (1.0 - smoothstep(0.22, 0.50, height));
+            float angle = JawOpen * jawMask * 0.68;
+            float2 hinge = lerp(BoundsMin.yz, BoundsMax.yz, float2(0.84, 0.44));
+            float2 mouth = LocalPos.yz - hinge;
+            float s = sin(angle), c = cos(angle);
+            offset.yz += float2(c * mouth.x + s * mouth.y, -s * mouth.x + c * mouth.y) - mouth;
+            return offset;
+        """
+    elif slow_giant:
+        # Majestic slow Whale Shark broad tail sweep (head rock-steady, slow grand caudal pendulum).
+        wpo_code = """
+            float bodyLength = max(BoundsMax.y - BoundsMin.y, 0.001);
+            float along = saturate((LocalPos.y - BoundsMin.y) / bodyLength);
+            float tailWeight = pow(1.0 - smoothstep(0.0, 0.65, along), 1.7);
+            float phase = PhaseTime * 1.45;
+            float wave = sin(phase + along * 3.8);
+            return float3(bodyLength * 0.055 * tailWeight * wave, 0.0, 0.0);
+        """
+    else:
+        wpo_code = """
+            // The fish meshes face +Y, with X lateral and Z vertical.
+            float bodyLength = max(BoundsMax.y - BoundsMin.y, 0.001);
+            float bodyHeight = max(BoundsMax.z - BoundsMin.z, 0.001);
+            float along = saturate((LocalPos.y - BoundsMin.y) / bodyLength);
+            float height = saturate((LocalPos.z - BoundsMin.z) / bodyHeight);
+            // Natural S-curve spine undulation: head stays steady while caudal fin whips fluidly.
+            float tailWeight = 1.0 - smoothstep(0.04, 0.74, along);
+            float finFlutter = pow(1.0 - smoothstep(0.0, 0.35, along), 1.6);
+            float phase = SwimPhase >= 0.0 ? SwimPhase : PhaseTime * SwimRate + SwimPhaseOffset;
+            float wave = sin(phase + along * 4.8);
+            float tipLag = sin(phase + along * 6.4 - 0.85) * 0.32 * finFlutter;
+            float turnArc = bodyLength * 0.125 * tailWeight * TurnBend;
+            float3 offset = float3(
+                bodyLength * 0.062 * SwimAmp * (tailWeight * tailWeight * wave + tipLag) + turnArc,
+                0.0,
+                bodyLength * 0.006 * SwimAmp * finFlutter * cos(phase * 0.5)
+            );
 
-        float jawMask = smoothstep(0.76, 0.98, along) * (1.0 - smoothstep(0.25, 0.50, height));
-        float angle = JawOpen * jawMask * 0.58;
-        float2 hinge = lerp(BoundsMin.yz, BoundsMax.yz, float2(0.82, 0.43));
-        float2 mouth = LocalPos.yz - hinge;
-        float s = sin(angle), c = cos(angle);
-        offset.yz += float2(c * mouth.x + s * mouth.y, -s * mouth.x + c * mouth.y) - mouth;
-        return offset;
-    """)
+            float jawMask = smoothstep(0.76, 0.98, along) * (1.0 - smoothstep(0.25, 0.50, height));
+            float angle = JawOpen * jawMask * 0.58;
+            float2 hinge = lerp(BoundsMin.yz, BoundsMax.yz, float2(0.82, 0.43));
+            float2 mouth = LocalPos.yz - hinge;
+            float s = sin(angle), c = cos(angle);
+            offset.yz += float2(c * mouth.x + s * mouth.y, -s * mouth.x + c * mouth.y) - mouth;
+            return offset;
+        """
+    custom.set_editor_property("code", wpo_code)
 
     sources = {
         "LocalPos": (position, ""),
@@ -590,9 +628,176 @@ def import_skeletal_creature(fbx_path, destination, folder, prefix, slot_specs, 
     return skel_mesh
 
 
+def build_moray_materials(scale_normal_tex):
+    """4 bespoke wet PBR materials for Giant Moray Eel (Leopard-Emerald Skin, Ribbon Fins, Golden Eye, Ivory Fangs)."""
+    # 1. Moray Skin: wet slimy olive-emerald with dark leopard blotches & pale cream belly.
+    skin = new_material("M_MoraySkin")
+    EDITOR.delete_all_material_expressions(skin)
+    wire_clear_coat(skin, 0.96, 0.05)
+    wire(skin, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.14)
+    wire(skin, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.92)
+    wire(skin, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_METALLIC, r=.12)
+    pos = EDITOR.create_material_expression(skin, unreal.MaterialExpressionPreSkinnedPosition)
+    bounds = EDITOR.create_material_expression(skin, unreal.MaterialExpressionPreSkinnedLocalBounds)
+    skin_col = EDITOR.create_material_expression(skin, unreal.MaterialExpressionCustom)
+    skin_col.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    skin_col.set_editor_property("code", """
+        float len = max(BoundsMax.y - BoundsMin.y, 0.001);
+        float hgt = max(BoundsMax.z - BoundsMin.z, 0.001);
+        float along = saturate((LocalPos.y - BoundsMin.y) / len);
+        float h = saturate((LocalPos.z - BoundsMin.z) / hgt);
+        // Giant Moray (Gymnothorax javanicus) organic leopard rosettes + olive-gold nape!
+        float2 p = float2(along * 26.0, h * 9.5 + LocalPos.x * 0.24);
+        float w = sin(p.x * 1.3 + cos(p.y * 1.9)) * 0.8;
+        float spot = sin(p.x * 2.1 + w) * cos(p.y * 2.4 - w);
+        float blotch = smoothstep(0.18, 0.62, spot);
+        float fine = sin(p.x * 5.2) * cos(p.y * 5.8);
+        float3 oliveGold = float3(0.28, 0.34, 0.14);
+        float3 deepSpot  = float3(0.04, 0.07, 0.05);
+        float3 creamBelly = float3(0.54, 0.56, 0.38);
+        float3 backCol = lerp(oliveGold, deepSpot, blotch * 0.85);
+        backCol *= (0.88 + 0.16 * fine);
+        // Dark menacing gill-patch & snout contrast.
+        float headTint = smoothstep(0.74, 0.95, along);
+        backCol = lerp(backCol, float3(0.14, 0.22, 0.12), headTint * 0.45);
+        return lerp(creamBelly, backCol, smoothstep(0.12, 0.52, h));
+    """)
+    for n, e, o in (("LocalPos", pos, ""), ("BoundsMin", bounds, "Min"), ("BoundsMax", bounds, "Max")):
+        inp = unreal.CustomInput(); inp.set_editor_property("input_name", n)
+        skin_col.set_editor_property("inputs", list(skin_col.get_editor_property("inputs")) + [inp])
+        EDITOR.connect_material_expressions(e, o, skin_col, n)
+    EDITOR.connect_material_property(skin_col, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    if scale_normal_tex:
+        uv = EDITOR.create_material_expression(skin, unreal.MaterialExpressionTextureCoordinate)
+        uv.set_editor_property("u_tiling", 8.0); uv.set_editor_property("v_tiling", 4.0)
+        ns = EDITOR.create_material_expression(skin, unreal.MaterialExpressionTextureSample)
+        ns.set_editor_property("texture", scale_normal_tex)
+        ns.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+        EDITOR.connect_material_expressions(uv, "", ns, "Coordinates")
+        EDITOR.connect_material_property(ns, "", unreal.MaterialProperty.MP_NORMAL)
+    add_underwater_fish_sheen(skin, (0.32, 0.92, 0.48), caustic_strength=0.14)
+    add_fish_animation(skin, serpentine=True)
+    finish(skin)
+
+    # 2. Moray Ribbon Crest Fins: translucent olive-emerald with golden rim.
+    fins = new_material("M_MorayFins")
+    EDITOR.delete_all_material_expressions(fins)
+    fins.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_SUBSURFACE)
+    fins.set_editor_property("two_sided", True)
+    wire(fins, unreal.MaterialExpressionConstant3Vector, unreal.MaterialProperty.MP_BASE_COLOR,
+         constant=unreal.LinearColor(0.22, 0.34, 0.15, 1))
+    wire(fins, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.20)
+    wire(fins, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.85)
+    sss_prop = find_material_property("MP_SUBSURFACE_COLOR")
+    if sss_prop is not None:
+        wire(fins, unreal.MaterialExpressionConstant3Vector, sss_prop,
+             constant=unreal.LinearColor(0.28, 0.48, 0.18, 1))
+    add_underwater_fish_sheen(fins, (0.45, 0.95, 0.42), caustic_strength=0.10)
+    add_fish_animation(fins, serpentine=True)
+    finish(fins)
+
+    # 3. Moray Eye: menacing glowing golden reptilian eye.
+    eye = new_material("M_MorayEye")
+    EDITOR.delete_all_material_expressions(eye)
+    wire_clear_coat(eye, 1.0, 0.02)
+    wire(eye, unreal.MaterialExpressionConstant3Vector, unreal.MaterialProperty.MP_BASE_COLOR,
+         constant=unreal.LinearColor(0.95, 0.72, 0.08, 1))
+    wire(eye, unreal.MaterialExpressionConstant3Vector, unreal.MaterialProperty.MP_EMISSIVE_COLOR,
+         constant=unreal.LinearColor(0.65, 0.46, 0.04, 1))
+    wire(eye, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.04)
+    wire(eye, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=1.0)
+    add_fish_animation(eye, serpentine=True)
+    finish(eye)
+
+    # 4. Moray Teeth: razor-sharp glistening ivory fangs.
+    teeth = new_material("M_MorayTeeth")
+    EDITOR.delete_all_material_expressions(teeth)
+    wire(teeth, unreal.MaterialExpressionConstant3Vector, unreal.MaterialProperty.MP_BASE_COLOR,
+         constant=unreal.LinearColor(0.95, 0.93, 0.84, 1))
+    wire(teeth, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.12)
+    wire(teeth, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.95)
+    add_fish_animation(teeth, serpentine=True)
+    finish(teeth)
+    return {"skin": skin, "fins": fins, "eye": eye, "teeth": teeth}
+
+
+def build_whale_shark_materials(scale_normal_tex):
+    """3 bespoke wet PBR materials for the majestic Andaman Whale Shark (starry spotted sapphire back + snowy belly)."""
+    skin = new_material("M_WhaleSharkSkin")
+    EDITOR.delete_all_material_expressions(skin)
+    wire_clear_coat(skin, 0.88, 0.08)
+    wire(skin, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.18)
+    wire(skin, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.86)
+    pos = EDITOR.create_material_expression(skin, unreal.MaterialExpressionPreSkinnedPosition)
+    bounds = EDITOR.create_material_expression(skin, unreal.MaterialExpressionPreSkinnedLocalBounds)
+    col = EDITOR.create_material_expression(skin, unreal.MaterialExpressionCustom)
+    col.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    col.set_editor_property("code", """
+        float len = max(BoundsMax.y - BoundsMin.y, 0.001);
+        float hgt = max(BoundsMax.z - BoundsMin.z, 0.001);
+        float along = saturate((LocalPos.y - BoundsMin.y) / len);
+        float h = saturate((LocalPos.z - BoundsMin.z) / hgt);
+        // Starry constellation white spots + subtle cream vertical bars across deep slate-sapphire back!
+        float2 grid = float2(along * 34.0, LocalPos.x * 0.14);
+        float2 cell = frac(grid) - 0.5;
+        float2 cellId = floor(grid);
+        float jitter = frac(sin(dot(cellId, float2(127.1, 311.7))) * 43758.5453);
+        float dist = length(cell + (jitter - 0.5) * 0.34);
+        float spot = 1.0 - smoothstep(0.16, 0.28, dist);
+        float bar = pow(saturate(0.5 + 0.5 * sin(along * 46.0)), 6.0) * 0.35;
+        float3 deepBack = float3(0.05, 0.13, 0.22);
+        float3 starWhite = float3(0.86, 0.93, 0.96);
+        float3 bellyWhite = float3(0.78, 0.86, 0.90);
+        float3 dorsalCol = lerp(deepBack, starWhite, saturate(spot * 0.88 + bar));
+        return lerp(bellyWhite, dorsalCol, smoothstep(0.32, 0.52, h));
+    """)
+    for n, e, o in (("LocalPos", pos, ""), ("BoundsMin", bounds, "Min"), ("BoundsMax", bounds, "Max")):
+        inp = unreal.CustomInput(); inp.set_editor_property("input_name", n)
+        col.set_editor_property("inputs", list(col.get_editor_property("inputs")) + [inp])
+        EDITOR.connect_material_expressions(e, o, col, n)
+    EDITOR.connect_material_property(col, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    add_underwater_fish_sheen(skin, (0.30, 0.82, 0.98), caustic_strength=0.18)
+    add_fish_animation(skin, slow_giant=True)
+    finish(skin)
+
+    fins = new_material("M_WhaleSharkFins")
+    EDITOR.delete_all_material_expressions(fins)
+    wire_clear_coat(fins, 0.86, 0.10)
+    wire(fins, unreal.MaterialExpressionConstant3Vector, unreal.MaterialProperty.MP_BASE_COLOR,
+         constant=unreal.LinearColor(0.06, 0.15, 0.24, 1))
+    wire(fins, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.20)
+    wire(fins, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.84)
+    add_underwater_fish_sheen(fins, (0.28, 0.80, 0.98), caustic_strength=0.14)
+    add_fish_animation(fins, slow_giant=True)
+    finish(fins)
+
+    eye = new_material("M_WhaleSharkEye")
+    EDITOR.delete_all_material_expressions(eye)
+    wire_clear_coat(eye, 1.0, 0.02)
+    wire(eye, unreal.MaterialExpressionConstant3Vector, unreal.MaterialProperty.MP_BASE_COLOR,
+         constant=unreal.LinearColor(0.02, 0.03, 0.05, 1))
+    wire(eye, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.04)
+    add_fish_animation(eye, slow_giant=True)
+    finish(eye)
+    return {"skin": skin, "fins": fins, "eye": eye}
+
+
+def import_procedural_creature(obj_path, materials_by_key):
+    mesh = import_static(obj_path, "/Game/Imported/Fish", nanite=False)
+    for index, slot in enumerate(mesh.get_editor_property("static_materials")):
+        label = str(slot.get_editor_property("material_slot_name")).lower()
+        for key, mat in materials_by_key.items():
+            if key in label:
+                mesh.set_material(index, mat)
+                break
+    ASSETS.save_loaded_asset(mesh)
+    unreal.log(f"NURSERY_PROC_CREATURE ({obj_path.stem}, slots={[str(s.get_editor_property('material_slot_name')) for s in mesh.get_editor_property('static_materials')]})")
+    return mesh
+
+
 def main():
     # 1. Import custom FISH UR FOOD UI Logo + Ability Icons + Fish Micro-Scale Normal Map.
-    for ui_file in ("T_UI_Logo.png", "T_UI_Icon_Lunge.png", "T_UI_Icon_Dart.png"):
+    for ui_file in ("T_UI_Logo.png", "T_UI_Icon_Lunge.png", "T_UI_Icon_Dart.png", "T_UI_Icon_CoilStrike.png"):
         if (UI_DIR / ui_file).is_file():
             import_ui_texture(ui_file)
 
@@ -643,6 +848,11 @@ def main():
                 "/Game/Imported/Fish/GrouperTextures",
                 scale_normal,
             )
+
+    if (MESH_DIR / "moray_eel.obj").is_file():
+        import_procedural_creature(MESH_DIR / "moray_eel.obj", build_moray_materials(scale_normal))
+    if (MESH_DIR / "whale_shark.obj").is_file():
+        import_procedural_creature(MESH_DIR / "whale_shark.obj", build_whale_shark_materials(scale_normal))
 
     for name in ("LimestoneBoulder", "LimestoneShelf", "Staghorn", "PlateCoral", "TubeSponges", "Seagrass", "Kelp"):
         import_static(REEF / f"{name}.fbx", "/Game/Imported/Reef", nanite=True)

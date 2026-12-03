@@ -39,6 +39,8 @@ namespace
     constexpr TCHAR WaterPath[] = TEXT("/Game/Imported/Materials/M_NurseryWaterReef.M_NurseryWaterReef");
     constexpr TCHAR ClownfishPath[] = TEXT("/Game/Imported/Fish/amphiprion_ocellaris.amphiprion_ocellaris");
     constexpr TCHAR CoralHindPath[] = TEXT("/Game/Imported/Fish/cephalopholis_miniata.cephalopholis_miniata");
+    constexpr TCHAR MorayMeshPath[] = TEXT("/Game/Imported/Fish/moray_eel.moray_eel");
+    constexpr TCHAR WhaleSharkMeshPath[] = TEXT("/Game/Imported/Fish/whale_shark.whale_shark");
     constexpr TCHAR CoralHindSkelPath[] = TEXT("/Game/Imported/Fish/Skeletal/cephalopholis_miniata_skeletal.cephalopholis_miniata_skeletal");
     constexpr TCHAR CoralHindAnimIdlePath[] = TEXT("/Game/Imported/Fish/Skeletal/cephalopholis_miniata_skeletal_Anim_Armature_Idle_Hover.cephalopholis_miniata_skeletal_Anim_Armature_Idle_Hover");
     constexpr TCHAR CoralHindAnimSlowPath[] = TEXT("/Game/Imported/Fish/Skeletal/cephalopholis_miniata_skeletal_Anim_Armature_Swim_Slow.cephalopholis_miniata_skeletal_Anim_Armature_Swim_Slow");
@@ -304,13 +306,17 @@ void ANurserySwimmer::BeginPlay()
 
 void ANurserySwimmer::ApplySpeciesAppearance()
 {
-    const ENurserySpecies Kind = IsClownfish() ? ENurserySpecies::Clownfish : ENurserySpecies::CoralHind;
+    const ENurserySpecies Kind = IsClownfish() ? ENurserySpecies::Clownfish
+        : (IsMoray() ? ENurserySpecies::Moray : ENurserySpecies::CoralHind);
     const FSpeciesProfile& Profile = NurseryRules::GetProfile(Kind);
-    UStaticMesh* Imported = LoadObject<UStaticMesh>(nullptr, IsClownfish() ? ClownfishPath : CoralHindPath);
+    const TCHAR* MeshPath = IsClownfish() ? ClownfishPath : (IsMoray() ? MorayMeshPath : CoralHindPath);
+    UStaticMesh* Imported = LoadObject<UStaticMesh>(nullptr, MeshPath);
     if (!Imported)
         Imported = LoadObject<UStaticMesh>(nullptr, ClownfishPath);
     Fish->SetStaticMesh(Imported ? Imported : FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere")));
-    BaseMeshScale = Imported ? static_cast<float>(ScaleToLength(Imported, Profile.BodyLengthCm)) : 0.76f;
+    // Stage-1 playable Moray starts at 150cm and grows up to 285cm Giant Moray Leviathan!
+    const float BaseLen = IsMoray() ? 150.f : Profile.BodyLengthCm;
+    BaseMeshScale = Imported ? static_cast<float>(ScaleToLength(Imported, BaseLen)) : 0.76f;
     BaseMeshYaw = Imported ? static_cast<float>(FishYaw(Imported)) : 0.f;
     Fish->SetRelativeRotation(FishWorldQuat(FRotator::ZeroRotator, BaseMeshYaw));
 
@@ -320,7 +326,7 @@ void ANurserySwimmer::ApplySpeciesAppearance()
     }
     else if (Imported)
     {
-        // Restore original imported PBR creature materials (skin, fins, pectoral, eye).
+        // Restore original imported PBR creature materials (skin, fins, pectoral, eye, teeth).
         const int32 NumMats = Imported->GetStaticMaterials().Num();
         for (int32 Slot = 0; Slot < NumMats; ++Slot)
             Fish->SetMaterial(Slot, Imported->GetMaterial(Slot));
@@ -329,7 +335,7 @@ void ANurserySwimmer::ApplySpeciesAppearance()
     // Use the 17-bone rigged skeletal Coral Hind + 6 real animation clips when playing Coral Hind!
     bUsingSkeletalMesh = false;
     ActiveSkelAnim = nullptr;
-    if (!IsClownfish())
+    if (Species == EPlayerSpecies::CoralHind)
     {
         if (USkeletalMesh* SkelMesh = LoadObject<USkeletalMesh>(nullptr, CoralHindSkelPath))
         {
@@ -509,7 +515,8 @@ void ANurserySwimmer::SwitchSpecies()
 {
     if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
     {
-        const EPlayerSpecies Next = IsClownfish() ? EPlayerSpecies::CoralHind : EPlayerSpecies::Clownfish;
+        const EPlayerSpecies Next = Species == EPlayerSpecies::CoralHind ? EPlayerSpecies::Clownfish
+            : (Species == EPlayerSpecies::Clownfish ? EPlayerSpecies::MorayEel : EPlayerSpecies::CoralHind);
         Mode->SwitchPlayerSpecies(this, Next);
     }
 }
@@ -647,8 +654,11 @@ void ANurserySwimmer::ResetToStart(const FVector& StartLocation, EPlayerSpecies 
 {
     Species = NewSpecies;
     SetActorLocation(StartLocation, false, nullptr, ETeleportType::TeleportPhysics);
+    MaxHealth = NurseryRules::MaxHealthForSpecies(Species);
     Health = MaxHealth;
     Stamina = 100.f;
+    bCreviceAmbush = false;
+    BiomassScore = 0;
     AbilityTime = 0.f;
     AbilityCooldownRemaining = 0.f;
     SuctionTimer = 0.f;
@@ -716,19 +726,22 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
         bSprintExhausted = false;
 
     bActiveSprint = bSprinting && SwimInput.X > 0.f && !bSprintExhausted;
-    const float StaminaRate = bActiveSprint ? -SprintDrainPerSecond : (bInBite ? 0.f : StaminaRecoveryPerSecond);
+    const FVector NowPos = GetActorLocation();
+    bCreviceAmbush = IsMoray() && NowPos.Z <= Seabed(NowPos.X, NowPos.Y) + 145.0;
+    const float RecoveryMult = bCreviceAmbush ? 2.0f : 1.0f;
+    const float StaminaRate = bActiveSprint ? -SprintDrainPerSecond : (bInBite ? 0.f : StaminaRecoveryPerSecond * RecoveryMult);
     Stamina = FMath::Clamp(Stamina + StaminaRate * DeltaSeconds, 0.f, 100.f);
     BitePunch = FMath::Max(0.f, BitePunch - DeltaSeconds * 5.f);
     OuchTime = FMath::Max(0.f, OuchTime - DeltaSeconds);
     GrowthBannerTime = FMath::Max(0.f, GrowthBannerTime - DeltaSeconds);
-    Camera->FieldOfView = 76.f - BitePunch * 2.8f;
+    Camera->FieldOfView = 76.f - BitePunch * 3.4f + (HasCoilStrike() ? 5.5f : 0.f);
 
     // Advance Unity-matching BiteResolver cycle (Windup 0.14s, Contact 0.14..0.25s, Finish 0.49s, Recovery 0.32s).
     float LungeSpeed = 0.f;
     if (BiteElapsed >= 0.f)
     {
         constexpr float Windup = 0.14f;
-        const float ContactEnd = HasAmbushLunge() ? 0.39f : 0.25f;
+        const float ContactEnd = (HasAmbushLunge() || HasCoilStrike()) ? 0.39f : 0.25f;
         constexpr float Finish = 0.49f;
         constexpr float RecoveryDuration = 0.32f;
 
@@ -922,8 +935,9 @@ int32 ANurseryPreviewMode::SpawnFish(ENurserySpecies Species, const FVector& Loc
 {
     const FSpeciesProfile& Profile = NurseryRules::GetProfile(Species);
     const bool bMoray = Species == ENurserySpecies::Moray;
-    const bool bUseCoralHindMesh = bMoray || Species == ENurserySpecies::CoralHind || Species == ENurserySpecies::RivalPredator;
-    UStaticMesh* Mesh = bUseCoralHindMesh ? LoadObject<UStaticMesh>(nullptr, CoralHindPath) : nullptr;
+    const bool bUseCoralHindMesh = Species == ENurserySpecies::CoralHind || Species == ENurserySpecies::RivalPredator;
+    UStaticMesh* Mesh = bMoray ? LoadObject<UStaticMesh>(nullptr, MorayMeshPath)
+        : (bUseCoralHindMesh ? LoadObject<UStaticMesh>(nullptr, CoralHindPath) : nullptr);
     if (!Mesh)
         Mesh = FindMesh(ClownfishPath, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
     const float MeshScale = static_cast<float>(ScaleToLength(Mesh, Profile.BodyLengthCm));
@@ -932,9 +946,7 @@ int32 ANurseryPreviewMode::SpawnFish(ENurserySpecies Species, const FVector& Loc
     ClampedPos.Z = FMath::Clamp(ClampedPos.Z, Seabed(ClampedPos.X, ClampedPos.Y) + 75.0, -90.0);
 
     const float MeshYaw = static_cast<float>(FishYaw(Mesh));
-    const FVector MorayShape = FMath::IsNearlyEqual(MeshYaw, -90.f)
-        ? FVector(0.32, 1.20, 0.32) : FVector(1.20, 0.32, 0.32);
-    const FVector Scale = bMoray ? MorayShape * MeshScale : FVector(MeshScale);
+    const FVector Scale(MeshScale);
     AStaticMeshActor* Actor = PlaceMesh(GetWorld(), Mesh, ClampedPos, Scale,
         FishWorldQuat(FRotator::ZeroRotator, MeshYaw).Rotator(), false);
     ApplyMaterial(Actor, Profile.MaterialPath);
@@ -1192,8 +1204,9 @@ bool ANurseryPreviewMode::ResolvePlayerBite(ANurserySwimmer* Player, const FVect
     if (BlocksSight(PlayerPos, Origin))
         return false;
 
-    const float PlayerRatio = Player->GetCurrentScale() / NurseryRules::StageScale(1);
-    const float BaseReach = (Player->HasAmbushLunge() ? 195.f : 128.f) * PlayerRatio;
+    const float PlayerRatio = Player->GetCurrentScale() / NurseryRules::StageScale(1, Player->GetPlayerSpecies());
+    const bool bWideStrike = Player->HasAmbushLunge() || Player->HasCoilStrike();
+    const float BaseReach = (bWideStrike ? 205.f : (Player->IsMoray() ? 148.f : 128.f)) * PlayerRatio;
 
     int32 BestIndex = INDEX_NONE;
     float BestDistSq = FLT_MAX;
@@ -1217,7 +1230,7 @@ bool ANurseryPreviewMode::ResolvePlayerBite(ANurserySwimmer* Player, const FVect
             continue;
 
         const FVector FromPlayer = TargetPos - PlayerPos;
-        const float AimThreshold = Player->HasAmbushLunge() ? 0.18f : 0.35f;
+        const float AimThreshold = bWideStrike ? 0.18f : 0.35f;
         if (FVector::DotProduct(FromPlayer.GetSafeNormal(), Aim) < AimThreshold)
             continue;
 
@@ -1260,8 +1273,12 @@ bool ANurseryPreviewMode::ResolvePlayerBite(ANurserySwimmer* Player, const FVect
         return true;
     }
 
-    // Living fish -> deal stage bite damage, recoil, fear, damage popup, blood plume.
-    const int32 Damage = FMath::Min(Target.Health, Player->GetBiteDamage());
+    // Living fish -> deal stage bite damage (+35% Moray Coil Strike / Crevice Ambush bonus!), recoil, fear, VFX.
+    const bool bMorayAmbushBonus = Player->HasCoilStrike() || Player->IsInCreviceAmbush();
+    const int32 RawDamage = bMorayAmbushBonus
+        ? FMath::RoundToInt(Player->GetBiteDamage() * 1.35f)
+        : Player->GetBiteDamage();
+    const int32 Damage = FMath::Min(Target.Health, RawDamage);
     Target.Health -= Damage;
     Target.Fear = 5.0f;
     Target.LastThreatPosition = Player->GetActorLocation();
@@ -1284,6 +1301,13 @@ bool ANurseryPreviewMode::ResolvePlayerBite(ANurserySwimmer* Player, const FVect
         if (AStaticMeshActor* DeadActor = Target.Actor.Get())
             DeadActor->GetStaticMeshComponent()->SetScalarParameterValueOnMaterials(TEXT("SwimRate"), 0.f);
         Player->RegisterKill();
+        const int32 KillReward = (Target.Species == ENurserySpecies::RivalPredator || Target.Species == ENurserySpecies::Moray)
+            ? 120 : (Target.Species == ENurserySpecies::JuvenileChromis ? 15 : 30);
+        Player->AddBiomass(KillReward);
+        if (Player->IsMoray())
+            Player->RestoreStamina(18.f);
+        SpawnKillBurst(BestContact);
+        NurseryAudio::PlayKillChime(GetWorld());
 
         if (!Profile.bSwallowAfterDeath && FirstGoal == EFirstMealGoal::HuntFirstMeal)
         {
@@ -1367,7 +1391,7 @@ int32 ANurseryPreviewMode::FindReachableMorsel(const ANurserySwimmer* Player) co
 
     const EFoodKind DesiredFood = Player->IsClownfish() ? EFoodKind::Plankton : EFoodKind::Flesh;
     int32 BestIndex = INDEX_NONE;
-    float BestDistSq = FMath::Square(Player->HasAmbushLunge() ? 205.f : 135.f);
+    float BestDistSq = FMath::Square((Player->HasAmbushLunge() || Player->HasCoilStrike()) ? 215.f : 135.f);
 
     for (int32 Index = 0; Index < Morsels.Num(); ++Index)
     {
@@ -1454,12 +1478,14 @@ bool ANurseryPreviewMode::TryPlayerSwallow(ANurserySwimmer* Player)
         {
             if (!Held.bDead)
                 Player->RegisterKill();
+            Player->AddBiomass(25);
             RemoveFish(HeldFishIndex);
             return true;
         }
         if (Held.bDead && Held.Portions > 0 && Player->AddToGut(NurseryRules::FleshPortionNutrition))
         {
             --Held.Portions;
+            Player->AddBiomass(12);
             if (Held.Portions <= 0)
                 RemoveFish(HeldFishIndex);
             return true;
@@ -1475,6 +1501,7 @@ bool ANurseryPreviewMode::TryPlayerSwallow(ANurserySwimmer* Player)
 
         const int32 SourceIdx = Morsels[MorselIdx].SourceFishIndex;
         const EFoodKind Kind = Morsels[MorselIdx].Kind;
+        Player->AddBiomass(Kind == EFoodKind::Plankton ? 8 : 12);
         if (AStaticMeshActor* Actor = Morsels[MorselIdx].Actor.Get())
             Actor->Destroy();
         Morsels.RemoveAtSwap(MorselIdx);
@@ -2185,6 +2212,7 @@ void ANurseryPreviewMode::BeginPlay()
     BuildMarineSnow();
     BuildBubbleVents();
     BuildShelterSwimThrough();
+    BuildWhaleShark();
 
     AStaticMeshActor* Water = PlaceMesh(World, FindMesh(TEXT("/Engine/BasicShapes/Plane.Plane")),
         FVector(0, 0, 100), FVector(130, 130, 1), FRotator(180, 0, 0), false);
@@ -2364,6 +2392,7 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
 
     UpdateUnderwaterAtmosphere(Player);
     AdvanceBubbleVents(Dt);
+    AdvanceWhaleShark(Dt);
     if (SessionState == ENurserySessionState::Title)
     {
         AdvanceSchool(Dt, nullptr);
@@ -2612,6 +2641,69 @@ void ANurseryPreviewMode::MoveReefFish(FReefFish& Fish, const FVector& DesiredHe
         Actor->GetStaticMeshComponent()->SetScalarParameterValueOnMaterials(TEXT("SwimRate"), bBurst ? 9.42f : 4.71f);
         Actor->GetStaticMeshComponent()->SetScalarParameterValueOnMaterials(TEXT("SwimAmp"), bBurst ? 0.90f : 0.55f);
     }
+}
+
+void ANurseryPreviewMode::SpawnKillBurst(const FVector& Location)
+{
+    // Dramatic radial burst of crimson mist + rising impact bubbles on predator kill!
+    for (int32 i = 0; i < 4; ++i)
+    {
+        const float Ang = i * (UE_TWO_PI / 4.f) + FMath::FRandRange(-0.35f, 0.35f);
+        const FVector Offset(FMath::Cos(Ang) * 18.f, FMath::Sin(Ang) * 18.f, FMath::FRandRange(-6.f, 12.f));
+        SpawnBloodPlume(Location + Offset);
+        SpawnSprintBubble(Location + Offset * 0.8f);
+    }
+}
+
+void ANurseryPreviewMode::BuildWhaleShark()
+{
+    UWorld* World = GetWorld();
+    if (!World)
+        return;
+    UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, WhaleSharkMeshPath);
+    if (!Mesh)
+        return;
+    const float Scale = static_cast<float>(ScaleToLength(Mesh, 880.0));
+    const float MeshYaw = static_cast<float>(FishYaw(Mesh));
+    WhaleSharkPhase = 0.65f;
+    const FVector StartPos(FMath::Cos(WhaleSharkPhase) * 2350.0, FMath::Sin(WhaleSharkPhase) * 1850.0, -195.0);
+    AStaticMeshActor* Shark = PlaceMesh(World, Mesh, StartPos, FVector(Scale),
+        FishWorldQuat(FRotator::ZeroRotator, MeshYaw).Rotator(), false);
+    Shark->GetStaticMeshComponent()->SetCastShadow(true);
+    WhaleSharkActor = Shark;
+}
+
+void ANurseryPreviewMode::AdvanceWhaleShark(float DeltaSeconds)
+{
+    AStaticMeshActor* Shark = WhaleSharkActor.Get();
+    if (!Shark)
+        return;
+    // Slow majestic 95-second orbit high across the sunlit Andaman reef canopy!
+    WhaleSharkPhase = FMath::Fmod(WhaleSharkPhase + DeltaSeconds * 0.065f, UE_TWO_PI);
+    const double Rx = 2350.0;
+    const double Ry = 1850.0;
+    const FVector Pos(
+        FMath::Cos(WhaleSharkPhase) * Rx,
+        FMath::Sin(WhaleSharkPhase) * Ry,
+        -195.0 + 38.0 * FMath::Sin(WhaleSharkPhase * 2.0));
+    const FVector Tangent(
+        -FMath::Sin(WhaleSharkPhase) * Rx,
+        FMath::Cos(WhaleSharkPhase) * Ry,
+        76.0 * FMath::Cos(WhaleSharkPhase * 2.0));
+    FRotator Facing = Tangent.GetSafeNormal().Rotation();
+    Facing.Pitch = FMath::Clamp(FRotator::NormalizeAxis(Facing.Pitch), -12.f, 12.f);
+    Facing.Roll = -6.5f;
+    const float MeshYaw = static_cast<float>(FishYaw(Shark->GetStaticMeshComponent()->GetStaticMesh()));
+    Shark->SetActorLocationAndRotation(Pos, FishWorldQuat(Facing, MeshYaw));
+}
+
+bool ANurseryPreviewMode::IsWhaleSharkOverhead(const ANurserySwimmer* Player) const
+{
+    const AStaticMeshActor* Shark = WhaleSharkActor.Get();
+    if (!Shark || !Player)
+        return false;
+    const FVector Diff = Shark->GetActorLocation() - Player->GetActorLocation();
+    return Diff.Size2D() < 1650.0 && Diff.Z > 40.0;
 }
 
 void ANurseryPreviewMode::BuildShelterSwimThrough()
@@ -3204,7 +3296,23 @@ void ANurseryPreviewMode::RunSmokeTest()
     UE_LOG(LogTemp, Display, TEXT("NURSERY_ART_ROUND2 (skeletal=%d, clownPasses=%d, hindBlocked=%d)"),
         bSkeletalCoralHind, bClownPasses, bHindBlocked);
 
-    const bool bReady = bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
+    // 13. Verify Playable Giant Moray Eel (Coil Strike + 135 HP) & Majestic Overhead Whale Shark Event!
+    TestPlayer->ResetToStart(GetStartLocationFor(EPlayerSpecies::MorayEel), EPlayerSpecies::MorayEel);
+    SessionState = ENurserySessionState::Playing;
+    const bool bMorayStatsOk = TestPlayer->IsMoray()
+        && FMath::IsNearlyEqual(TestPlayer->GetMaxHealth(), 135.f)
+        && TestPlayer->GetBiteDamage() == 24;
+    const bool bCoilFired = TestPlayer->ExecuteAbility() && TestPlayer->HasCoilStrike()
+        && FMath::IsNearlyEqual(TestPlayer->GetAbilityCooldownDuration(), 7.f);
+    const FVector SharkBefore = WhaleSharkActor.IsValid() ? WhaleSharkActor->GetActorLocation() : FVector::ZeroVector;
+    AdvanceWhaleShark(1.5f);
+    const bool bWhaleSharkOk = WhaleSharkActor.IsValid()
+        && FVector::DistSquared(SharkBefore, WhaleSharkActor->GetActorLocation()) > 1000.0;
+    const bool bMorayLeviathan = bMorayStatsOk && bCoilFired && bWhaleSharkOk;
+    UE_LOG(LogTemp, Display, TEXT("NURSERY_MORAY_LEVIATHAN (moray=%d, coilStrike=%d, whaleShark=%d)"),
+        bMorayStatsOk, bCoilFired, bWhaleSharkOk);
+
+    const bool bReady = bMorayLeviathan && bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
         && bOpenWaterMiss && bRockBlocksSight && bKilledJuvenile && bSwallowedJuvenile
         && bHit1 && bHit2 && bTear1 && bRivalAlerted && bEat1 && bTear2 && bEat2
         && bFirstMealGutOk && bGrewToStage2 && bGrewToStage3 && bSwallowedLiveChromis

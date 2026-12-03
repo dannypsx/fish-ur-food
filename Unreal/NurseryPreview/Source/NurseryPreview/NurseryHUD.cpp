@@ -35,6 +35,7 @@ void ANurseryHUD::EnsureUITextures()
     LogoTexture = LoadObject<UTexture2D>(nullptr, TEXT("/Game/Imported/UI/T_UI_Logo.T_UI_Logo"));
     LungeIconTexture = LoadObject<UTexture2D>(nullptr, TEXT("/Game/Imported/UI/T_UI_Icon_Lunge.T_UI_Icon_Lunge"));
     DartIconTexture = LoadObject<UTexture2D>(nullptr, TEXT("/Game/Imported/UI/T_UI_Icon_Dart.T_UI_Icon_Dart"));
+    CoilStrikeIconTexture = LoadObject<UTexture2D>(nullptr, TEXT("/Game/Imported/UI/T_UI_Icon_CoilStrike.T_UI_Icon_CoilStrike"));
 }
 
 void ANurseryHUD::DrawBoldText(const FString& Text, float X, float Y, const FLinearColor& Color,
@@ -279,8 +280,10 @@ void ANurseryHUD::DrawBottomCenterCluster(const ANurserySwimmer* Player,
     DrawBoldText(DmgStr, Cx - DmgW * 0.5f, BaseY - 8.f, FLinearColor(1.f, 0.32f, 0.24f, 1.f), SmallFont, 1.02f, true);
 
     // 6. Square [E] Ability Icon Box tucked cleanly to the right shoulder of the center dome!
-    UTexture2D* SkillIcon = Player->IsClownfish() ? DartIconTexture.Get() : LungeIconTexture.Get();
-    const FLinearColor SkillRim = Player->IsClownfish() ? FgPalette::AquaAccent : FgPalette::GoldAccent;
+    UTexture2D* SkillIcon = Player->IsClownfish() ? DartIconTexture.Get()
+        : (Player->IsMoray() ? CoilStrikeIconTexture.Get() : LungeIconTexture.Get());
+    const FLinearColor SkillRim = Player->IsClownfish() ? FgPalette::AquaAccent
+        : (Player->IsMoray() ? FLinearColor(0.24f, 0.94f, 0.48f, 1.f) : FgPalette::GoldAccent);
     const float CooldownFrac = Player->GetAbilityCooldownRemaining() / FMath::Max(0.1f, Player->GetAbilityCooldownDuration());
     const bool bAbilityActive = Player->IsAbilityActive();
     DrawIconBox(Cx + 76.f, BaseY - 64.f, 44.f, SkillIcon, TEXT("E"), SkillRim, CooldownFrac, bAbilityActive, SmallFont);
@@ -319,6 +322,9 @@ void ANurseryHUD::DrawTitleHub(const ANurserySwimmer* Player, const ANurseryPrev
     const float H = Canvas->SizeY;
     const float TimeSec = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
     const bool bClown = Player->IsClownfish();
+    const bool bMoray = Player->IsMoray();
+    const bool bHind = !bClown && !bMoray;
+    const FLinearColor MorayEmerald(0.24f, 0.94f, 0.48f, 1.f);
 
     // Soft dark left-edge & top-edge cinematic vignette strips (never covering the center fish!).
     for (int32 i = 0; i < 6; ++i)
@@ -361,24 +367,29 @@ void ANurseryHUD::DrawTitleHub(const ANurserySwimmer* Player, const ANurseryPrev
 
     DrawBoldText(TEXT("Quit  [Esc]"), 36.f, H - 54.f, FgPalette::TextMuted, MediumFont, 1.10f, true);
 
-    // 3. TOP-CENTER: Species Selector Header (just like Feed & Grow's top fish carousel!).
+    // 3. TOP-CENTER: 3-Species Carousel Header (Coral Hind · Clownfish · Giant Moray).
     {
         const FString HindLabel = TEXT("CORAL HIND");
         const FString ClownLabel = TEXT("CLOWNFISH");
-        const FString ActiveName = bClown ? TEXT("Ocellaris Clownfish") : TEXT("Coral Hind Grouper");
+        const FString MorayLabel = TEXT("GIANT MORAY");
+        const FString ActiveName = bClown ? TEXT("Ocellaris Clownfish")
+            : (bMoray ? TEXT("Giant Moray Eel") : TEXT("Coral Hind Grouper"));
 
-        float Hw = 0.f, Hh = 0.f, Cw = 0.f, Ch = 0.f, Aw = 0.f, Ah = 0.f;
-        GetTextSize(HindLabel, Hw, Hh, MediumFont, bClown ? 1.0f : 1.18f);
-        GetTextSize(ClownLabel, Cw, Ch, MediumFont, bClown ? 1.18f : 1.0f);
+        float Hw = 0.f, Hh = 0.f, Cw = 0.f, Ch = 0.f, Mw = 0.f, Mh = 0.f, Aw = 0.f, Ah = 0.f;
+        GetTextSize(HindLabel, Hw, Hh, MediumFont, bHind ? 1.18f : 0.98f);
+        GetTextSize(ClownLabel, Cw, Ch, MediumFont, bClown ? 1.18f : 0.98f);
+        GetTextSize(MorayLabel, Mw, Mh, MediumFont, bMoray ? 1.18f : 0.98f);
         GetTextSize(ActiveName, Aw, Ah, LargeFont, 1.72f);
 
-        const float Gap = 46.f;
-        const float RowW = Hw + Gap + Cw;
+        const float Gap = 38.f;
+        const float RowW = Hw + Gap + Cw + Gap + Mw;
         const float RowX = (W - RowW) * 0.5f;
         DrawBoldText(HindLabel, RowX, 16.f,
-            bClown ? FgPalette::TextMuted : FgPalette::GoldAccent, MediumFont, bClown ? 1.0f : 1.18f, true);
+            bHind ? FgPalette::GoldAccent : FgPalette::TextMuted, MediumFont, bHind ? 1.18f : 0.98f, true);
         DrawBoldText(ClownLabel, RowX + Hw + Gap, 16.f,
-            bClown ? FgPalette::AquaAccent : FgPalette::TextMuted, MediumFont, bClown ? 1.18f : 1.0f, true);
+            bClown ? FgPalette::AquaAccent : FgPalette::TextMuted, MediumFont, bClown ? 1.18f : 0.98f, true);
+        DrawBoldText(MorayLabel, RowX + Hw + Gap + Cw + Gap, 16.f,
+            bMoray ? MorayEmerald : FgPalette::TextMuted, MediumFont, bMoray ? 1.18f : 0.98f, true);
 
         // Selected active species name prominently beneath.
         DrawBoldText(ActiveName, (W - Aw) * 0.5f, 44.f, FgPalette::TextWhite, LargeFont, 1.72f, true);
@@ -386,10 +397,10 @@ void ANurseryHUD::DrawTitleHub(const ANurserySwimmer* Player, const ANurseryPrev
 
     // 4. RIGHT COLUMN: Compact Feed & Grow "Stats" + "Abilities" Card!
     {
-        const float CardW = 278.f;
+        const float CardW = 286.f;
         const float CardX = W - CardW - 26.f;
         const float CardY = H * 0.28f;
-        const float CardH = 312.f;
+        const float CardH = 316.f;
 
         // Top dark tab "Stats".
         DrawRect(FgPalette::DarkBezel, CardX, CardY - 28.f, 108.f, 28.f);
@@ -400,13 +411,13 @@ void ANurseryHUD::DrawTitleHub(const ANurserySwimmer* Player, const ANurseryPrev
 
         struct FStatLine { const TCHAR* Name; const TCHAR* Val; FLinearColor Col; };
         const FStatLine Rows[7] = {
-            { TEXT("Health:"),      bClown ? TEXT("65")       : TEXT("100"),      FLinearColor(0.96f, 0.34f, 0.24f, 1.f) },
-            { TEXT("Damage:"),      bClown ? TEXT("10")       : TEXT("24"),       FLinearColor(0.98f, 0.56f, 0.16f, 1.f) },
-            { TEXT("Weight:"),      bClown ? TEXT("0.18 KG")  : TEXT("2.40 KG"),  FLinearColor(0.96f, 0.88f, 0.68f, 1.f) },
-            { TEXT("Bite speed:"),  bClown ? TEXT("2.4/s")    : TEXT("1.8/s"),    FgPalette::AquaAccent },
-            { TEXT("Max speed:"),   bClown ? TEXT("8.2 m/s")  : TEXT("9.8 m/s"),  FLinearColor(0.68f, 0.94f, 0.26f, 1.f) },
-            { TEXT("Growth:"),      TEXT("4 Stages"),                              FgPalette::GoldAccent },
-            { TEXT("Playstyle:"),   bClown ? TEXT("Shelter & Brood") : TEXT("Ambush Predator"), FgPalette::TextWhite },
+            { TEXT("Health:"),      bMoray ? TEXT("135")      : TEXT("100"),      FLinearColor(0.96f, 0.34f, 0.24f, 1.f) },
+            { TEXT("Damage:"),      bClown ? TEXT("8 - 13")   : (bMoray ? TEXT("24 - 54") : TEXT("17 - 29")), FLinearColor(0.98f, 0.56f, 0.16f, 1.f) },
+            { TEXT("Weight:"),      bClown ? TEXT("0.18 KG")  : (bMoray ? TEXT("28.0 KG") : TEXT("2.40 KG")), FLinearColor(0.96f, 0.88f, 0.68f, 1.f) },
+            { TEXT("Bite speed:"),  bClown ? TEXT("2.4/s")    : (bMoray ? TEXT("1.9/s") : TEXT("1.8/s")),     FgPalette::AquaAccent },
+            { TEXT("Max speed:"),   bClown ? TEXT("8.2 m/s")  : (bMoray ? TEXT("13.2 m/s") : TEXT("9.8 m/s")), FLinearColor(0.68f, 0.94f, 0.26f, 1.f) },
+            { TEXT("Passive:"),     bMoray ? TEXT("Crevice +35%") : (bClown ? TEXT("Tunnel Escape") : TEXT("Reef Hunter")), MorayEmerald },
+            { TEXT("Playstyle:"),   bClown ? TEXT("Shelter & Brood") : (bMoray ? TEXT("Apex Ambush") : TEXT("Coral Hunter")), FgPalette::TextWhite },
         };
 
         float Sy = CardY + 14.f;
@@ -425,15 +436,16 @@ void ANurseryHUD::DrawTitleHub(const ANurserySwimmer* Player, const ANurseryPrev
         DrawBoldText(AbilTitle, CardX + (CardW - AtW) * 0.5f, Sy, FgPalette::TextWhite, MediumFont, 1.22f, true);
         Sy += 30.f;
 
-        UTexture2D* SkillIcon = bClown ? DartIconTexture.Get() : LungeIconTexture.Get();
+        UTexture2D* SkillIcon = bClown ? DartIconTexture.Get()
+            : (bMoray ? CoilStrikeIconTexture.Get() : LungeIconTexture.Get());
         const float SlotSize = 62.f;
         const float SlotX = CardX + 18.f;
         DrawIconBox(SlotX, Sy, SlotSize, SkillIcon, TEXT(""), FgPalette::TextWhite, 0.f, false, SmallFont);
 
-        DrawBoldText(bClown ? TEXT("Reef Dart [E]") : TEXT("Ambush Lunge [E]"),
+        DrawBoldText(bClown ? TEXT("Reef Dart [E]") : (bMoray ? TEXT("Coil Strike [E]") : TEXT("Ambush Lunge [E]")),
             SlotX + SlotSize + 14.f, Sy + 10.f,
-            bClown ? FgPalette::AquaAccent : FgPalette::GoldAccent, SmallFont, 1.02f, true);
-        DrawBoldText(bClown ? TEXT("Quick evade & break aggro") : TEXT("Burst lunge & wide bite"),
+            bClown ? FgPalette::AquaAccent : (bMoray ? MorayEmerald : FgPalette::GoldAccent), SmallFont, 1.02f, true);
+        DrawBoldText(bClown ? TEXT("Quick evade & break aggro") : (bMoray ? TEXT("Fang burst +35% ambush") : TEXT("Burst lunge & wide bite")),
             SlotX + SlotSize + 14.f, Sy + 32.f, FgPalette::TextMuted, SmallFont, 0.85f, false);
     }
 
@@ -552,14 +564,26 @@ void ANurseryHUD::DrawHUD()
 
     // 3. Minimalist Top-Left Stat / Objective Whisper (clean floating bold text, zero clutter boxes — like Image 2!).
     {
-        const float SizeCm = NurseryRules::GetProfile(Player->IsClownfish() ? ENurserySpecies::Clownfish : ENurserySpecies::CoralHind).BodyLengthCm
-            * (Player->GetCurrentScale() / NurseryRules::StageScale(1, PlayerSpecies));
+        const ENurserySpecies SpecKind = Player->IsClownfish() ? ENurserySpecies::Clownfish
+            : (Player->IsMoray() ? ENurserySpecies::Moray : ENurserySpecies::CoralHind);
+        const float BaseCm = Player->IsMoray() ? 150.f : NurseryRules::GetProfile(SpecKind).BodyLengthCm;
+        const float SizeCm = BaseCm * (Player->GetCurrentScale() / NurseryRules::StageScale(1, PlayerSpecies));
         DrawBoldText(FString::Printf(TEXT("Size: %.0f cm   ·   Depth: %.1fm"), SizeCm, DepthM),
             20.f, 16.f, FgPalette::TextWhite, SmallFont, 0.96f, true);
         DrawBoldText(Mode->GetObjectiveText(Player),
             20.f, 38.f, FgPalette::GoldAccent, SmallFont, 0.96f, true);
 
-        if (Player->IsClownfish() && !Mode->IsRoundWon())
+        if (Player->IsInCreviceAmbush() && !Mode->IsRoundWon())
+        {
+            DrawBoldText(TEXT("CREVICE AMBUSH  ·  +35% DMG · 2x STAMINA"),
+                20.f, 60.f, FLinearColor(0.24f, 0.96f, 0.52f, 1.f), SmallFont, 0.96f, true);
+        }
+        else if (Mode->IsWhaleSharkOverhead(Player))
+        {
+            DrawBoldText(TEXT("WHALE SHARK GLIDING OVERHEAD"),
+                20.f, 60.f, FgPalette::AquaAccent, SmallFont, 0.96f, true);
+        }
+        else if (Player->IsClownfish() && !Mode->IsRoundWon())
         {
             if (Mode->IsNestUnderThreat())
                 DrawBoldText(TEXT("! NEST UNDER THREAT — RETURN"), 20.f, 60.f, FgPalette::HealthRed, SmallFont, 1.0f, true);
@@ -572,7 +596,7 @@ void ANurseryHUD::DrawHUD()
         }
     }
 
-    // 4. Minimalist Top-Right Pills (Timed Score + Optional F3 FPS — exact Image 1 style!).
+    // 4. Minimalist Top-Right Pills (Feed & Grow Gold Biomass Coin + Timed Score + Optional F3 FPS!).
     {
         float RightX = Canvas->SizeX - 20.f;
         if (Mode->IsPerfVisible())
@@ -584,6 +608,18 @@ void ANurseryHUD::DrawHUD()
             RightX -= (Fw + 20.f);
             DrawPill(RightX, 14.f, Fw + 20.f, 26.f, FgPalette::DarkCard, FgPalette::RimLight);
             DrawBoldText(FpsStr, RightX + 10.f, 19.f, FgPalette::TextWhite, SmallFont, 1.02f, false);
+            RightX -= 10.f;
+        }
+        // Feed & Grow iconic gold coin biomass counter!
+        {
+            const FString BioStr = FString::FromInt(Player->GetBiomassScore());
+            float Bw = 0.f, Bh = 0.f;
+            GetTextSize(BioStr, Bw, Bh, SmallFont, 1.08f);
+            const float PillW = Bw + 38.f;
+            RightX -= PillW;
+            DrawPill(RightX, 14.f, PillW, 26.f, FgPalette::DarkCard, FgPalette::GoldAccent);
+            DrawArcSegment(FVector2D(RightX + 15.f, 27.f), 0.f, 7.f, 0.f, 360.f, FgPalette::GoldAccent, FLinearColor(0.95f, 0.45f, 0.08f, 1.f));
+            DrawBoldText(BioStr, RightX + 28.f, 19.f, FgPalette::GoldAccent, SmallFont, 1.08f, false);
             RightX -= 10.f;
         }
         if (Mode->GetDiveMode() == ENurseryDiveMode::Timed)

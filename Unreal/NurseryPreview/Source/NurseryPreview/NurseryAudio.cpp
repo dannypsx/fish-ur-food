@@ -238,6 +238,15 @@ namespace NurseryAudio
     void PlayRivalCue(UWorld* World) { PlayPCM(World, MakeTone(145.f, 88.f, 0.34f, 0.44f), 0.72f); }
     void PlayNestCue(UWorld* World)  { PlayPCM(World, MakeChord(523.2f, 659.2f, 0.28f, 0.26f), 0.58f); }
     void PlayAbilityCue(UWorld* World, bool bPredatorLunge) { PlayPCM(World, MakeAbilitySound(bPredatorLunge), 0.70f); }
+    void PlayCoilStrike(UWorld* World)
+    {
+        PlayPCM(World, MakeAbilitySound(true), 0.78f);
+        PlayPCM(World, MakeTone(165.f, 54.f, 0.30f, 0.48f), 0.72f);
+    }
+    void PlayKillChime(UWorld* World)
+    {
+        PlayPCM(World, MakeChord(440.f, 659.25f, 0.22f, 0.26f), 0.56f);
+    }
 
     void PlayDangerPulse(UWorld* World)
     {

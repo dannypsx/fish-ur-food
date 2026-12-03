@@ -42,6 +42,8 @@ public:
     int32 GetBestTimedScore() const { return BestTimedScore; }
     bool IsCoralHindCleared() const { return bCoralHindCleared; }
     bool IsClownfishCleared() const { return bClownfishCleared; }
+    bool IsMorayCleared() const { return bMorayCleared; }
+    bool IsWhaleSharkOverhead(const ANurserySwimmer* Player) const;
     int32 GetLivingFishCount() const;
     bool TryGetGuideWaypoint(const ANurserySwimmer* Player, FVector& OutLocation, FString& OutLabel, FLinearColor& OutColor) const;
     bool IsDenGuardCleared() const;
@@ -85,6 +87,7 @@ private:
     void SpawnMorsel(const FVector& Location, EFoodKind Kind, int32 SourceFishIndex = INDEX_NONE);
     void DropPlanktonForage();
     void SpawnBloodPlume(const FVector& Location);
+    void SpawnKillBurst(const FVector& Location);
     void SpawnSprintBubble(const FVector& Location);
     void RemoveFish(int32 Index);
     void ClearBrood();
@@ -112,6 +115,8 @@ private:
     void BuildMarineSnow();
     void BuildBubbleVents();
     void BuildShelterSwimThrough();
+    void BuildWhaleShark();
+    void AdvanceWhaleShark(float DeltaSeconds);
     void AdvanceBubbleVents(float DeltaSeconds);
     void AdvanceMarineSnow(float DeltaSeconds, const ANurserySwimmer* Player);
     void AdvanceHeldPrey(float DeltaSeconds, ANurserySwimmer* Player);
@@ -150,6 +155,9 @@ private:
     int32 SavedTotalKills = 0;
     bool bCoralHindCleared = false;
     bool bClownfishCleared = false;
+    bool bMorayCleared = false;
+    TWeakObjectPtr<AStaticMeshActor> WhaleSharkActor;
+    float WhaleSharkPhase = 0.f;
     FVector HideoutLocation = FVector::ZeroVector;
     FVector DenLocation = FVector::ZeroVector;
     FVector PrimaryNestLocation = FVector::ZeroVector;

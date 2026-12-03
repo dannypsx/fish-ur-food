@@ -13,22 +13,27 @@ namespace
     constexpr float AmbushStamina = 14.f;
     constexpr float DartDuration = 1.5f;
     constexpr float DartBurstDuration = 0.26f;
+    constexpr float CoilDuration = 0.42f;
+    constexpr float CoilStamina = 16.f;
 }
 
 float ANurserySwimmer::GetAbilityCooldownDuration() const
 {
-    return IsClownfish() ? 5.f : 6.f;
+    if (IsClownfish()) return 5.f;
+    if (IsMoray())     return 7.f;
+    return 6.f;
 }
 
 FText ANurserySwimmer::GetAbilityDisplayName() const
 {
-    return IsClownfish() ? NSLOCTEXT("NurseryAbility", "ReefDart", "Reef Dart")
-        : NSLOCTEXT("NurseryAbility", "AmbushLunge", "Ambush Lunge");
+    if (IsClownfish()) return NSLOCTEXT("NurseryAbility", "ReefDart", "Reef Dart");
+    if (IsMoray())     return NSLOCTEXT("NurseryAbility", "CoilStrike", "Coil Strike");
+    return NSLOCTEXT("NurseryAbility", "AmbushLunge", "Ambush Lunge");
 }
 
 float ANurserySwimmer::GetSuctionTime() const
 {
-    return HasAmbushLunge() ? FMath::Max(SuctionTimer, AbilityTime) : SuctionTimer;
+    return (HasAmbushLunge() || HasCoilStrike()) ? FMath::Max(SuctionTimer, AbilityTime) : SuctionTimer;
 }
 
 bool ANurserySwimmer::ExecuteAbility()
@@ -38,17 +43,21 @@ bool ANurserySwimmer::ExecuteAbility()
         return false;
 
     const bool bDart = IsClownfish();
-    if (!bDart && Stamina < AmbushStamina)
+    const bool bCoil = IsMoray();
+    const float Cost = bDart ? 0.f : (bCoil ? CoilStamina : AmbushStamina);
+    if (Cost > 0.f && Stamina < Cost)
         return false;
 
-    if (!bDart)
-        Stamina -= AmbushStamina;
+    Stamina -= Cost;
 
     const float Pitch = FMath::Clamp(FRotator::NormalizeAxis(GetAimDirection().Rotation().Pitch), -58.f, 58.f);
     AbilityDirection = FRotator(Pitch, GetActorRotation().Yaw, 0.f).Vector();
-    AbilityTime = bDart ? DartDuration : AmbushDuration;
+    AbilityTime = bDart ? DartDuration : (bCoil ? CoilDuration : AmbushDuration);
     AbilityCooldownRemaining = GetAbilityCooldownDuration();
-    NurseryAudio::PlayAbilityCue(GetWorld(), !bDart);
+    if (bCoil)
+        NurseryAudio::PlayCoilStrike(GetWorld());
+    else
+        NurseryAudio::PlayAbilityCue(GetWorld(), !bDart);
     return true;
 }
 
@@ -77,9 +86,11 @@ FVector ANurserySwimmer::AdvanceAbility(float DeltaSeconds)
     AbilityTime = FMath::Max(0.f, AbilityTime - DeltaSeconds);
 
     const bool bDart = IsClownfish();
+    const bool bCoil = IsMoray();
     const float BurstCutoff = bDart ? DartDuration - DartBurstDuration : 0.f;
     const float BurstDuration = FMath::Max(0.f, Before - FMath::Max(AbilityTime, BurstCutoff));
-    return AbilityDirection * BurstDuration * (bDart ? 1050.f : 740.f);
+    const float Speed = bDart ? 1050.f : (bCoil ? 1320.f : 740.f);
+    return AbilityDirection * BurstDuration * Speed;
 }
 
 void ANurserySwimmer::UpdateShowcase(float DeltaSeconds, bool bShowcase)
