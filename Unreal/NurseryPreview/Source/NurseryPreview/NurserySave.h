@@ -21,4 +21,17 @@ public:
     UPROPERTY() uint8 LastMap = 0;
     UPROPERTY() uint8 LastLanguage = 0;
     UPROPERTY() TArray<FName> KeybindNames;
+
+    // AAA Hub Audio / Controls / Display Settings
+    UPROPERTY() bool bSettingsInitialized = false;
+    UPROPERTY() float MasterVolume = 1.0f;
+    UPROPERTY() float AmbienceVolume = 0.85f;
+    UPROPERTY() float SfxVolume = 0.90f;
+    UPROPERTY() float MouseSensitivity = 1.0f;
+    UPROPERTY() bool bInvertLookY = false;
+    UPROPERTY() float BestSurvivalSeconds = 0.f;
+    UPROPERTY() uint8 LastDifficulty = 1;
+    UPROPERTY() bool bScreenShake = true;
+    UPROPERTY() bool bHitStop = true;
+    UPROPERTY() int32 GraphicsQuality = 2;
 };

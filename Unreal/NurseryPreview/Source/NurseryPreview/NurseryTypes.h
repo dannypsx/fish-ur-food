@@ -72,7 +72,23 @@ enum class ENurseryDiveMode : uint8
 {
     Nursery,
     FreeSwim,
-    Timed
+    Timed,
+    Survival
+};
+
+enum class ENurseryDifficulty : uint8
+{
+    Chill,
+    Normal,
+    Apex
+};
+
+enum class EOceanEventKind : uint8
+{
+    None,
+    ChromisMigration,
+    GiantCarcass,
+    SharkRaid
 };
 
 enum class ENurserySessionState : uint8
@@ -80,6 +96,13 @@ enum class ENurserySessionState : uint8
     Title,
     Playing,
     Paused
+};
+
+enum class ENurseryHubView : uint8
+{
+    Home,
+    Loadout,
+    Codex
 };
 
 enum class EFirstMealGoal : uint8

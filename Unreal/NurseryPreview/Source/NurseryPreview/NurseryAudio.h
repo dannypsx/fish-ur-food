@@ -6,6 +6,12 @@ class UWorld;
 
 namespace NurseryAudio
 {
+    void SetAudioVolumes(float Master, float Ambience, float Sfx);
+    void PlayUiHover(UWorld* World);
+    void PlayUiClick(UWorld* World);
+    void PlayUiSpeciesSwap(UWorld* World);
+    void PlayDivePlunge(UWorld* World);
+
     void PlayBiteHit(UWorld* World);
     void PlayBiteMiss(UWorld* World);
     void PlaySwallow(UWorld* World);
@@ -16,5 +22,5 @@ namespace NurseryAudio
     void PlayCoilStrike(UWorld* World);
     void PlayKillChime(UWorld* World);
     void PlayDangerPulse(UWorld* World);
-    void UpdateUnderwaterAmbience(UWorld* World, float DepthMeters, bool bPaused);
+    void UpdateUnderwaterAmbience(UWorld* World, float DepthMeters, bool bPaused, bool bInHub = false);
 }

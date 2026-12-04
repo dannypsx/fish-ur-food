@@ -41,6 +41,32 @@ public:
     float GetSmoothedFrameMs() const { return SmoothedFrameMs; }
     float GetWorstFrameMs() const { return WorstFrameMs; }
     int32 GetBestTimedScore() const { return BestTimedScore; }
+    float GetBestSurvivalSeconds() const { return BestSurvivalSeconds; }
+    float GetSurvivalElapsed() const { return SurvivalElapsed; }
+    ENurseryDifficulty GetDifficulty() const { return Difficulty; }
+    void SetDifficulty(ENurseryDifficulty NewDiff);
+    float GetDifficultyDamageMult() const;
+    float GetDifficultySpeedMult() const;
+    float GetDifficultyRecoveryMult() const;
+    float GetSurvivalDangerMult() const;
+    void HandleSurvivalDeath(ANurserySwimmer* Player);
+
+    // #59 Hit Stop & Camera Shake + #90 Graphics Quality Profiles + #66 Dynamic Ocean Events
+    bool IsScreenShakeEnabled() const { return bScreenShake; }
+    bool IsHitStopEnabled() const { return bHitStop; }
+    void SetScreenShakeEnabled(bool bEnabled);
+    void SetHitStopEnabled(bool bEnabled);
+    int32 GetGraphicsQuality() const { return GraphicsQuality; }
+    void SetGraphicsQuality(int32 Level);
+    void CycleGraphicsQuality();
+    void TriggerHitStop(float DurationSeconds = 0.045f);
+    EOceanEventKind GetActiveOceanEvent() const { return ActiveOceanEvent; }
+    float GetOceanEventBannerTime() const { return OceanEventBannerTime; }
+    FString GetOceanEventBannerText() const;
+    void TriggerOceanEvent(EOceanEventKind Kind, const ANurserySwimmer* Player);
+
+    int32 GetSavedTotalKills() const { return SavedTotalKills; }
+    int32 GetApexClearedCount() const { return (bCoralHindCleared ? 1 : 0) + (bClownfishCleared ? 1 : 0) + (bMorayCleared ? 1 : 0); }
     bool IsCoralHindCleared() const { return bCoralHindCleared; }
     bool IsClownfishCleared() const { return bClownfishCleared; }
     bool IsMorayCleared() const { return bMorayCleared; }
@@ -82,12 +108,37 @@ public:
     void TogglePerfOverlay() { bShowPerf = !bShowPerf; WorstFrameMs = 0.f; }
     void RestartRound(ANurserySwimmer* Player);
 
-    // Full Rebindable Keybinds + Mouse Menu State + Clean Quit
+    // Full Rebindable Keybinds + Tabbed Settings + 2-Layer Hub & Codex + Clean Quit
     FKey GetKeybind(ENurseryKeyAction Action) const;
     FString GetKeybindLabel(ENurseryKeyAction Action) const;
     void SetKeybind(ENurseryKeyAction Action, const FKey& NewKey);
     void ResetDefaultKeybinds();
+    bool HasKeybindConflict(ENurseryKeyAction Action) const;
+    FString GetLastConflictNotice() const { return LastConflictNotice; }
+    float GetConflictNoticeTime() const { return ConflictNoticeTime; }
     static FString GetActionDisplayName(ENurseryKeyAction Action, bool bThai);
+
+    ENurseryHubView GetHubView() const { return HubView; }
+    void SetHubView(ENurseryHubView NewView) { HubView = NewView; }
+    int32 GetSettingsTab() const { return SettingsTab; }
+    void SetSettingsTab(int32 Tab) { SettingsTab = FMath::Clamp(Tab, 0, 1); if (SettingsTab != 0) RebindingActionIndex = INDEX_NONE; }
+    int32 GetCodexIndex() const { return CodexIndex; }
+    void SetCodexIndex(int32 Idx) { CodexIndex = FMath::Clamp(Idx, 0, 6); }
+
+    float GetMasterVolume() const { return MasterVolume; }
+    float GetAmbienceVolume() const { return AmbienceVolume; }
+    float GetSfxVolume() const { return SfxVolume; }
+    float GetMouseSensitivity() const { return MouseSensitivity; }
+    bool IsInvertLookY() const { return bInvertLookY; }
+    void SetMasterVolume(float V);
+    void SetAmbienceVolume(float V);
+    void SetSfxVolume(float V);
+    void SetMouseSensitivity(float V);
+    void SetInvertLookY(bool bInvert);
+    int32 GetWindowModeIndex() const;
+    void CycleWindowMode();
+    void ApplyAudioSettings() const;
+
     bool IsKeybindsModalOpen() const { return bShowKeybinds; }
     void SetKeybindsModalOpen(bool bOpen) { bShowKeybinds = bOpen; if (!bOpen) RebindingActionIndex = INDEX_NONE; }
     int32 GetRebindingActionIndex() const { return RebindingActionIndex; }
@@ -132,6 +183,7 @@ private:
     void AdvanceBloodPlumes(float DeltaSeconds);
     void AdvancePopups(float DeltaSeconds);
     void AdvanceTimedClock(float DeltaSeconds, ANurserySwimmer* Player);
+    void AdvanceOceanEvents(float DeltaSeconds, const ANurserySwimmer* Player);
     void BuildMarineSnow();
     void BuildBubbleVents();
     void BuildGodRays();
@@ -213,6 +265,27 @@ private:
     bool bShowKeybinds = false;
     int32 RebindingActionIndex = INDEX_NONE;
     TArray<FKey> Keybinds;
+    ENurseryHubView HubView = ENurseryHubView::Home;
+    int32 SettingsTab = 0;
+    int32 CodexIndex = 0;
+    float MasterVolume = 1.0f;
+    float AmbienceVolume = 0.85f;
+    float SfxVolume = 0.90f;
+    float MouseSensitivity = 1.0f;
+    bool bInvertLookY = false;
+    bool bScreenShake = true;
+    bool bHitStop = true;
+    int32 GraphicsQuality = 2;
+    ENurseryDifficulty Difficulty = ENurseryDifficulty::Normal;
+    float SurvivalElapsed = 0.f;
+    float BestSurvivalSeconds = 0.f;
+    float HitStopRemaining = 0.f;
+    EOceanEventKind ActiveOceanEvent = EOceanEventKind::None;
+    float OceanEventTimer = 140.f;
+    float OceanEventBannerTime = 0.f;
+    int32 NextOceanEventCycle = 0;
+    FString LastConflictNotice;
+    float ConflictNoticeTime = 0.f;
     FVector FirstArchCenter = FVector::ZeroVector;
     FVector FirstArchThroughDir = FVector::RightVector;
     TWeakObjectPtr<AStaticMeshActor> HideoutBeacon;

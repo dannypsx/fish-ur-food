@@ -25,6 +25,7 @@
 #include "Engine/StaticMeshActor.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
+#include "GameFramework/GameUserSettings.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerStart.h"
 #include "GameFramework/SpringArmComponent.h"
@@ -498,23 +499,35 @@ void ANurserySwimmer::Strafe(float Value)
 }
 void ANurserySwimmer::Turn(float Value)
 {
-    if (const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()); Mode && !Mode->IsPlaying())
+    const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
+    if (Mode && !Mode->IsPlaying())
         return;
-    AddControllerYawInput(Value * .7f);
+    const float Sens = Mode ? Mode->GetMouseSensitivity() : 1.f;
+    AddControllerYawInput(Value * .7f * Sens);
     if (!FMath::IsNearlyZero(Value))
-        TurnBend = FMath::Clamp(TurnBend + Value * 0.22f, -1.f, 1.f);
+        TurnBend = FMath::Clamp(TurnBend + Value * 0.22f * Sens, -1.f, 1.f);
 }
 void ANurserySwimmer::LookUp(float Value)
 {
-    if (const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()); Mode && !Mode->IsPlaying())
+    const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
+    if (Mode && !Mode->IsPlaying())
         return;
-    AddControllerPitchInput(Value * .7f);
+    const float Sens = Mode ? Mode->GetMouseSensitivity() : 1.f;
+    const float Sign = (Mode && Mode->IsInvertLookY()) ? -1.f : 1.f;
+    AddControllerPitchInput(Value * .7f * Sens * Sign);
 }
 void ANurserySwimmer::ZoomCamera(float Value)
 {
-    if (const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()); Mode && !Mode->IsPlaying())
-        return;
     if (FMath::IsNearlyZero(Value))
+        return;
+    const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
+    if (Mode && Mode->GetSessionState() == ENurserySessionState::Title)
+    {
+        if (!Mode->IsKeybindsModalOpen() && Mode->GetHubView() != ENurseryHubView::Codex)
+            AddHubZoomInput(Value);
+        return;
+    }
+    if (Mode && !Mode->IsPlaying())
         return;
     DesiredArmLength = FMath::Clamp(DesiredArmLength - Value * 28.f, 175.f, 520.f);
 }
@@ -677,17 +690,18 @@ void ANurserySwimmer::AdvanceDigestion(float DeltaSeconds, bool bSprintPenalty)
     if (DeltaSeconds <= 0.f || Gut <= 0.f)
         return;
 
+    const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
+    const float DiffRec = Mode ? Mode->GetDifficultyRecoveryMult() : 1.0f;
     const float BaseRate = IsClownfish() ? NurseryRules::ClownfishDigestionPerSecond : NurseryRules::DigestionPerSecond;
-    const float Rate = BaseRate * (bSprintPenalty ? 0.5f : 1.0f);
+    const float Rate = BaseRate * DiffRec * (bSprintPenalty ? 0.5f : 1.0f);
     const float Amount = FMath::Min(Gut, DeltaSeconds * Rate);
     Gut -= Amount;
     Digested += Amount;
-    Health = FMath::Min(MaxHealth, Health + Amount * 11.f);
+    Health = FMath::Min(MaxHealth, Health + Amount * 11.f * DiffRec);
 
     CurrentScale = NurseryRules::ScaleAtNutrition(Digested, Species);
     ApplyGrowthScale();
 
-    const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
     const bool bFreeOrTimed = Mode && Mode->GetDiveMode() != ENurseryDiveMode::Nursery;
     const int32 MaxDigestionStage = bFreeOrTimed ? 4 : (IsClownfish() ? 2 : 3);
     while (Stage < MaxDigestionStage && Digested >= NurseryRules::StageNutritionThreshold(Stage + 1, Species) - KINDA_SMALL_NUMBER)
@@ -711,14 +725,23 @@ void ANurserySwimmer::PromoteToStage(int32 NewStage)
 
 void ANurserySwimmer::ApplyPredatorDamage(float Amount)
 {
-    Health = FMath::Max(0.f, Health - Amount);
+    ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
+    const float ScaledDmg = Mode
+        ? (Amount * Mode->GetDifficultyDamageMult() * Mode->GetSurvivalDangerMult())
+        : Amount;
+    Health = FMath::Max(0.f, Health - ScaledDmg);
     OuchTime = 0.48f;
+    TriggerImpactShake(1.1f);
     NurseryAudio::PlayBiteHit(GetWorld());
-    if (Health <= 0.f)
+    if (Health <= 0.f && Mode)
     {
-        if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
+        Mode->ReleaseHeldPrey(this);
+        if (Mode->GetDiveMode() == ENurseryDiveMode::Survival)
         {
-            Mode->ReleaseHeldPrey(this);
+            Mode->HandleSurvivalDeath(this);
+        }
+        else
+        {
             ResetToStart(Mode->GetStartLocationFor(Species), Species);
         }
     }
@@ -776,7 +799,7 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
     APlayerController* PC = Cast<APlayerController>(GetController());
 
-    // Always handle Pause/ESC cleanly across Playing, Paused & Keybinds modal (never while capturing a new key!).
+    // Always handle Pause/ESC cleanly across Playing, Paused, Settings modal & Hub sub-views (never while capturing a new key!).
     if (Mode && PC && Mode->GetRebindingActionIndex() == INDEX_NONE)
     {
         const FKey PauseKey = Mode->GetKeybind(ENurseryKeyAction::Pause);
@@ -785,10 +808,17 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
             if (Mode->IsKeybindsModalOpen())
             {
                 Mode->SetKeybindsModalOpen(false);
+                NurseryAudio::PlayUiClick(GetWorld());
+            }
+            else if (Mode->GetSessionState() == ENurserySessionState::Title && Mode->GetHubView() != ENurseryHubView::Home)
+            {
+                Mode->SetHubView(ENurseryHubView::Home);
+                NurseryAudio::PlayUiClick(GetWorld());
             }
             else if (Mode->GetSessionState() == ENurserySessionState::Playing || Mode->GetSessionState() == ENurserySessionState::Paused)
             {
                 Mode->TogglePauseState();
+                NurseryAudio::PlayUiClick(GetWorld());
             }
         }
     }
@@ -799,19 +829,21 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
         UpdateShowcase(DeltaSeconds, bTitle);
         if (bTitle)
         {
-            const FVector BobPos(0.0, 0.0, 4.5 * FMath::Sin(Now * 0.65));
-            const FRotator BobRot(-3.f, 4.f * FMath::Sin(Now * 0.37), 2.f * FMath::Sin(Now * 0.65));
+            const float FlareFrac = FMath::Clamp(SpeciesFlareTime / 0.68f, 0.f, 1.f);
+            const float FlareWave = FMath::Sin(FlareFrac * PI);
+            const FVector BobPos(0.0, 0.0, 4.5 * FMath::Sin(Now * 0.65) + 4.0 * FlareWave);
+            const FRotator BobRot(-3.f + 4.f * FlareWave, 4.f * FMath::Sin(Now * 0.37) + 10.f * FMath::Sin(FlareFrac * UE_TWO_PI), 2.f * FMath::Sin(Now * 0.65));
             Fish->SetRelativeLocation(BobPos);
             Fish->SetRelativeRotation(FishWorldQuat(BobRot, BaseMeshYaw));
-            Fish->SetScalarParameterValueOnMaterials(TEXT("JawOpen"), 0.f);
-            Fish->SetScalarParameterValueOnMaterials(TEXT("TurnBend"), 0.f);
-            Fish->SetScalarParameterValueOnMaterials(TEXT("SwimAmp"), 0.45f);
-            AdvanceSwimPhase(DeltaSeconds, 4.2f);
+            Fish->SetScalarParameterValueOnMaterials(TEXT("JawOpen"), FlareWave * 0.72f);
+            Fish->SetScalarParameterValueOnMaterials(TEXT("TurnBend"), 0.38f * FMath::Sin(FlareFrac * UE_TWO_PI));
+            Fish->SetScalarParameterValueOnMaterials(TEXT("SwimAmp"), 0.45f + 0.72f * FlareWave);
+            AdvanceSwimPhase(DeltaSeconds, 4.2f + 6.5f * FlareWave);
             if (bUsingSkeletalMesh && SkeletalFish)
             {
                 SkeletalFish->SetRelativeLocation(BobPos);
                 SkeletalFish->SetRelativeRotation(BobRot.Quaternion() * SkelBaseRot);
-                UpdateSkeletalAnimation(true, 0.f, false);
+                UpdateSkeletalAnimation(FlareFrac <= 0.05f, FlareWave * 0.65f, false);
             }
             UpdateUnderwaterGrade();
             return;
@@ -876,6 +908,7 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     Stamina = FMath::Clamp(Stamina + StaminaRate * DeltaSeconds, 0.f, 100.f);
     BitePunch = FMath::Max(0.f, BitePunch - DeltaSeconds * 5.f);
     OuchTime = FMath::Max(0.f, OuchTime - DeltaSeconds);
+    ImpactShakeTime = FMath::Max(0.f, ImpactShakeTime - DeltaSeconds);
     LeviathanDeflectTime = FMath::Max(0.f, LeviathanDeflectTime - DeltaSeconds);
     GrowthBannerTime = FMath::Max(0.f, GrowthBannerTime - DeltaSeconds);
     Camera->FieldOfView = 76.f - BitePunch * 3.4f + (HasCoilStrike() ? 5.5f : 0.f) + (bInWhaleSlipstream ? 3.5f : 0.f);
@@ -1120,8 +1153,249 @@ void ANurseryPreviewMode::SetKeybind(ENurseryKeyAction Action, const FKey& NewKe
     const int32 Idx = static_cast<int32>(Action);
     if (!Keybinds.IsValidIndex(Idx) || !NewKey.IsValid())
         return;
+
+    LastConflictNotice.Reset();
+    ConflictNoticeTime = 0.f;
+    for (int32 Other = 0; Other < Keybinds.Num(); ++Other)
+    {
+        if (Other != Idx && Keybinds[Other] == NewKey)
+        {
+            const FString OtherName = GetActionDisplayName(static_cast<ENurseryKeyAction>(Other), IsThai());
+            LastConflictNotice = IsThai()
+                ? FString::Printf(TEXT("! ปุ่มซ้ำกับ: %s"), *OtherName)
+                : FString::Printf(TEXT("! Duplicate key shared with: %s"), *OtherName);
+            ConflictNoticeTime = 4.0f;
+            break;
+        }
+    }
+
     Keybinds[Idx] = NewKey;
     SaveProgress();
+}
+
+bool ANurseryPreviewMode::HasKeybindConflict(ENurseryKeyAction Action) const
+{
+    const int32 Idx = static_cast<int32>(Action);
+    if (!Keybinds.IsValidIndex(Idx) || !Keybinds[Idx].IsValid())
+        return false;
+    for (int32 Other = 0; Other < Keybinds.Num(); ++Other)
+    {
+        if (Other != Idx && Keybinds[Other] == Keybinds[Idx])
+            return true;
+    }
+    return false;
+}
+
+void ANurseryPreviewMode::ApplyAudioSettings() const
+{
+    NurseryAudio::SetAudioVolumes(MasterVolume, AmbienceVolume, SfxVolume);
+}
+
+void ANurseryPreviewMode::SetMasterVolume(float V)
+{
+    MasterVolume = FMath::Clamp(V, 0.f, 1.f);
+    ApplyAudioSettings();
+    SaveProgress();
+}
+
+void ANurseryPreviewMode::SetAmbienceVolume(float V)
+{
+    AmbienceVolume = FMath::Clamp(V, 0.f, 1.f);
+    ApplyAudioSettings();
+    SaveProgress();
+}
+
+void ANurseryPreviewMode::SetSfxVolume(float V)
+{
+    SfxVolume = FMath::Clamp(V, 0.f, 1.f);
+    ApplyAudioSettings();
+    SaveProgress();
+}
+
+void ANurseryPreviewMode::SetMouseSensitivity(float V)
+{
+    MouseSensitivity = FMath::Clamp(V, 0.25f, 2.5f);
+    SaveProgress();
+}
+
+void ANurseryPreviewMode::SetInvertLookY(bool bInvert)
+{
+    bInvertLookY = bInvert;
+    SaveProgress();
+}
+
+int32 ANurseryPreviewMode::GetWindowModeIndex() const
+{
+    if (const UGameUserSettings* GUS = GEngine ? GEngine->GetGameUserSettings() : nullptr)
+    {
+        const EWindowMode::Type Mode = GUS->GetFullscreenMode();
+        if (Mode == EWindowMode::Fullscreen) return 2;
+        if (Mode == EWindowMode::WindowedFullscreen) return 1;
+    }
+    return 0;
+}
+
+void ANurseryPreviewMode::CycleWindowMode()
+{
+    if (UGameUserSettings* GUS = GEngine ? GEngine->GetGameUserSettings() : nullptr)
+    {
+        const int32 Next = (GetWindowModeIndex() + 1) % 3;
+        const EWindowMode::Type TargetMode = Next == 2 ? EWindowMode::Fullscreen
+            : (Next == 1 ? EWindowMode::WindowedFullscreen : EWindowMode::Windowed);
+        GUS->SetFullscreenMode(TargetMode);
+        GUS->ApplySettings(false);
+    }
+}
+
+void ANurseryPreviewMode::SetDifficulty(ENurseryDifficulty NewDiff)
+{
+    Difficulty = NewDiff;
+    SaveProgress();
+}
+
+float ANurseryPreviewMode::GetDifficultyDamageMult() const
+{
+    if (Difficulty == ENurseryDifficulty::Chill) return 0.65f;
+    if (Difficulty == ENurseryDifficulty::Apex)  return 1.35f;
+    return 1.0f;
+}
+
+float ANurseryPreviewMode::GetDifficultySpeedMult() const
+{
+    if (Difficulty == ENurseryDifficulty::Chill) return 0.78f;
+    if (Difficulty == ENurseryDifficulty::Apex)  return 1.18f;
+    return 1.0f;
+}
+
+float ANurseryPreviewMode::GetDifficultyRecoveryMult() const
+{
+    if (Difficulty == ENurseryDifficulty::Chill) return 1.30f;
+    if (Difficulty == ENurseryDifficulty::Apex)  return 0.85f;
+    return 1.0f;
+}
+
+float ANurseryPreviewMode::GetSurvivalDangerMult() const
+{
+    if (DiveMode != ENurseryDiveMode::Survival)
+        return 1.0f;
+    return 1.0f + FMath::Clamp(SurvivalElapsed / 240.f, 0.f, 0.65f);
+}
+
+void ANurseryPreviewMode::HandleSurvivalDeath(ANurserySwimmer* Player)
+{
+    bRoundLost = true;
+    BestSurvivalSeconds = FMath::Max(BestSurvivalSeconds, SurvivalElapsed);
+    SaveProgress();
+}
+
+void ANurseryPreviewMode::SetScreenShakeEnabled(bool bEnabled)
+{
+    bScreenShake = bEnabled;
+    SaveProgress();
+}
+
+void ANurseryPreviewMode::SetHitStopEnabled(bool bEnabled)
+{
+    bHitStop = bEnabled;
+    SaveProgress();
+}
+
+void ANurseryPreviewMode::SetGraphicsQuality(int32 Level)
+{
+    GraphicsQuality = FMath::Clamp(Level, 0, 2);
+    if (UGameUserSettings* GUS = GEngine ? GEngine->GetGameUserSettings() : nullptr)
+    {
+        GUS->SetOverallScalabilityLevel(GraphicsQuality);
+        GUS->ApplySettings(false);
+    }
+    SaveProgress();
+}
+
+void ANurseryPreviewMode::CycleGraphicsQuality()
+{
+    SetGraphicsQuality((GraphicsQuality + 1) % 3);
+}
+
+void ANurseryPreviewMode::TriggerHitStop(float DurationSeconds)
+{
+    if (!bHitStop || FParse::Param(FCommandLine::Get(), TEXT("NurserySmoke")) || !GetWorld())
+        return;
+    HitStopRemaining = FMath::Max(HitStopRemaining, FMath::Clamp(DurationSeconds, 0.02f, 0.08f));
+    UGameplayStatics::SetGlobalTimeDilation(GetWorld(), 0.14f);
+}
+
+FString ANurseryPreviewMode::GetOceanEventBannerText() const
+{
+    const bool bThai = IsThai();
+    switch (ActiveOceanEvent)
+    {
+    case EOceanEventKind::ChromisMigration:
+        return bThai ? TEXT("เหตุการณ์ทะเล: ฝูงปลา Chromis อพยพผ่านแนวปะการัง!") : TEXT("OCEAN EVENT: CHROMIS MIGRATION SURGE!");
+    case EOceanEventKind::GiantCarcass:
+        return bThai ? TEXT("เหตุการณ์ทะเล: พบซากปลายักษ์ลอยตกสู่ก้นอ่าว (ระวังนักล่า!)") : TEXT("OCEAN EVENT: GIANT REEF CARCASS DRIFTING TO SEABED!");
+    case EOceanEventKind::SharkRaid:
+        return bThai ? TEXT("เหตุการณ์ทะเล: ฉลามครีบดำบุกเข้ามาล่าในแนวปะการัง!") : TEXT("OCEAN EVENT: BLACKTIP SHARK RAID IN THE LAGOON!");
+    default:
+        return TEXT("");
+    }
+}
+
+void ANurseryPreviewMode::TriggerOceanEvent(EOceanEventKind Kind, const ANurserySwimmer* Player)
+{
+    ActiveOceanEvent = Kind;
+    OceanEventBannerTime = 8.5f;
+    const FVector RefPos = Player ? Player->GetActorLocation() : FVector(200.0, 0.0, -340.0);
+
+    if (Kind == EOceanEventKind::ChromisMigration)
+    {
+        const FVector SpawnBase = RefPos + FVector(650.0, -320.0, 40.0);
+        for (int32 i = 0; i < 8; ++i)
+        {
+            const FVector Pos = SpawnBase + FVector(FMath::FRandRange(-130.f, 130.f), FMath::FRandRange(-130.f, 130.f), FMath::FRandRange(-45.f, 45.f));
+            SpawnFish(ENurserySpecies::Chromis, Pos, RefPos + FVector(200.0, 260.0, 0.0), 77, i * 0.6f);
+        }
+        NurseryAudio::PlayNestCue(GetWorld());
+    }
+    else if (Kind == EOceanEventKind::GiantCarcass)
+    {
+        const FVector DropCenter(FMath::Clamp(RefPos.X + 420.0, -2400.0, 2400.0),
+            FMath::Clamp(RefPos.Y + 260.0, -2200.0, 2200.0), -260.0);
+        for (int32 i = 0; i < 6; ++i)
+        {
+            SpawnMorsel(DropCenter + FVector(FMath::FRandRange(-65.f, 65.f), FMath::FRandRange(-65.f, 65.f), FMath::FRandRange(-20.f, 20.f)),
+                EFoodKind::Flesh);
+        }
+        SpawnBloodPlume(DropCenter);
+        NurseryAudio::PlayRivalCue(GetWorld());
+    }
+    else if (Kind == EOceanEventKind::SharkRaid)
+    {
+        const FVector RaidPos(FMath::Clamp(RefPos.X + 980.0, -2600.0, 2800.0),
+            FMath::Clamp(RefPos.Y - 480.0, -2400.0, 2400.0), -340.0);
+        SpawnFish(ENurserySpecies::ReefShark, RaidPos, RefPos, 115, 0.8f);
+        NurseryAudio::PlayRivalCue(GetWorld());
+    }
+}
+
+void ANurseryPreviewMode::AdvanceOceanEvents(float DeltaSeconds, const ANurserySwimmer* Player)
+{
+    OceanEventBannerTime = FMath::Max(0.f, OceanEventBannerTime - DeltaSeconds);
+    if (bRoundWon || bRoundLost || !Player)
+        return;
+
+    const float IntervalMult = DiveMode == ENurseryDiveMode::Survival ? 0.65f : 1.0f;
+    OceanEventTimer -= DeltaSeconds;
+    if (OceanEventTimer <= 0.f)
+    {
+        OceanEventTimer = 175.f * IntervalMult;
+        const EOceanEventKind Cycle[3] = {
+            EOceanEventKind::ChromisMigration,
+            EOceanEventKind::GiantCarcass,
+            EOceanEventKind::SharkRaid
+        };
+        TriggerOceanEvent(Cycle[NextOceanEventCycle % 3], Player);
+        ++NextOceanEventCycle;
+    }
 }
 
 FString ANurseryPreviewMode::GetActionDisplayName(ENurseryKeyAction Action, bool bThai)
@@ -1157,6 +1431,7 @@ void ANurseryPreviewMode::ApplyCursorModeForSession()
     PC->bShowMouseCursor = bMenuMode;
     PC->bEnableClickEvents = bMenuMode;
     PC->bEnableMouseOverEvents = bMenuMode;
+    PC->CurrentMouseCursor = bMenuMode ? EMouseCursor::None : EMouseCursor::Default;
     if (bMenuMode)
     {
         FInputModeGameAndUI InputMode;
@@ -1618,6 +1893,8 @@ bool ANurseryPreviewMode::ResolvePlayerBite(ANurserySwimmer* Player, const FVect
 
     DamagePopups.Add({BestContact, Damage, 0.58f});
     SpawnBloodPlume(BestContact);
+    Player->TriggerImpactShake(Target.Health <= 0 ? 1.15f : 0.72f);
+    TriggerHitStop(Target.Health <= 0 ? 0.052f : 0.038f);
 
     if (Target.Species == ENurserySpecies::Chromis || Target.Species == ENurserySpecies::JuvenileChromis)
     {
@@ -2051,6 +2328,13 @@ void ANurseryPreviewMode::SwitchPlayerSpecies(ANurserySwimmer* Player, EPlayerSp
     ActiveSpecies = NewSpecies;
     SaveProgress();
     RestartRound(Player);
+    if (Player && SessionState == ENurserySessionState::Title)
+    {
+        Player->TriggerSpeciesShowcaseFlare();
+        NurseryAudio::PlayUiSpeciesSwap(GetWorld());
+        for (int32 i = 0; i < 8; ++i)
+            SpawnSprintBubble(Player->GetActorLocation() + FVector(FMath::FRandRange(-28.f, 28.f), FMath::FRandRange(-28.f, 28.f), FMath::FRandRange(-16.f, 12.f)));
+    }
 }
 
 void ANurseryPreviewMode::SetDiveMode(ANurserySwimmer* Player, ENurseryDiveMode NewMode)
@@ -2090,7 +2374,8 @@ void ANurseryPreviewMode::LoadProgress()
         ActiveSpecies = Save->LastSpecies == 1 ? EPlayerSpecies::Clownfish
             : (Save->LastSpecies == 2 ? EPlayerSpecies::MorayEel : EPlayerSpecies::CoralHind);
         DiveMode = Save->LastMode == 1 ? ENurseryDiveMode::FreeSwim
-            : Save->LastMode == 2 ? ENurseryDiveMode::Timed : ENurseryDiveMode::Nursery;
+            : (Save->LastMode == 2 ? ENurseryDiveMode::Timed
+            : (Save->LastMode == 3 ? ENurseryDiveMode::Survival : ENurseryDiveMode::Nursery));
         ActiveMap = Save->LastMap == 1 ? ENurseryMap::AbyssalDropOff : ENurseryMap::AndamanLagoon;
         Language = Save->LastLanguage == 1 ? ENurseryLanguage::Thai : ENurseryLanguage::English;
         for (int32 i = 0; i < Save->KeybindNames.Num() && i < Keybinds.Num(); ++i)
@@ -2099,7 +2384,22 @@ void ANurseryPreviewMode::LoadProgress()
             if (LoadedKey.IsValid())
                 Keybinds[i] = LoadedKey;
         }
+        if (Save->bSettingsInitialized)
+        {
+            MasterVolume = FMath::Clamp(Save->MasterVolume, 0.f, 1.f);
+            AmbienceVolume = FMath::Clamp(Save->AmbienceVolume, 0.f, 1.f);
+            SfxVolume = FMath::Clamp(Save->SfxVolume, 0.f, 1.f);
+            MouseSensitivity = FMath::Clamp(Save->MouseSensitivity, 0.25f, 2.5f);
+            bInvertLookY = Save->bInvertLookY;
+            BestSurvivalSeconds = FMath::Max(0.f, Save->BestSurvivalSeconds);
+            Difficulty = Save->LastDifficulty == 0 ? ENurseryDifficulty::Chill
+                : (Save->LastDifficulty == 2 ? ENurseryDifficulty::Apex : ENurseryDifficulty::Normal);
+            bScreenShake = Save->bScreenShake;
+            bHitStop = Save->bHitStop;
+            GraphicsQuality = FMath::Clamp(Save->GraphicsQuality, 0, 2);
+        }
     }
+    ApplyAudioSettings();
 }
 
 void ANurseryPreviewMode::SaveProgress()
@@ -2121,6 +2421,17 @@ void ANurseryPreviewMode::SaveProgress()
     Save->KeybindNames.Reset(Keybinds.Num());
     for (const FKey& K : Keybinds)
         Save->KeybindNames.Add(K.GetFName());
+    Save->bSettingsInitialized = true;
+    Save->MasterVolume = MasterVolume;
+    Save->AmbienceVolume = AmbienceVolume;
+    Save->SfxVolume = SfxVolume;
+    Save->MouseSensitivity = MouseSensitivity;
+    Save->bInvertLookY = bInvertLookY;
+    Save->BestSurvivalSeconds = BestSurvivalSeconds;
+    Save->LastDifficulty = static_cast<uint8>(Difficulty);
+    Save->bScreenShake = bScreenShake;
+    Save->bHitStop = bHitStop;
+    Save->GraphicsQuality = GraphicsQuality;
     UGameplayStatics::SaveGameToSlot(Save, TEXT("NurseryProfile"), 0);
 }
 
@@ -2128,9 +2439,16 @@ void ANurseryPreviewMode::StartDive(ANurserySwimmer* Player)
 {
     bShowKeybinds = false;
     RebindingActionIndex = INDEX_NONE;
+    HubView = ENurseryHubView::Home;
     SessionState = ENurserySessionState::Playing;
     RestartRound(Player);
     ApplyCursorModeForSession();
+    NurseryAudio::PlayDivePlunge(GetWorld());
+    if (Player)
+    {
+        for (int32 i = 0; i < 10; ++i)
+            SpawnSprintBubble(Player->GetActorLocation() + FVector(FMath::FRandRange(-36.f, 36.f), FMath::FRandRange(-36.f, 36.f), FMath::FRandRange(-20.f, 16.f)));
+    }
 }
 
 void ANurseryPreviewMode::TogglePauseState()
@@ -2155,8 +2473,11 @@ void ANurseryPreviewMode::ReturnToTitle(ANurserySwimmer* Player)
 {
     bShowKeybinds = false;
     RebindingActionIndex = INDEX_NONE;
+    HubView = ENurseryHubView::Home;
     SessionState = ENurserySessionState::Title;
     RestartRound(Player);
+    if (Player)
+        Player->ResetHubOrbit();
     ApplyCursorModeForSession();
 }
 
@@ -2271,7 +2592,18 @@ int32 ANurseryPreviewMode::GetTimedScore(const ANurserySwimmer* Player) const
 
 void ANurseryPreviewMode::AdvanceTimedClock(float DeltaSeconds, ANurserySwimmer* Player)
 {
-    if (DiveMode != ENurseryDiveMode::Timed || !Player || bRoundWon || bRoundLost)
+    if (!Player || bRoundWon || bRoundLost)
+        return;
+
+    if (DiveMode == ENurseryDiveMode::Survival)
+    {
+        SurvivalElapsed += DeltaSeconds;
+        if (SurvivalElapsed > BestSurvivalSeconds)
+            BestSurvivalSeconds = SurvivalElapsed;
+        return;
+    }
+
+    if (DiveMode != ENurseryDiveMode::Timed)
         return;
 
     if (Player->GetStage() >= 4)
@@ -2439,7 +2771,20 @@ FString ANurseryPreviewMode::GetObjectiveText(const ANurserySwimmer* Player) con
     if (!Player)
         return TEXT("");
     if (DiveMode == ENurseryDiveMode::FreeSwim)
-        return TEXT("Free Swim: explore, feed, and grow freely across the reef.");
+        return IsThai() ? TEXT("ว่ายอิสระ: สำรวจ ล่าเหยื่อ และเติบโตอย่างอิสระทั่วแนวปะการัง") : TEXT("Free Swim: explore, feed, and grow freely across the reef.");
+    if (DiveMode == ENurseryDiveMode::Survival)
+    {
+        if (bRoundLost)
+        {
+            const int32 Sec = FMath::FloorToInt(SurvivalElapsed);
+            return IsThai()
+                ? FString::Printf(TEXT("จบโหมดเอาตัวรอด! รอดได้ %02d:%02d  ·  กด [R] เริ่มใหม่"), Sec / 60, Sec % 60)
+                : FString::Printf(TEXT("Survival ended! Survived %02d:%02d  ·  Press [R] to retry."), Sec / 60, Sec % 60);
+        }
+        return IsThai()
+            ? TEXT("โหมดเอาตัวรอด (1 ชีวิต): ห้ามตาย! นักล่าจะดุร้ายขึ้นเรื่อยๆ ตามเวลา")
+            : TEXT("Survival (1 Life): no respawn — stay alive as reef predators escalate!");
+    }
     if (DiveMode == ENurseryDiveMode::Timed)
     {
         if (bRoundWon)
@@ -2834,6 +3179,13 @@ void ANurseryPreviewMode::PopulateCreatures()
     ForageIndex = 0;
     DenHoldTime = 0.f;
     TimedRemaining = NurseryRules::TimedRoundDurationSeconds;
+    SurvivalElapsed = 0.f;
+    ActiveOceanEvent = EOceanEventKind::None;
+    OceanEventBannerTime = 0.f;
+    OceanEventTimer = 145.f;
+    if (GetWorld())
+        UGameplayStatics::SetGlobalTimeDilation(GetWorld(), 1.0f);
+    HitStopRemaining = 0.f;
     EggTime = 0.f;
     NestExposure = 0.f;
     ForageTimer = 5.f;
@@ -2932,6 +3284,16 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
     if (RawFrameMs < 250.f)
         WorstFrameMs = FMath::Max(WorstFrameMs, RawFrameMs);
 
+    ConflictNoticeTime = FMath::Max(0.f, ConflictNoticeTime - DeltaSeconds);
+    if (HitStopRemaining > 0.f && GetWorld())
+    {
+        HitStopRemaining -= static_cast<float>(FApp::GetDeltaTime());
+        if (HitStopRemaining <= 0.f)
+        {
+            HitStopRemaining = 0.f;
+            UGameplayStatics::SetGlobalTimeDilation(GetWorld(), 1.0f);
+        }
+    }
     if (SessionState == ENurserySessionState::Paused)
         return;
 
@@ -2947,14 +3309,19 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
     AdvanceBubbleVents(Dt);
     AdvanceWhaleShark(Dt);
 
-    if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHub")))
+    if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHub"))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureLoadout")))
     {
-        if (CaptureFrameCount == 40)
+        if (CaptureFrameCount == 0 && FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureLoadout")))
+        {
+            HubView = ENurseryHubView::Loadout;
+        }
+        if (CaptureFrameCount == 55)
         {
             if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
                 PC->ConsoleCommand(TEXT("HighResShot 1280x720"));
         }
-        else if (CaptureFrameCount >= 65)
+        else if (CaptureFrameCount >= 80)
         {
             FPlatformMisc::RequestExitWithStatus(false, 0);
             return;
@@ -2988,6 +3355,7 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
     if (SessionState == ENurserySessionState::Title)
     {
         AdvanceSchool(Dt, nullptr);
+        AdvanceBloodPlumes(Dt);
         AdvanceMarineSnow(Dt, Player);
         return;
     }
@@ -3012,6 +3380,7 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
     AdvanceDen(Dt, Player);
     AdvanceBrood(Dt, Player);
     AdvanceTimedClock(Dt, Player);
+    AdvanceOceanEvents(Dt, Player);
     AdvanceMarineSnow(Dt, Player);
     UpdateBeacons(Player);
 
@@ -4334,7 +4703,107 @@ void ANurseryPreviewMode::RunSmokeTest()
         TEXT("NURSERY_AAA_POLISH (archPass=%d, archSolid=%d, playLock=%d, keybinds=%d, chromis=%d, sharkCruise=%d)"),
         bArchPassable, bArchPillarSolid, bPlayLockOk, bKeybindsOk, bNewVisualAssets, bSharkCruiserOk);
 
-    const bool bReady = bAaaPolish && bSubnauticaBiomech && bMap2Apex && bMorayLeviathan && bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
+    // 17. Verify AAA 2-Layer Chill Hub V2: Sanctuary/Loadout/Codex Views, 360 Turntable, Bokeh DOF, Audio/Sens Settings & Key Conflict Check!
+    SessionState = ENurserySessionState::Title;
+    SetHubView(ENurseryHubView::Loadout);
+    const bool bViewsOk = GetHubView() == ENurseryHubView::Loadout;
+    SetHubView(ENurseryHubView::Codex);
+    SetCodexIndex(6);
+    const bool bCodexOk = GetHubView() == ENurseryHubView::Codex && GetCodexIndex() == 6;
+    SetHubView(ENurseryHubView::Home);
+
+    TestPlayer->ResetHubOrbit();
+    TestPlayer->AddHubOrbitInput(45.f, 10.f);
+    TestPlayer->AddHubZoomInput(2.f);
+    const bool bTurntableOk = FMath::IsNearlyEqual(TestPlayer->GetHubYawOffset(), 45.f, 0.5f)
+        && TestPlayer->GetHubZoomMult() < 0.9f;
+    TestPlayer->TickActor(0.8f, LEVELTICK_All, TestPlayer->PrimaryActorTick);
+    const bool bDofOnTitle = TestPlayer->IsHubDofActive();
+    SessionState = ENurserySessionState::Playing;
+    TestPlayer->TickActor(1.0f, LEVELTICK_All, TestPlayer->PrimaryActorTick);
+    const bool bDofOffPlay = !TestPlayer->IsHubDofActive();
+    SessionState = ENurserySessionState::Title;
+
+    SetMasterVolume(0.75f);
+    SetAmbienceVolume(0.65f);
+    SetSfxVolume(0.80f);
+    SetMouseSensitivity(1.4f);
+    SetInvertLookY(true);
+    const bool bSettingsOk = FMath::IsNearlyEqual(GetMasterVolume(), 0.75f, 0.01f)
+        && FMath::IsNearlyEqual(GetMouseSensitivity(), 1.4f, 0.01f)
+        && IsInvertLookY();
+    SetMasterVolume(1.0f);
+    SetAmbienceVolume(0.85f);
+    SetSfxVolume(0.90f);
+    SetMouseSensitivity(1.0f);
+    SetInvertLookY(false);
+
+    // Verify duplicate key conflict warning triggers cleanly and clears on ResetDefaults!
+    SetKeybind(ENurseryKeyAction::Ability, EKeys::W);
+    const bool bConflictDetected = HasKeybindConflict(ENurseryKeyAction::Ability)
+        && HasKeybindConflict(ENurseryKeyAction::SwimForward)
+        && !GetLastConflictNotice().IsEmpty();
+    ResetDefaultKeybinds();
+    const bool bConflictCleared = !HasKeybindConflict(ENurseryKeyAction::Ability);
+
+    const bool bHubV2Ok = bViewsOk && bCodexOk && bTurntableOk && bDofOnTitle && bDofOffPlay
+        && bSettingsOk && bConflictDetected && bConflictCleared;
+    UE_LOG(LogTemp, Display,
+        TEXT("NURSERY_AAA_HUB_V2 (views=%d, codex=%d, turntable=%d, dofTitle=%d, dofPlayOff=%d, settings=%d, conflict=%d)"),
+        bViewsOk, bCodexOk, bTurntableOk, bDofOnTitle, bDofOffPlay, bSettingsOk, bConflictDetected && bConflictCleared);
+
+    // 18. Verify Open Launch Issues #59 (HitStop+Shake), #66 (Ocean Events), #75 (Survival), #80 (3 Difficulties), #90 (Graphics Quality)!
+    SetDifficulty(ENurseryDifficulty::Chill);
+    const bool bChillOk = GetDifficultyDamageMult() < 0.75f && GetDifficultyRecoveryMult() > 1.2f;
+    SetDifficulty(ENurseryDifficulty::Apex);
+    const bool bApexOk = GetDifficultyDamageMult() > 1.25f && GetDifficultySpeedMult() > 1.1f;
+    SetDifficulty(ENurseryDifficulty::Normal);
+    const bool bDiffOk = bChillOk && bApexOk && FMath::IsNearlyEqual(GetDifficultyDamageMult(), 1.0f);
+
+    SetScreenShakeEnabled(false);
+    TestPlayer->TriggerImpactShake(1.f);
+    const bool bShakeToggleOff = TestPlayer->GetImpactShakeTime() <= 0.f;
+    SetScreenShakeEnabled(true);
+    TestPlayer->TriggerImpactShake(1.f);
+    const bool bShakeToggleOn = TestPlayer->GetImpactShakeTime() > 0.f;
+    SetHitStopEnabled(false);
+    const bool bHitStopToggle = !IsHitStopEnabled();
+    SetHitStopEnabled(true);
+    const bool bFeedbackOk = bShakeToggleOff && bShakeToggleOn && bHitStopToggle;
+
+    // #75 Survival Mode: 1 life (no respawn -> bRoundLost=true) & tracks BestSurvivalSeconds!
+    SetDiveMode(TestPlayer, ENurseryDiveMode::Survival);
+    AdvanceTimedClock(42.f, TestPlayer);
+    TestPlayer->ApplyPredatorDamage(999.f);
+    const bool bSurvivalOk = bRoundLost && GetBestSurvivalSeconds() >= 41.f && TestPlayer->GetHealth() <= 0.f;
+    SetDiveMode(TestPlayer, ENurseryDiveMode::FreeSwim);
+
+    // #66 Dynamic Ocean Events: Migration, Giant Carcass & Shark Raid!
+    const int32 FishBeforeEv = ReefFish.Num();
+    TriggerOceanEvent(EOceanEventKind::ChromisMigration, TestPlayer);
+    const bool bMigOk = ReefFish.Num() >= FishBeforeEv + 8 && GetOceanEventBannerTime() > 0.f;
+    const int32 MorselsBeforeEv = Morsels.Num();
+    TriggerOceanEvent(EOceanEventKind::GiantCarcass, TestPlayer);
+    const bool bCarcOk = Morsels.Num() >= MorselsBeforeEv + 6;
+    const int32 FishBeforeRaid = ReefFish.Num();
+    TriggerOceanEvent(EOceanEventKind::SharkRaid, TestPlayer);
+    const bool bRaidOk = ReefFish.Num() == FishBeforeRaid + 1;
+    const bool bEventsOk = bMigOk && bCarcOk && bRaidOk;
+
+    // #90 Graphics Quality Low / Medium / High profiles!
+    SetGraphicsQuality(0);
+    const bool bLowQ = GetGraphicsQuality() == 0;
+    CycleGraphicsQuality();
+    const bool bMedQ = GetGraphicsQuality() == 1;
+    SetGraphicsQuality(2);
+    const bool bQualityOk = bLowQ && bMedQ && GetGraphicsQuality() == 2;
+
+    const bool bLaunchIssuesOk = bDiffOk && bFeedbackOk && bSurvivalOk && bEventsOk && bQualityOk;
+    UE_LOG(LogTemp, Display,
+        TEXT("NURSERY_LAUNCH_ISSUES (diff=%d, shakeHitStop=%d, survival=%d, events=%d, quality=%d)"),
+        bDiffOk, bFeedbackOk, bSurvivalOk, bEventsOk, bQualityOk);
+
+    const bool bReady = bLaunchIssuesOk && bHubV2Ok && bAaaPolish && bSubnauticaBiomech && bMap2Apex && bMorayLeviathan && bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
         && bOpenWaterMiss && bRockBlocksSight && bKilledJuvenile && bSwallowedJuvenile
         && bHit1 && bHit2 && bTear1 && bRivalAlerted && bEat1 && bTear2 && bEat2
         && bFirstMealGutOk && bGrewToStage2 && bGrewToStage3 && bSwallowedLiveChromis

@@ -74,6 +74,8 @@ public:
     void AdvanceDigestion(float DeltaSeconds, bool bSprintPenalty);
     void RegisterKill() { ++Kills; }
     void TriggerBitePunch() { BitePunch = 1.f; }
+    void TriggerImpactShake(float Strength = 1.f);
+    float GetImpactShakeTime() const { return ImpactShakeTime; }
     void ApplyPredatorDamage(float Amount);
     void ResetToStart(const FVector& StartLocation, EPlayerSpecies NewSpecies);
     void PromoteToStage(int32 NewStage);
@@ -84,6 +86,16 @@ public:
     bool TryInputSwitchSpecies();
     bool TryInputCycleMode();
     bool TryInputCycleMap();
+
+    // Interactive Hub 360 Turntable, Zoom, Bokeh DOF & Species Showcase Flare
+    void AddHubOrbitInput(float DeltaYawDeg, float DeltaPitchDeg);
+    void AddHubZoomInput(float DeltaWheel);
+    void ResetHubOrbit();
+    void TriggerSpeciesShowcaseFlare();
+    float GetHubYawOffset() const { return HubYawOffset; }
+    float GetHubZoomMult() const { return HubZoomMult; }
+    float GetShowcaseBlend() const { return ShowcaseBlend; }
+    bool IsHubDofActive() const;
 
 protected:
     virtual void BeginPlay() override;
@@ -139,6 +151,11 @@ private:
     float SkelMeshScale = 1.f;
     FQuat SkelBaseRot = FQuat::Identity;
     float ShowcaseBlend = 0.f;
+    float HubYawOffset = 0.f;
+    float HubPitchOffset = 0.f;
+    float HubZoomMult = 1.f;
+    float SpeciesFlareTime = 0.f;
+    float ShowcaseFocusDistance = 120.f;
 
     EPlayerSpecies Species = EPlayerSpecies::CoralHind;
     FVector2D SwimInput = FVector2D::ZeroVector;
@@ -178,6 +195,7 @@ private:
     float AbilityCooldownRemaining = 0.f;
     FVector AbilityDirection = FVector::ForwardVector;
     float OuchTime = 0.f;
+    float ImpactShakeTime = 0.f;
     float GrowthBannerTime = 0.f;
     double NextSwallowTime = 0.0;
 };

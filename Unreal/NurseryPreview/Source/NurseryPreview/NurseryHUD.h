@@ -41,10 +41,34 @@ private:
         float H = 0.f;
         FName Action;
         int32 Payload = 0;
+        FString KeyId;
+    };
+
+    struct FUiSlider
+    {
+        float X = 0.f;
+        float Y = 0.f;
+        float W = 0.f;
+        float H = 0.f;
+        FName SettingName;
+        float MinVal = 0.f;
+        float MaxVal = 1.f;
     };
 
     TArray<FUiButton> Buttons;
+    TArray<FUiSlider> Sliders;
+    TMap<FString, float> ButtonHoverAnim;
+    FString PrevHoveredKeyId;
+    FString ActiveHoveredKeyId;
+
     FVector2D MousePos = FVector2D(-9999.f, -9999.f);
+    FVector2D LastMousePos = FVector2D(-9999.f, -9999.f);
+    bool bHasValidMousePos = false;
+    bool bDraggingFish = false;
+    FName ActiveDragSlider;
+
+    float ColdBootTime = 0.f;
+    float AnimStatVals[4] = { 0.75f, 0.55f, 0.74f, 0.72f };
     bool bTriedLoadingTextures = false;
 
     void EnsureUITextures();
@@ -52,10 +76,24 @@ private:
     void DrawVecText(const FString& Text, float X, float Y, const FLinearColor& Color,
         int32 PixelSize, UFont* FallbackFont, bool bOutline = true);
     void DrawPill(float X, float Y, float W, float H, const FLinearColor& Fill, const FLinearColor& Border);
+    void DrawChamferPanel(float X, float Y, float W, float H, float Cut,
+        const FLinearColor& Fill, const FLinearColor& Border, float SheenAlpha = 0.08f);
     bool DrawClickButton(float X, float Y, float W, float H, const FString& Label, const FString& SubLabel,
-        FName Action, int32 Payload, bool bSelected, const FLinearColor& AccentColor, UFont* FallbackFont, int32 FontSize = 16);
+        FName Action, int32 Payload, bool bSelected, const FLinearColor& AccentColor, UFont* FallbackFont,
+        int32 FontSize = 16, float Alpha = 1.f);
+    void DrawVisualStatBar(float X, float Y, float W, const FString& Name, const FString& ValueText,
+        float TargetFrac, int32 AnimSlot, const FLinearColor& BarColor, UFont* FallbackFont, float Alpha = 1.f);
+    void DrawSettingSlider(float X, float Y, float W, const FString& Label, const FString& ValueText,
+        FName SettingName, float CurrentVal, float MinVal, float MaxVal, const FLinearColor& AccentColor, UFont* FallbackFont);
+    void DrawCustomCursor(bool bHoveringInteractive, bool bOrbiting);
+
     void ProcessMenuMouseAndRebind(APlayerController* PC, ANurserySwimmer* Player, ANurseryPreviewMode* Mode);
-    void DrawKeybindsModal(ANurseryPreviewMode* Mode, UFont* FallbackFont);
+    void DrawTitleSanctuary(const ANurserySwimmer* Player, ANurseryPreviewMode* Mode, UFont* FallbackFont, float UiAlpha);
+    void DrawLoadoutPrep(const ANurserySwimmer* Player, ANurseryPreviewMode* Mode, UFont* FallbackFont, float UiAlpha);
+    void DrawCodexModal(ANurseryPreviewMode* Mode, UFont* FallbackFont);
+    void DrawSettingsModal(ANurseryPreviewMode* Mode, UFont* FallbackFont);
+    void DrawPauseModal(ANurseryPreviewMode* Mode, UFont* FallbackFont);
+
     void DrawArcSegment(const FVector2D& Centre, float InnerR, float OuterR,
         float StartAngleDeg, float EndAngleDeg, const FLinearColor& Fill, const FLinearColor& Border);
     void DrawSegmentedBar(float X, float Y, float Width, float Height, int32 Segments,
@@ -65,7 +103,4 @@ private:
     void DrawBiteTeeth(const FVector2D& Centre, float Spread, const FLinearColor& Color, float Impact);
     void DrawRing(const FVector2D& Centre, float Radius, float Thickness, const FLinearColor& Color);
     void DrawBottomCenterCluster(const ANurserySwimmer* Player, const ANurseryPreviewMode* Mode, UFont* FallbackFont);
-
-    void DrawTitleHub(const ANurserySwimmer* Player, ANurseryPreviewMode* Mode, UFont* FallbackFont);
-    void DrawPauseModal(ANurseryPreviewMode* Mode, UFont* FallbackFont);
 };

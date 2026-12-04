@@ -80,10 +80,11 @@ bool ANurseryPreviewMode::AdvancePredatorHunt(FReefFish& Predator, float DeltaSe
 
     if (bVisible && bCanHunt)
     {
+        const float DiffSpeed = GetDifficultySpeedMult() * GetSurvivalDangerMult();
         Predator.LastSeenPlayerPosition = PlayerPos;
         Predator.PursuitMemory = 0.85f;
         Target = PlayerPos;
-        Speed = Profile.ChaseSpeedCm * (bCruiser ? 0.82f : 0.66f);
+        Speed = Profile.ChaseSpeedCm * (bCruiser ? 0.82f : 0.66f) * DiffSpeed;
         if (Predator.StrikeWindup > 0.f)
         {
             Predator.StrikeWindup = FMath::Max(0.f, Predator.StrikeWindup - DeltaSeconds);
