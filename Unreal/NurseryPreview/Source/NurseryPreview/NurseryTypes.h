@@ -35,6 +35,25 @@ enum class ENurseryLanguage : uint8
     Thai
 };
 
+enum class ENurseryKeyAction : uint8
+{
+    SwimForward,
+    SwimBackward,
+    SteerLeft,
+    SteerRight,
+    SwimUp,
+    SwimDown,
+    Sprint,
+    Bite,
+    Swallow,
+    Ability,
+    Interact,
+    Pause,
+    Help,
+    PerfFps,
+    Count
+};
+
 enum class EFoodKind : uint8
 {
     Flesh,
@@ -184,12 +203,12 @@ namespace NurseryRules
     inline const FSpeciesProfile& GetProfile(ENurserySpecies Species)
     {
         static const FSpeciesProfile Juvenile = {
-            TEXT("Juvenile chromis"), 34.f, 0.28f, 18.f, 6, 1, 1, true, 0.24f, 82.f, 220.f, 0.f, 0.f,
-            TEXT("/Game/Imported/Materials/M_NurseryChromis.M_NurseryChromis")
+            TEXT("Juvenile chromis"), 36.f, 0.28f, 18.f, 6, 1, 1, true, 0.24f, 138.f, 290.f, 0.f, 0.f,
+            nullptr
         };
         static const FSpeciesProfile Chromis = {
-            TEXT("Blue-green chromis"), 48.f, 0.40f, 24.f, 24, 3, 3, false, 0.30f, 96.f, 246.f, 0.f, 0.f,
-            TEXT("/Game/Imported/Materials/M_NurseryChromis.M_NurseryChromis")
+            TEXT("Blue-green chromis"), 52.f, 0.40f, 24.f, 24, 3, 3, false, 0.30f, 178.f, 345.f, 0.f, 0.f,
+            nullptr
         };
         static const FSpeciesProfile CoralHind = {
             TEXT("Coral hind"), 122.f, 1.02f, 30.f, 100, 9, 0, false, 0.30f, 370.f, 370.f, 700.f, 0.f,

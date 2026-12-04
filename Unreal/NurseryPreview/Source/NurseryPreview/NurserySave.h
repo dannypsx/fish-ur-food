@@ -20,4 +20,5 @@ public:
     UPROPERTY() uint8 LastMode = 0;
     UPROPERTY() uint8 LastMap = 0;
     UPROPERTY() uint8 LastLanguage = 0;
+    UPROPERTY() TArray<FName> KeybindNames;
 };

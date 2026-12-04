@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
+#include "InputCoreTypes.h"
 #include "NurserySwimmer.h"
 #include "NurseryTypes.h"
 #include "NurseryPreviewMode.generated.h"
@@ -80,6 +81,19 @@ public:
     void ToggleHelpOverlay() { bShowHelp = !bShowHelp; }
     void TogglePerfOverlay() { bShowPerf = !bShowPerf; WorstFrameMs = 0.f; }
     void RestartRound(ANurserySwimmer* Player);
+
+    // Full Rebindable Keybinds + Mouse Menu State + Clean Quit
+    FKey GetKeybind(ENurseryKeyAction Action) const;
+    FString GetKeybindLabel(ENurseryKeyAction Action) const;
+    void SetKeybind(ENurseryKeyAction Action, const FKey& NewKey);
+    void ResetDefaultKeybinds();
+    static FString GetActionDisplayName(ENurseryKeyAction Action, bool bThai);
+    bool IsKeybindsModalOpen() const { return bShowKeybinds; }
+    void SetKeybindsModalOpen(bool bOpen) { bShowKeybinds = bOpen; if (!bOpen) RebindingActionIndex = INDEX_NONE; }
+    int32 GetRebindingActionIndex() const { return RebindingActionIndex; }
+    void SetRebindingActionIndex(int32 Index) { RebindingActionIndex = Index; }
+    void ApplyCursorModeForSession();
+    void QuitToDesktop();
 
 protected:
     virtual void BeginPlay() override;
@@ -196,6 +210,11 @@ private:
     bool bRoundLost = false;
     bool bShowHelp = false;
     bool bShowPerf = false;
+    bool bShowKeybinds = false;
+    int32 RebindingActionIndex = INDEX_NONE;
+    TArray<FKey> Keybinds;
+    FVector FirstArchCenter = FVector::ZeroVector;
+    FVector FirstArchThroughDir = FVector::RightVector;
     TWeakObjectPtr<AStaticMeshActor> HideoutBeacon;
     TWeakObjectPtr<AStaticMeshActor> DenBeacon;
     TWeakObjectPtr<AStaticMeshActor> NestBeacon;

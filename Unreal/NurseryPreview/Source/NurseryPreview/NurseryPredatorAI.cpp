@@ -76,33 +76,47 @@ bool ANurseryPreviewMode::AdvancePredatorHunt(FReefFish& Predator, float DeltaSe
         return true;
     }
 
+    const bool bCruiser = Predator.Species == ENurserySpecies::ReefShark || Predator.Species == ENurserySpecies::Barracuda;
+
     if (bVisible && bCanHunt)
     {
         Predator.LastSeenPlayerPosition = PlayerPos;
         Predator.PursuitMemory = 0.85f;
         Target = PlayerPos;
-        Speed = Profile.ChaseSpeedCm * 0.66f;
+        Speed = Profile.ChaseSpeedCm * (bCruiser ? 0.82f : 0.66f);
         if (Predator.StrikeWindup > 0.f)
         {
             Predator.StrikeWindup = FMath::Max(0.f, Predator.StrikeWindup - DeltaSeconds);
-            Speed = Profile.SwimSpeedCm * 0.25f;
+            // Obligate cruisers (Sharks & Barracudas) NEVER stop dead in mid-water: they glide sleekly forward!
+            Speed = bCruiser ? (Profile.SwimSpeedCm * 0.88f) : (Profile.SwimSpeedCm * 0.25f);
             if (Predator.StrikeWindup <= 0.f)
             {
                 Predator.StrikeTime = StrikeSeconds;
-                Predator.AttackCooldown = 1.6f;
+                Predator.AttackCooldown = 1.85f;
             }
         }
-        else if (Predator.AttackCooldown <= 0.f && DistanceSq <= FMath::Square(WindupRange))
+        else if (Predator.AttackCooldown <= 0.f && DistanceSq <= FMath::Square(bCruiser ? 290.0 : WindupRange))
         {
             Predator.StrikeWindup = WindupSeconds;
             Predator.StrikeDirection = (PlayerPos - Position).GetSafeNormal();
-            Speed = Profile.SwimSpeedCm * 0.25f;
+            Speed = bCruiser ? (Profile.SwimSpeedCm * 0.88f) : (Profile.SwimSpeedCm * 0.25f);
             NurseryAudio::PlayRivalCue(GetWorld());
         }
-        else if (Predator.AttackCooldown > 0.f && DistanceSq < FMath::Square(ContactRange))
+        else if (Predator.AttackCooldown > 0.f && DistanceSq < FMath::Square(bCruiser ? 380.0 : ContactRange))
         {
-            Target = Position - (PlayerPos - Position).GetSafeNormal() * 500.0;
-            Speed = Profile.SwimSpeedCm;
+            if (bCruiser)
+            {
+                // Real shark behavior: bank cleanly out in a wide predatory circling arc instead of backing up in place!
+                const FVector Radial = (Position - PlayerPos).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+                const FVector Tangent = FVector::CrossProduct(FVector::UpVector, Radial).GetSafeNormal();
+                Target = PlayerPos + (Radial * 440.0 + Tangent * 380.0);
+                Speed = Profile.SwimSpeedCm * 1.15f;
+            }
+            else
+            {
+                Target = Position - (PlayerPos - Position).GetSafeNormal() * 500.0;
+                Speed = Profile.SwimSpeedCm;
+            }
         }
         return true;
     }
@@ -256,9 +270,10 @@ void ANurseryPreviewMode::AdvanceOpenPredator(FReefFish& Hunter, float DeltaSeco
 
     Actor->GetStaticMeshComponent()->SetScalarParameterValueOnMaterials(TEXT("JawOpen"),
         Hunter.StrikeTime > 0.f ? 1.f : (Hunter.StrikeWindup > 0.f ? 0.48f : 0.f));
-    const float TurnRate = bShark ? 3.2f : 5.2f;
-    MoveReefFish(Hunter, (Target - Position).GetSafeNormal(), Speed,
-        DeltaSeconds, TurnRate, bShark ? 32.f : 18.f, bShark ? 110.0 : 75.0, -105.0, 4.5f,
+    // Smooth natural wide turning arcs for sharks (never snapping 180 deg in place!)
+    const float TurnRate = bShark ? 2.15f : 3.6f;
+    MoveReefFish(Hunter, (Target - Position).GetSafeNormal(), FMath::Max(Speed, bShark ? 180.f : 160.f),
+        DeltaSeconds, TurnRate, bShark ? 34.f : 18.f, bShark ? 120.0 : 80.0, -110.0, 4.5f,
         Hunter.StrikeTime > 0.f ? Player : nullptr);
 }
 

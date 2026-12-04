@@ -109,8 +109,10 @@ void ANurserySwimmer::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
         return;
 
     const double Time = GetWorld()->GetTimeSeconds();
-    const FVector Focus = Fish->Bounds.Origin;
-    const float BodyLength = NurseryRules::GetProfile(IsClownfish() ? ENurserySpecies::Clownfish : ENurserySpecies::CoralHind).BodyLengthCm;
+    // Use ActorLocation so Skeletal Coral Hind (which hides static Fish mesh) stays dead-center in the Hub spotlight!
+    const FVector Focus = GetActorLocation();
+    const float BodyLength = IsMoray() ? 98.f
+        : NurseryRules::GetProfile(IsClownfish() ? ENurserySpecies::Clownfish : ENurserySpecies::CoralHind).BodyLengthCm;
     const FVector ToTitleView = GetActorRotation().RotateVector(
         FVector(0.66 + 0.055 * FMath::Sin(Time * .39), -0.77, -0.16 + 0.025 * FMath::Sin(Time * .51))).GetSafeNormal();
     const FVector FollowOffset = OutResult.Location - Focus;

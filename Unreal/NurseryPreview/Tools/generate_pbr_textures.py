@@ -189,6 +189,46 @@ def generate_fish_scales_normal(size=512):
     print("Upgraded T_FishScales_Normal.png (512x512)")
 
 
+def generate_water_wave_normal(size=1024):
+    """Generates a seamless 1024x1024 realistic ocean surface wave normal map (Gerstner swells + crisp capillary ripples)."""
+    rng = np.random.default_rng(777)
+    # Spectral ocean height synthesis via periodic 2D FFT (true Phillips/JONSWAP ocean wave spectrum!)
+    ky = np.fft.fftfreq(size) * size
+    kx = np.fft.fftfreq(size) * size
+    kxx, kyy = np.meshgrid(kx, ky)
+    k2 = kxx * kxx + kyy * kyy
+    k = np.sqrt(np.maximum(k2, 1e-6))
+
+    # Ocean spectrum: crisp directional wind swells + abundant sparkling mid/high capillary wavelets
+    wind = np.array([0.82, 0.57])
+    k_dot_w = (kxx * wind[0] + kyy * wind[1]) / k
+    dir_spread = 0.35 + 0.65 * (k_dot_w ** 2)
+    amp = np.exp(-1.0 / np.maximum(k2 * 0.045, 1e-4)) / (k ** 2.35) * np.exp(-k2 * 0.00018) * dir_spread
+    amp[0, 0] = 0.0
+
+    phase = rng.uniform(0.0, 2.0 * np.pi, (size, size))
+    spec = amp * (np.cos(phase) + 1j * np.sin(phase))
+    height = np.fft.ifft2(spec).real
+    height = (height - height.min()) / max(height.max() - height.min(), 1e-6)
+    normal_u8 = height_to_normal(height, strength=7.5)
+    Image.fromarray(normal_u8).save(OUT_DIR / "T_WaterWave_Normal.png", optimize=True)
+    print("Built ocean wave normal map T_WaterWave_Normal.png (1024x1024)")
+
+
+def generate_shark_denticles_normal(size=512):
+    """Fine velvety shark dermal denticle (placoid micro-scale) normal map for realistic matte shark skin."""
+    rng = np.random.default_rng(303)
+    yy, xx = np.meshgrid(np.linspace(0.0, 1.0, size, endpoint=False),
+                         np.linspace(0.0, 1.0, size, endpoint=False), indexing="ij")
+    # Ultra-fine aligned hydrodynamic diamond ridges + subtle organic mottling
+    ribs = np.sin(xx * 2.0 * np.pi * 64.0) * np.sin(yy * 2.0 * np.pi * 44.0) * 0.45
+    grain = box_blur_periodic(rng.normal(0.0, 1.0, (size, size)), 1.2) * 0.35
+    height = np.clip(0.5 + ribs * 0.35 + grain * 0.35, 0.0, 1.0)
+    normal_u8 = height_to_normal(height, strength=2.6)
+    Image.fromarray(normal_u8).save(OUT_DIR / "T_SharkDenticles_Normal.png", optimize=True)
+    print("Built shark denticle normal map T_SharkDenticles_Normal.png (512x512)")
+
+
 def main():
     for name, (src, n_str, r_rng) in SOURCES.items():
         if not src.is_file():
@@ -196,6 +236,8 @@ def main():
         process_material_set(name, src, n_str, r_rng)
     generate_voronoi_caustics(1024)
     generate_fish_scales_normal(512)
+    generate_water_wave_normal(1024)
+    generate_shark_denticles_normal(512)
     print("ALL SUBNAUTICA-2 PBR TEXTURES READY!")
 
 

@@ -3,6 +3,7 @@
 #include "NurseryHUD.h"
 #include "NurserySave.h"
 #include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
 
 #include "Animation/AnimSequence.h"
 #include "Camera/CameraComponent.h"
@@ -22,6 +23,7 @@
 #include "Engine/SkyLight.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerStart.h"
@@ -38,6 +40,7 @@ namespace
     constexpr TCHAR PreyTag[] = TEXT("NurseryPrey");
     constexpr TCHAR WaterPath[] = TEXT("/Game/Imported/Materials/M_NurseryWaterReef.M_NurseryWaterReef");
     constexpr TCHAR ClownfishPath[] = TEXT("/Game/Imported/Fish/amphiprion_ocellaris.amphiprion_ocellaris");
+    constexpr TCHAR ChromisMeshPath[] = TEXT("/Game/Imported/Fish/chromis_reef.chromis_reef");
     constexpr TCHAR CoralHindPath[] = TEXT("/Game/Imported/Fish/cephalopholis_miniata.cephalopholis_miniata");
     constexpr TCHAR MorayMeshPath[] = TEXT("/Game/Imported/Fish/moray_eel.moray_eel");
     constexpr TCHAR WhaleSharkMeshPath[] = TEXT("/Game/Imported/Fish/whale_shark.whale_shark");
@@ -172,7 +175,7 @@ namespace
         Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
         AStaticMeshActor* Actor = World->SpawnActor<AStaticMeshActor>(Location, Rotation, Spawn);
         UStaticMeshComponent* Component = Actor->GetStaticMeshComponent();
-        Component->SetMobility(EComponentMobility::Movable);
+        Component->SetMobility(bSolid ? EComponentMobility::Static : EComponentMobility::Movable);
         Component->SetStaticMesh(Mesh);
         Actor->SetActorScale3D(Scale);
         Component->SetCollisionProfileName(bSolid ? TEXT("BlockAll") : TEXT("NoCollision"));
@@ -356,7 +359,6 @@ void ANurserySwimmer::ApplySpeciesAppearance()
             SkeletalFish->SetSkeletalMesh(SkelMesh);
             const FVector BoundsSize = SkelMesh->GetImportedBounds().BoxExtent * 2.0;
             const double LongestHoriz = FMath::Max(BoundsSize.X, BoundsSize.Y);
-            SkelMeshScale = LongestHoriz > 0.001 ? static_cast<float>(Profile.BodyLengthCm / LongestHoriz) : 1.f;
             SkelBaseRot = ComputeSkeletalBaseRotation(SkelMesh);
             SkeletalFish->SetRelativeRotation(SkelBaseRot);
 
@@ -366,7 +368,29 @@ void ANurserySwimmer::ApplySpeciesAppearance()
             AnimTurnL = LoadObject<UAnimSequence>(nullptr, CoralHindAnimTurnLPath);
             AnimTurnR = LoadObject<UAnimSequence>(nullptr, CoralHindAnimTurnRPath);
             AnimBite = LoadObject<UAnimSequence>(nullptr, CoralHindAnimBitePath);
+
+            // Compensate for Blender->FBX meter-vs-cm root bone animation scale (RefPose 100x vs AnimTrack 1x)!
+            const FReferenceSkeleton& RefSkel = SkelMesh->GetRefSkeleton();
+            const int32 HeadIdx = RefSkel.FindBoneIndex(TEXT("Head"));
+            const int32 TailIdx = RefSkel.FindBoneIndex(TEXT("Tail_03"));
+            const double RefBoneDist = (HeadIdx != INDEX_NONE && TailIdx != INDEX_NONE)
+                ? FVector::Dist(GetRefBoneComponentPos(RefSkel, HeadIdx), GetRefBoneComponentPos(RefSkel, TailIdx))
+                : 0.0;
+            SkeletalFish->SetRelativeScale3D(FVector(1.f));
             UpdateSkeletalAnimation(true, 0.f, false);
+            SkeletalFish->TickAnimation(0.05f, false);
+            SkeletalFish->RefreshBoneTransforms();
+            double AnimScaleRatio = 1.0;
+            if (HeadIdx != INDEX_NONE && TailIdx != INDEX_NONE && RefBoneDist > 0.01)
+            {
+                const FVector AnimHead = SkeletalFish->GetBoneTransform(HeadIdx, FTransform::Identity).GetLocation();
+                const FVector AnimTail = SkeletalFish->GetBoneTransform(TailIdx, FTransform::Identity).GetLocation();
+                const double AnimBoneDist = FVector::Dist(AnimHead, AnimTail);
+                if (AnimBoneDist > 1e-4)
+                    AnimScaleRatio = FMath::Clamp(RefBoneDist / AnimBoneDist, 0.01, 1000.0);
+            }
+            SkelMeshScale = static_cast<float>((LongestHoriz > 0.001 ? (Profile.BodyLengthCm / LongestHoriz) : 1.f) * AnimScaleRatio);
+            SkeletalFish->SetRelativeScale3D(FVector(SkelMeshScale));
         }
     }
     SkeletalFish->SetVisibility(bUsingSkeletalMesh);
@@ -442,33 +466,36 @@ void ANurserySwimmer::AdvanceSwimPhase(float DeltaSeconds, float Rate)
 void ANurserySwimmer::SetupPlayerInputComponent(UInputComponent* Input)
 {
     Super::SetupPlayerInputComponent(Input);
-    Input->BindAxis(TEXT("Swim"), this, &ANurserySwimmer::Swim);
-    Input->BindAxis(TEXT("Strafe"), this, &ANurserySwimmer::Strafe);
+    // Camera mouse & gamepad look axes remain bound; all gameplay keys & mouse clicks are driven
+    // dynamically through the customizable Keybinds table & Mouse-First Hub/Pause UI!
     Input->BindAxis(TEXT("Turn"), this, &ANurserySwimmer::Turn);
     Input->BindAxis(TEXT("LookUp"), this, &ANurserySwimmer::LookUp);
     Input->BindAxis(TEXT("ZoomCamera"), this, &ANurserySwimmer::ZoomCamera);
-    Input->BindAction(TEXT("Bite"), IE_Pressed, this, &ANurserySwimmer::Bite);
-    Input->BindAction(TEXT("Bite"), IE_Released, this, &ANurserySwimmer::ReleaseBite);
-    Input->BindAction(TEXT("Swallow"), IE_Pressed, this, &ANurserySwimmer::Swallow);
-    Input->BindAction(TEXT("Sprint"), IE_Pressed, this, &ANurserySwimmer::StartSprint);
-    Input->BindAction(TEXT("Sprint"), IE_Released, this, &ANurserySwimmer::StopSprint);
-    Input->BindAction(TEXT("TendNest"), IE_Pressed, this, &ANurserySwimmer::TendNest);
-    Input->BindKey(EKeys::Tab, IE_Pressed, this, &ANurserySwimmer::SwitchSpecies);
-    Input->BindKey(EKeys::E, IE_Pressed, this, &ANurserySwimmer::UseSpeciesAbility);
+    Input->BindAxis(TEXT("Swim"), this, &ANurserySwimmer::Swim);
+    Input->BindAxis(TEXT("Strafe"), this, &ANurserySwimmer::Strafe);
+    Input->BindKey(EKeys::Gamepad_RightTrigger, IE_Pressed, this, &ANurserySwimmer::Bite);
+    Input->BindKey(EKeys::Gamepad_RightTrigger, IE_Released, this, &ANurserySwimmer::ReleaseBite);
+    Input->BindKey(EKeys::Gamepad_LeftTrigger, IE_Pressed, this, &ANurserySwimmer::Swallow);
+    Input->BindKey(EKeys::Gamepad_LeftShoulder, IE_Pressed, this, &ANurserySwimmer::StartSprint);
+    Input->BindKey(EKeys::Gamepad_LeftShoulder, IE_Released, this, &ANurserySwimmer::StopSprint);
+    Input->BindKey(EKeys::Gamepad_FaceButton_Left, IE_Pressed, this, &ANurserySwimmer::TendNest);
     Input->BindKey(EKeys::Gamepad_FaceButton_Top, IE_Pressed, this, &ANurserySwimmer::HandleGamepadTop);
-    Input->BindAction(TEXT("CycleMode"), IE_Pressed, this, &ANurserySwimmer::CycleMode);
-    Input->BindKey(EKeys::G, IE_Pressed, this, &ANurserySwimmer::CycleMap);
-    Input->BindKey(EKeys::L, IE_Pressed, this, &ANurserySwimmer::ToggleLanguage);
-    Input->BindAction(TEXT("ToggleHelp"), IE_Pressed, this, &ANurserySwimmer::ToggleHelp);
-    Input->BindAction(TEXT("TogglePerf"), IE_Pressed, this, &ANurserySwimmer::TogglePerf);
-    Input->BindAction(TEXT("ConfirmDive"), IE_Pressed, this, &ANurserySwimmer::ConfirmDive);
-    Input->BindAction(TEXT("TogglePause"), IE_Pressed, this, &ANurserySwimmer::TogglePause);
-    Input->BindAction(TEXT("BackToTitle"), IE_Pressed, this, &ANurserySwimmer::BackToTitle);
-    Input->BindAction(TEXT("Restart"), IE_Pressed, this, &ANurserySwimmer::RequestRestart);
+    Input->BindKey(EKeys::Gamepad_Special_Right, IE_Pressed, this, &ANurserySwimmer::TogglePause);
 }
 
-void ANurserySwimmer::Swim(float Value) { SwimInput.X = Value; }
-void ANurserySwimmer::Strafe(float Value) { SwimInput.Y = Value; }
+void ANurserySwimmer::Swim(float Value)
+{
+    // Only accept gamepad stick here; keyboard SwimForward/SwimBackward are read from custom Keybinds in Tick!
+    if (const APlayerController* PC = Cast<APlayerController>(GetController()))
+        if (PC->IsInputKeyDown(EKeys::Gamepad_LeftY))
+            SwimInput.X = Value;
+}
+void ANurserySwimmer::Strafe(float Value)
+{
+    if (const APlayerController* PC = Cast<APlayerController>(GetController()))
+        if (PC->IsInputKeyDown(EKeys::Gamepad_LeftX))
+            SwimInput.Y = Value;
+}
 void ANurserySwimmer::Turn(float Value)
 {
     if (const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()); Mode && !Mode->IsPlaying())
@@ -485,6 +512,8 @@ void ANurserySwimmer::LookUp(float Value)
 }
 void ANurserySwimmer::ZoomCamera(float Value)
 {
+    if (const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()); Mode && !Mode->IsPlaying())
+        return;
     if (FMath::IsNearlyZero(Value))
         return;
     DesiredArmLength = FMath::Clamp(DesiredArmLength - Value * 28.f, 175.f, 520.f);
@@ -493,16 +522,8 @@ void ANurserySwimmer::StartSprint() { bSprinting = true; }
 void ANurserySwimmer::StopSprint() { bSprinting = false; }
 void ANurserySwimmer::Bite()
 {
-    if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
-    {
-        if (Mode->GetSessionState() == ENurserySessionState::Title)
-        {
-            Mode->StartDive(this);
-            return;
-        }
-        if (!Mode->IsPlaying())
-            return;
-    }
+    if (const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()); !Mode || !Mode->IsPlaying())
+        return;
     bHoldingBite = true;
     ExecuteBite();
 }
@@ -514,7 +535,7 @@ void ANurserySwimmer::ReleaseBite()
 }
 void ANurserySwimmer::Swallow()
 {
-    if (const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()); Mode && !Mode->IsPlaying())
+    if (const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()); !Mode || !Mode->IsPlaying())
         return;
     ExecuteSwallow();
 }
@@ -526,41 +547,52 @@ void ANurserySwimmer::TendNest()
             Mode->TryTendNest(this);
 }
 
-void ANurserySwimmer::SwitchSpecies()
+bool ANurserySwimmer::TryInputSwitchSpecies()
 {
-    if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
-    {
-        const EPlayerSpecies Next = Species == EPlayerSpecies::CoralHind ? EPlayerSpecies::Clownfish
-            : (Species == EPlayerSpecies::Clownfish ? EPlayerSpecies::MorayEel : EPlayerSpecies::CoralHind);
-        Mode->SwitchPlayerSpecies(this, Next);
-    }
+    // STRICT GAMEPLAY LOCK: Cannot change species while swimming or paused — ONLY on the Main Hub!
+    ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
+    if (!Mode || Mode->GetSessionState() != ENurserySessionState::Title)
+        return false;
+    const EPlayerSpecies Next = Species == EPlayerSpecies::CoralHind ? EPlayerSpecies::Clownfish
+        : (Species == EPlayerSpecies::Clownfish ? EPlayerSpecies::MorayEel : EPlayerSpecies::CoralHind);
+    Mode->SwitchPlayerSpecies(this, Next);
+    return true;
 }
 
-void ANurserySwimmer::CycleMode()
+bool ANurserySwimmer::TryInputCycleMode()
 {
-    if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
-    {
-        const ENurseryDiveMode Current = Mode->GetDiveMode();
-        const ENurseryDiveMode Next = Current == ENurseryDiveMode::Nursery ? ENurseryDiveMode::FreeSwim
-            : Current == ENurseryDiveMode::FreeSwim ? ENurseryDiveMode::Timed : ENurseryDiveMode::Nursery;
-        Mode->SetDiveMode(this, Next);
-    }
+    // STRICT GAMEPLAY LOCK: Cannot change game mode while swimming or paused — ONLY on the Main Hub!
+    ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
+    if (!Mode || Mode->GetSessionState() != ENurserySessionState::Title)
+        return false;
+    const ENurseryDiveMode Current = Mode->GetDiveMode();
+    const ENurseryDiveMode Next = Current == ENurseryDiveMode::Nursery ? ENurseryDiveMode::FreeSwim
+        : Current == ENurseryDiveMode::FreeSwim ? ENurseryDiveMode::Timed : ENurseryDiveMode::Nursery;
+    Mode->SetDiveMode(this, Next);
+    return true;
 }
 
-void ANurserySwimmer::CycleMap()
+bool ANurserySwimmer::TryInputCycleMap()
 {
-    if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
-    {
-        const ENurseryMap Next = Mode->GetActiveMap() == ENurseryMap::AndamanLagoon
-            ? ENurseryMap::AbyssalDropOff : ENurseryMap::AndamanLagoon;
-        Mode->SetActiveMap(this, Next);
-    }
+    // STRICT GAMEPLAY LOCK: Cannot change map while swimming or paused — ONLY on the Main Hub!
+    ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
+    if (!Mode || Mode->GetSessionState() != ENurserySessionState::Title)
+        return false;
+    const ENurseryMap Next = Mode->GetActiveMap() == ENurseryMap::AndamanLagoon
+        ? ENurseryMap::AbyssalDropOff : ENurseryMap::AndamanLagoon;
+    Mode->SetActiveMap(this, Next);
+    return true;
 }
+
+void ANurserySwimmer::SwitchSpecies() { TryInputSwitchSpecies(); }
+void ANurserySwimmer::CycleMode() { TryInputCycleMode(); }
+void ANurserySwimmer::CycleMap() { TryInputCycleMap(); }
 
 void ANurserySwimmer::ToggleLanguage()
 {
     if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
-        Mode->ToggleLanguage();
+        if (Mode->GetSessionState() != ENurserySessionState::Playing)
+            Mode->ToggleLanguage();
 }
 
 void ANurserySwimmer::ToggleHelp()
@@ -577,11 +609,12 @@ void ANurserySwimmer::TogglePerf()
 
 void ANurserySwimmer::ConfirmDive()
 {
+    // Hub & Pause are mouse-click driven; ConfirmDive remains available for gamepad start.
     if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
     {
-        if (Mode->GetSessionState() == ENurserySessionState::Title)
+        if (Mode->GetSessionState() == ENurserySessionState::Title && !Mode->IsKeybindsModalOpen())
             Mode->StartDive(this);
-        else if (Mode->GetSessionState() == ENurserySessionState::Paused)
+        else if (Mode->GetSessionState() == ENurserySessionState::Paused && !Mode->IsKeybindsModalOpen())
             Mode->TogglePauseState();
     }
 }
@@ -589,20 +622,30 @@ void ANurserySwimmer::ConfirmDive()
 void ANurserySwimmer::TogglePause()
 {
     if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
+    {
+        if (Mode->GetRebindingActionIndex() != INDEX_NONE)
+            return;
+        if (Mode->IsKeybindsModalOpen())
+        {
+            Mode->SetKeybindsModalOpen(false);
+            return;
+        }
         Mode->TogglePauseState();
+    }
 }
 
 void ANurserySwimmer::BackToTitle()
 {
     if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
-        if (Mode->GetSessionState() != ENurserySessionState::Title)
+        if (Mode->GetSessionState() == ENurserySessionState::Paused)
             Mode->ReturnToTitle(this);
 }
 
 void ANurserySwimmer::RequestRestart()
 {
     if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
-        Mode->RestartRound(this);
+        if (Mode->GetSessionState() == ENurserySessionState::Paused || Mode->IsRoundWon() || Mode->IsRoundLost())
+            Mode->RestartRound(this);
 }
 
 FVector ANurserySwimmer::GetAimDirection() const
@@ -730,7 +773,27 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
     const double Now = GetWorld()->GetTimeSeconds();
-    if (const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
+    ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
+    APlayerController* PC = Cast<APlayerController>(GetController());
+
+    // Always handle Pause/ESC cleanly across Playing, Paused & Keybinds modal (never while capturing a new key!).
+    if (Mode && PC && Mode->GetRebindingActionIndex() == INDEX_NONE)
+    {
+        const FKey PauseKey = Mode->GetKeybind(ENurseryKeyAction::Pause);
+        if (PC->WasInputKeyJustPressed(PauseKey) || (PauseKey != EKeys::Escape && PC->WasInputKeyJustPressed(EKeys::Escape)))
+        {
+            if (Mode->IsKeybindsModalOpen())
+            {
+                Mode->SetKeybindsModalOpen(false);
+            }
+            else if (Mode->GetSessionState() == ENurserySessionState::Playing || Mode->GetSessionState() == ENurserySessionState::Paused)
+            {
+                Mode->TogglePauseState();
+            }
+        }
+    }
+
+    if (Mode)
     {
         const bool bTitle = Mode->GetSessionState() == ENurserySessionState::Title;
         UpdateShowcase(DeltaSeconds, bTitle);
@@ -755,6 +818,43 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
         }
         if (Mode->GetSessionState() == ENurserySessionState::Paused)
             return;
+
+        // Poll ALL user-customizable gameplay keybinds live during active dive!
+        if (PC)
+        {
+            const float FwdKey = (PC->IsInputKeyDown(Mode->GetKeybind(ENurseryKeyAction::SwimForward)) ? 1.f : 0.f)
+                - (PC->IsInputKeyDown(Mode->GetKeybind(ENurseryKeyAction::SwimBackward)) ? 0.55f : 0.f);
+            const float SteerKey = (PC->IsInputKeyDown(Mode->GetKeybind(ENurseryKeyAction::SteerRight)) ? 1.f : 0.f)
+                - (PC->IsInputKeyDown(Mode->GetKeybind(ENurseryKeyAction::SteerLeft)) ? 1.f : 0.f);
+            VerticalInput = (PC->IsInputKeyDown(Mode->GetKeybind(ENurseryKeyAction::SwimUp)) ? 1.f : 0.f)
+                - (PC->IsInputKeyDown(Mode->GetKeybind(ENurseryKeyAction::SwimDown)) ? 1.f : 0.f);
+            if (!PC->IsInputKeyDown(EKeys::Gamepad_LeftY))
+                SwimInput.X = FwdKey;
+            if (!PC->IsInputKeyDown(EKeys::Gamepad_LeftX))
+                SwimInput.Y = SteerKey;
+
+            bSprinting = PC->IsInputKeyDown(Mode->GetKeybind(ENurseryKeyAction::Sprint))
+                || PC->IsInputKeyDown(EKeys::Gamepad_LeftShoulder);
+
+            const FKey BiteKey = Mode->GetKeybind(ENurseryKeyAction::Bite);
+            if (PC->WasInputKeyJustPressed(BiteKey))
+                Bite();
+            else if (PC->WasInputKeyJustReleased(BiteKey))
+                ReleaseBite();
+
+            if (PC->WasInputKeyJustPressed(Mode->GetKeybind(ENurseryKeyAction::Swallow)))
+                Swallow();
+            if (PC->WasInputKeyJustPressed(Mode->GetKeybind(ENurseryKeyAction::Ability)))
+                UseSpeciesAbility();
+            if (PC->WasInputKeyJustPressed(Mode->GetKeybind(ENurseryKeyAction::Interact)))
+                TendNest();
+            if (PC->WasInputKeyJustPressed(Mode->GetKeybind(ENurseryKeyAction::Help)))
+                ToggleHelp();
+            if (PC->WasInputKeyJustPressed(Mode->GetKeybind(ENurseryKeyAction::PerfFps)))
+                TogglePerf();
+            if ((Mode->IsRoundWon() || Mode->IsRoundLost()) && PC->WasInputKeyJustPressed(EKeys::R))
+                Mode->RestartRound(this);
+        }
     }
     constexpr float SprintDrainPerSecond = 20.f;
     constexpr float StaminaRecoveryPerSecond = 25.f;
@@ -795,14 +895,11 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
 
         if (!bBiteResolved && BiteElapsed >= Windup && PrevTime <= ContactEnd)
         {
-            if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
+            if (Mode && Mode->ResolvePlayerBite(this, GetMouthLocation(), GetAimDirection()))
             {
-                if (Mode->ResolvePlayerBite(this, GetMouthLocation(), GetAimDirection()))
-                {
-                    bBiteResolved = true;
-                    TriggerBitePunch();
-                    NurseryAudio::PlayBiteHit(GetWorld());
-                }
+                bBiteResolved = true;
+                TriggerBitePunch();
+                NurseryAudio::PlayBiteHit(GetWorld());
             }
         }
         if (!bBiteResolved && BiteElapsed >= ContactEnd)
@@ -863,7 +960,8 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
         ? (1.0f + (IsClownfish() ? 0.13f : 0.09f) * FMath::Sin(SwimPhase * 2.0f))
         : 1.0f;
     const FVector AbilityMove = AdvanceAbility(DeltaSeconds);
-    const FVector Velocity = SwimForward * (SwimPace * KickPulse + LungeSpeed);
+    const FVector VerticalMove(0.0, 0.0, VerticalInput * (bActiveSprint ? 260.f : 185.f));
+    const FVector Velocity = SwimForward * (SwimPace * KickPulse + LungeSpeed) + VerticalMove;
 
     FVector Move = Velocity * DeltaSeconds + AbilityMove;
     const FVector Position = GetActorLocation();
@@ -976,6 +1074,109 @@ ANurseryPreviewMode::ANurseryPreviewMode()
     DefaultPawnClass = ANurserySwimmer::StaticClass();
     HUDClass = ANurseryHUD::StaticClass();
     PrimaryActorTick.bCanEverTick = true;
+    ResetDefaultKeybinds();
+}
+
+void ANurseryPreviewMode::ResetDefaultKeybinds()
+{
+    Keybinds.SetNum(static_cast<int32>(ENurseryKeyAction::Count));
+    Keybinds[static_cast<int32>(ENurseryKeyAction::SwimForward)]  = EKeys::W;
+    Keybinds[static_cast<int32>(ENurseryKeyAction::SwimBackward)] = EKeys::S;
+    Keybinds[static_cast<int32>(ENurseryKeyAction::SteerLeft)]    = EKeys::A;
+    Keybinds[static_cast<int32>(ENurseryKeyAction::SteerRight)]   = EKeys::D;
+    Keybinds[static_cast<int32>(ENurseryKeyAction::SwimUp)]       = EKeys::SpaceBar;
+    Keybinds[static_cast<int32>(ENurseryKeyAction::SwimDown)]     = EKeys::C;
+    Keybinds[static_cast<int32>(ENurseryKeyAction::Sprint)]       = EKeys::LeftShift;
+    Keybinds[static_cast<int32>(ENurseryKeyAction::Bite)]         = EKeys::LeftMouseButton;
+    Keybinds[static_cast<int32>(ENurseryKeyAction::Swallow)]      = EKeys::RightMouseButton;
+    Keybinds[static_cast<int32>(ENurseryKeyAction::Ability)]      = EKeys::E;
+    Keybinds[static_cast<int32>(ENurseryKeyAction::Interact)]     = EKeys::F;
+    Keybinds[static_cast<int32>(ENurseryKeyAction::Pause)]        = EKeys::Escape;
+    Keybinds[static_cast<int32>(ENurseryKeyAction::Help)]         = EKeys::H;
+    Keybinds[static_cast<int32>(ENurseryKeyAction::PerfFps)]      = EKeys::F3;
+}
+
+FKey ANurseryPreviewMode::GetKeybind(ENurseryKeyAction Action) const
+{
+    const int32 Idx = static_cast<int32>(Action);
+    return Keybinds.IsValidIndex(Idx) ? Keybinds[Idx] : EKeys::Invalid;
+}
+
+FString ANurseryPreviewMode::GetKeybindLabel(ENurseryKeyAction Action) const
+{
+    const FKey K = GetKeybind(Action);
+    if (K == EKeys::LeftMouseButton)  return TEXT("LMB");
+    if (K == EKeys::RightMouseButton) return TEXT("RMB");
+    if (K == EKeys::MiddleMouseButton) return TEXT("MMB");
+    if (K == EKeys::LeftShift)        return TEXT("SHIFT");
+    if (K == EKeys::LeftControl)      return TEXT("CTRL");
+    if (K == EKeys::SpaceBar)         return TEXT("SPACE");
+    if (K == EKeys::Escape)           return TEXT("ESC");
+    return K.IsValid() ? K.GetDisplayName().ToString().ToUpper() : TEXT("---");
+}
+
+void ANurseryPreviewMode::SetKeybind(ENurseryKeyAction Action, const FKey& NewKey)
+{
+    const int32 Idx = static_cast<int32>(Action);
+    if (!Keybinds.IsValidIndex(Idx) || !NewKey.IsValid())
+        return;
+    Keybinds[Idx] = NewKey;
+    SaveProgress();
+}
+
+FString ANurseryPreviewMode::GetActionDisplayName(ENurseryKeyAction Action, bool bThai)
+{
+    switch (Action)
+    {
+    case ENurseryKeyAction::SwimForward:  return bThai ? TEXT("ว่ายไปข้างหน้า") : TEXT("Swim Forward");
+    case ENurseryKeyAction::SwimBackward: return bThai ? TEXT("ว่ายถอยหลัง / ชะลอ") : TEXT("Swim Back / Brake");
+    case ENurseryKeyAction::SteerLeft:    return bThai ? TEXT("เลี้ยวซ้าย") : TEXT("Steer Left");
+    case ENurseryKeyAction::SteerRight:   return bThai ? TEXT("เลี้ยวขวา") : TEXT("Steer Right");
+    case ENurseryKeyAction::SwimUp:       return bThai ? TEXT("ว่ายขึ้นสู่ผิวน้ำ") : TEXT("Swim Up / Ascend");
+    case ENurseryKeyAction::SwimDown:     return bThai ? TEXT("ดำดิ่งลงลึก") : TEXT("Swim Down / Dive");
+    case ENurseryKeyAction::Sprint:       return bThai ? TEXT("เร่งความเร็ว / พุ่ง") : TEXT("Sprint / Burst");
+    case ENurseryKeyAction::Bite:         return bThai ? TEXT("กัด / คาบเหยื่อ") : TEXT("Bite / Grab Prey");
+    case ENurseryKeyAction::Swallow:      return bThai ? TEXT("กลืน / กินอาหาร") : TEXT("Swallow / Eat");
+    case ENurseryKeyAction::Ability:      return bThai ? TEXT("ใช้สกิลประจำสายพันธุ์") : TEXT("Species Ability");
+    case ENurseryKeyAction::Interact:     return bThai ? TEXT("วางไข่ / ป้อนลูกปลา") : TEXT("Tend Nest / Interact");
+    case ENurseryKeyAction::Pause:        return bThai ? TEXT("พักเกม / เมนู") : TEXT("Pause / Menu");
+    case ENurseryKeyAction::Help:         return bThai ? TEXT("แสดงคู่มือปุ่ม") : TEXT("Toggle Controls HUD");
+    case ENurseryKeyAction::PerfFps:      return bThai ? TEXT("แสดง FPS") : TEXT("Toggle FPS Counter");
+    default:                              return TEXT("");
+    }
+}
+
+void ANurseryPreviewMode::ApplyCursorModeForSession()
+{
+    if (!GetWorld())
+        return;
+    APlayerController* PC = GetWorld()->GetFirstPlayerController();
+    if (!PC)
+        return;
+    const bool bMenuMode = SessionState != ENurserySessionState::Playing;
+    PC->bShowMouseCursor = bMenuMode;
+    PC->bEnableClickEvents = bMenuMode;
+    PC->bEnableMouseOverEvents = bMenuMode;
+    if (bMenuMode)
+    {
+        FInputModeGameAndUI InputMode;
+        InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+        InputMode.SetHideCursorDuringCapture(false);
+        PC->SetInputMode(InputMode);
+    }
+    else
+    {
+        FInputModeGameOnly InputMode;
+        PC->SetInputMode(InputMode);
+    }
+}
+
+void ANurseryPreviewMode::QuitToDesktop()
+{
+    if (APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr)
+        UKismetSystemLibrary::QuitGame(GetWorld(), PC, EQuitPreference::Quit, false);
+    else
+        FPlatformMisc::RequestExit(false);
 }
 
 FVector ANurseryPreviewMode::GetHuntStartLocation() const
@@ -1016,11 +1217,13 @@ int32 ANurseryPreviewMode::SpawnFish(ENurserySpecies Species, const FVector& Loc
     const bool bMoray = Species == ENurserySpecies::Moray;
     const bool bBarracuda = Species == ENurserySpecies::Barracuda;
     const bool bShark = Species == ENurserySpecies::ReefShark;
+    const bool bChromis = Species == ENurserySpecies::Chromis || Species == ENurserySpecies::JuvenileChromis;
     const bool bUseCoralHindMesh = Species == ENurserySpecies::CoralHind || Species == ENurserySpecies::RivalPredator;
     UStaticMesh* Mesh = bMoray ? LoadObject<UStaticMesh>(nullptr, MorayMeshPath)
         : (bBarracuda ? LoadObject<UStaticMesh>(nullptr, BarracudaMeshPath)
         : (bShark ? LoadObject<UStaticMesh>(nullptr, ReefSharkMeshPath)
-        : (bUseCoralHindMesh ? LoadObject<UStaticMesh>(nullptr, CoralHindPath) : nullptr)));
+        : (bChromis ? LoadObject<UStaticMesh>(nullptr, ChromisMeshPath)
+        : (bUseCoralHindMesh ? LoadObject<UStaticMesh>(nullptr, CoralHindPath) : nullptr))));
     if (!Mesh)
         Mesh = FindMesh(ClownfishPath, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
     const float MeshScale = static_cast<float>(ScaleToLength(Mesh, Profile.BodyLengthCm));
@@ -1890,6 +2093,12 @@ void ANurseryPreviewMode::LoadProgress()
             : Save->LastMode == 2 ? ENurseryDiveMode::Timed : ENurseryDiveMode::Nursery;
         ActiveMap = Save->LastMap == 1 ? ENurseryMap::AbyssalDropOff : ENurseryMap::AndamanLagoon;
         Language = Save->LastLanguage == 1 ? ENurseryLanguage::Thai : ENurseryLanguage::English;
+        for (int32 i = 0; i < Save->KeybindNames.Num() && i < Keybinds.Num(); ++i)
+        {
+            const FKey LoadedKey(Save->KeybindNames[i]);
+            if (LoadedKey.IsValid())
+                Keybinds[i] = LoadedKey;
+        }
     }
 }
 
@@ -1909,27 +2118,46 @@ void ANurseryPreviewMode::SaveProgress()
     Save->LastMode = static_cast<uint8>(DiveMode);
     Save->LastMap = static_cast<uint8>(ActiveMap);
     Save->LastLanguage = static_cast<uint8>(Language);
+    Save->KeybindNames.Reset(Keybinds.Num());
+    for (const FKey& K : Keybinds)
+        Save->KeybindNames.Add(K.GetFName());
     UGameplayStatics::SaveGameToSlot(Save, TEXT("NurseryProfile"), 0);
 }
 
 void ANurseryPreviewMode::StartDive(ANurserySwimmer* Player)
 {
+    bShowKeybinds = false;
+    RebindingActionIndex = INDEX_NONE;
     SessionState = ENurserySessionState::Playing;
     RestartRound(Player);
+    ApplyCursorModeForSession();
 }
 
 void ANurseryPreviewMode::TogglePauseState()
 {
     if (SessionState == ENurserySessionState::Playing)
+    {
         SessionState = ENurserySessionState::Paused;
+        bShowKeybinds = false;
+        RebindingActionIndex = INDEX_NONE;
+        ApplyCursorModeForSession();
+    }
     else if (SessionState == ENurserySessionState::Paused)
+    {
         SessionState = ENurserySessionState::Playing;
+        bShowKeybinds = false;
+        RebindingActionIndex = INDEX_NONE;
+        ApplyCursorModeForSession();
+    }
 }
 
 void ANurseryPreviewMode::ReturnToTitle(ANurserySwimmer* Player)
 {
+    bShowKeybinds = false;
+    RebindingActionIndex = INDEX_NONE;
     SessionState = ENurserySessionState::Title;
     RestartRound(Player);
+    ApplyCursorModeForSession();
 }
 
 int32 ANurseryPreviewMode::GetLivingFishCount() const
@@ -2409,23 +2637,30 @@ void ANurseryPreviewMode::BeginPlay()
         }
     }
 
-    // Dramatic Sculpted Karst Limestone Swim-Through Reef Arches framing the Andaman reef vista!
+    // Dramatic Sculpted Hollow Karst Limestone Swim-Through Reef Arches (450cm wide x 360cm tall open cave arches!).
     if (Arch)
     {
         const struct { double X; double Y; float Yaw; float Scale; } Arches[] = {
-            {-180.0, 190.0, 28.f, 1.12f},
-            {1180.0, -340.0, -42.f, 1.35f},
-            {620.0, 920.0, 74.f, 1.25f},
-            {-1680.0, -280.0, -18.f, 1.18f},
+            {-180.0, 190.0, 28.f, 1.28f},
+            {1180.0, -340.0, -42.f, 1.42f},
+            {620.0, 920.0, 74.f, 1.35f},
+            {-1680.0, -280.0, -18.f, 1.30f},
         };
-        for (const auto& A : Arches)
+        for (int32 ai = 0; ai < UE_ARRAY_COUNT(Arches); ++ai)
         {
+            const auto& A = Arches[ai];
             const double AZ = Seabed(A.X, A.Y) - 18.0;
-            ApplyMaterial(PlaceMesh(World, Arch, FVector(A.X, A.Y, AZ),
-                FVector(A.Scale), FRotator(0.f, A.Yaw, 0.f), true), Limestone);
-            // Adorn arch keystone with glowing coral fan!
-            ApplyMaterial(PlaceMesh(World, Coral, FVector(A.X, A.Y, AZ + 285.0 * A.Scale),
-                ScaleToSize(Coral, FVector(105, 105, 115)), FRotator(0.f, A.Yaw + 45.f, 0.f), false),
+            AStaticMeshActor* ArchActor = PlaceMesh(World, Arch, FVector(A.X, A.Y, AZ),
+                FVector(A.Scale), FRotator(0.f, A.Yaw, 0.f), true);
+            ApplyMaterial(ArchActor, Limestone);
+            if (ai == 0)
+            {
+                // Center of open cave passage is at local (0, 0, +135*Scale); passage runs along local Y axis!
+                FirstArchCenter = FVector(A.X, A.Y, AZ + 135.0 * A.Scale);
+                FirstArchThroughDir = FRotator(0.f, A.Yaw, 0.f).RotateVector(FVector::RightVector).GetSafeNormal();
+            }
+            ApplyMaterial(PlaceMesh(World, Coral, FVector(A.X, A.Y, AZ + 330.0 * A.Scale),
+                ScaleToSize(Coral, FVector(115, 115, 125)), FRotator(0.f, A.Yaw + 45.f, 0.f), false),
                 CoralColors[FMath::Abs(static_cast<int32>(A.X)) % 4]);
         }
     }
@@ -2556,6 +2791,8 @@ void ANurseryPreviewMode::BeginPlay()
     Fog->SetVolumetricFogExtinctionScale(1.15f);
     Fog->SetVolumetricFogDistance(7800.f);
     FogComp = Fog;
+
+    ApplyCursorModeForSession();
 
     if (FParse::Param(FCommandLine::Get(), TEXT("NurserySmoke")))
     {
@@ -2710,16 +2947,38 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
     AdvanceBubbleVents(Dt);
     AdvanceWhaleShark(Dt);
 
-    if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCapture")))
+    if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHub")))
     {
-        if (SessionState == ENurserySessionState::Title && Player)
-            StartDive(Player);
-        if (CaptureFrameCount == 50)
+        if (CaptureFrameCount == 40)
         {
             if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
                 PC->ConsoleCommand(TEXT("HighResShot 1280x720"));
         }
-        else if (CaptureFrameCount >= 75)
+        else if (CaptureFrameCount >= 65)
+        {
+            FPlatformMisc::RequestExitWithStatus(false, 0);
+            return;
+        }
+        ++CaptureFrameCount;
+    }
+    else if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCapture")))
+    {
+        if (SessionState == ENurserySessionState::Title && Player)
+        {
+            StartDive(Player);
+            // Frame open sunlit lagoon: player fish + hollow Karst Arch + Chromis school + gliding Whale Shark + Snell's Window water!
+            Player->SetActorLocation(FVector(-660.0, 290.0, -335.0));
+            if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
+                PC->SetControlRotation(FRotator(12.f, -14.f, 0.f));
+            // Guide the Whale Shark gracefully across the sunlit upper-right lagoon for visual verification!
+            WhaleSharkPhase = 2.65f;
+        }
+        if (CaptureFrameCount == 55)
+        {
+            if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
+                PC->ConsoleCommand(TEXT("HighResShot 1280x720"));
+        }
+        else if (CaptureFrameCount >= 80)
         {
             FPlatformMisc::RequestExitWithStatus(false, 0);
             return;
@@ -2945,43 +3204,80 @@ void ANurseryPreviewMode::MoveReefFish(FReefFish& Fish, const FVector& DesiredHe
         return Point;
     };
 
-    FVector Direction = DesiredHeading;
+    FVector Direction = DesiredHeading.GetSafeNormal(UE_SMALL_NUMBER, Fish.Heading);
     FHitResult Hit;
-    const FVector LookAhead = ClampToReef(Position + Direction * FMath::Clamp(Speed * 0.48f, 85.f, 210.f));
-    if (GetWorld()->SweepSingleByChannel(Hit, Position, LookAhead, FQuat::Identity, ECC_WorldStatic, Shape, Query))
+    const float FeelerLen = FMath::Clamp(Speed * 0.72f, 130.f, 340.f);
+    const FVector ForwardProbe = ClampToReef(Position + Fish.Heading * FeelerLen);
+    if (GetWorld()->SweepSingleByChannel(Hit, Position, ForwardProbe, FQuat::Identity, ECC_WorldStatic, Shape, Query))
     {
-        FVector Tangent = FVector::VectorPlaneProject(Direction, Hit.Normal).GetSafeNormal();
-        if (Tangent.IsNearlyZero())
-            Tangent = FVector::VectorPlaneProject(Fish.Heading, Hit.Normal).GetSafeNormal();
-        if (Tangent.IsNearlyZero())
-            Tangent = FVector::VectorPlaneProject(FVector::UpVector, Hit.Normal).GetSafeNormal();
-        Direction = (Tangent + Hit.Normal * 0.45).GetSafeNormal();
+        // 5-ray multi-whisker avoidance: pick the clearest open left/right/up/down lane so fish curve gracefully around boulders & through arches!
+        const FVector RightAxis = FVector::CrossProduct(FVector::UpVector, Fish.Heading).GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector);
+        const FVector UpAxis = FVector::CrossProduct(Fish.Heading, RightAxis).GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
+        const FVector Whiskers[4] = {
+            (Fish.Heading + RightAxis * 0.58).GetSafeNormal(),
+            (Fish.Heading - RightAxis * 0.58).GetSafeNormal(),
+            (Fish.Heading + UpAxis * 0.42).GetSafeNormal(),
+            (Fish.Heading - UpAxis * 0.42).GetSafeNormal()
+        };
+        FVector BestEscape = FVector::VectorPlaneProject(Direction, Hit.Normal).GetSafeNormal();
+        double BestClearFrac = -1.0;
+        for (const FVector& WDir : Whiskers)
+        {
+            FHitResult WHit;
+            const bool bBlocked = GetWorld()->SweepSingleByChannel(
+                WHit, Position, ClampToReef(Position + WDir * FeelerLen), FQuat::Identity, ECC_WorldStatic, Shape, Query);
+            const double ClearFrac = bBlocked ? WHit.Time : 1.5;
+            const double AlignBonus = FVector::DotProduct(WDir, DesiredHeading) * 0.25;
+            if (ClearFrac + AlignBonus > BestClearFrac)
+            {
+                BestClearFrac = ClearFrac + AlignBonus;
+                BestEscape = WDir;
+            }
+        }
+        if (BestEscape.IsNearlyZero())
+            BestEscape = (FVector::VectorPlaneProject(Fish.Heading, Hit.Normal) + Hit.Normal * 0.5).GetSafeNormal();
+        Direction = (BestEscape + Hit.Normal * 0.25).GetSafeNormal();
     }
 
     if (Direction.IsNearlyZero())
         Direction = Fish.Heading;
 
+    // Non-holonomic angular-velocity-clamped turning: prevents sharks & pelagic cruisers from EVER spinning 180 deg in place,
+    // while allowing reef teleosts & ribbon-bodied morays realistic C-start escape agility and horizontal U-turns!
+    const bool bShark = Fish.Species == ENurserySpecies::ReefShark;
+    const bool bBarracuda = Fish.Species == ENurserySpecies::Barracuda;
+    const bool bMoray = Fish.Species == ENurserySpecies::Moray;
+    const bool bSharkOrCuda = bShark || bBarracuda;
+    const bool bHighIntensity = Speed > Profile.SwimSpeedCm * 1.12f || Fish.Fear > 0.f || Fish.StrikeTime > 0.f || AttackTarget != nullptr;
     const float YawBefore = Fish.Heading.Rotation().Yaw;
-    // A normalized vector lerp can never turn when the desired direction is exactly opposite.
-    const FQuat Turn = FQuat::FindBetweenNormals(Fish.Heading, Direction);
-    const double TurnFraction = FMath::Clamp(DeltaSeconds * TurnRate, 0.f, 1.f);
-    Fish.Heading = FQuat::Slerp(FQuat::Identity, Turn, TurnFraction).RotateVector(Fish.Heading).GetSafeNormal();
+    const double HeadingDot = FVector::DotProduct(Fish.Heading, Direction);
+    const FQuat FullTurn = HeadingDot < -0.985
+        ? FQuat(FVector::UpVector, UE_PI)
+        : FQuat::FindBetweenNormals(Fish.Heading, Direction);
+    const double AngleRad = FullTurn.GetAngle();
+    const double MaxDegPerSec = bShark ? 105.0
+        : (bBarracuda ? 175.0
+        : (bMoray ? 720.0
+        : (bHighIntensity ? (TurnRate * 125.0) : (TurnRate * 68.0))));
+    const double MaxStepRad = FMath::DegreesToRadians(MaxDegPerSec) * FMath::Max(DeltaSeconds, 0.001f);
+    const double SlerpFrac = AngleRad > 1e-4
+        ? FMath::Clamp(FMath::Min(DeltaSeconds * TurnRate * (bHighIntensity || bMoray ? 1.6 : 1.15), MaxStepRad / AngleRad), 0.0, 1.0)
+        : 1.0;
+    Fish.Heading = FQuat::Slerp(FQuat::Identity, FullTurn, SlerpFrac).RotateVector(Fish.Heading).GetSafeNormal();
     const float YawAfter = Fish.Heading.Rotation().Yaw;
     const float YawRateDeg = FRotator::NormalizeAxis(YawAfter - YawBefore) / FMath::Max(DeltaSeconds, 0.005f);
 
     // Biological Burst-and-Coast (Kick-and-Glide) locomotion during calm cruising!
     // Keeps full un-modulated burst speed during flee/chase/strike so predators & prey feel razor-sharp.
-    const bool bSharkOrCuda = Fish.Species == ENurserySpecies::ReefShark || Fish.Species == ENurserySpecies::Barracuda;
-    const bool bHighIntensity = Speed > Profile.SwimSpeedCm * 1.12f || Fish.Fear > 0.f || Fish.StrikeTime > 0.f || AttackTarget != nullptr;
-    const float CycleRate = bHighIntensity ? 2.6f : (bSharkOrCuda ? 0.85f : 1.35f);
+    const float CycleRate = bHighIntensity ? 2.6f : (bSharkOrCuda ? 0.90f : 1.45f);
     Fish.KickCycle = FMath::Fmod(Fish.KickCycle + DeltaSeconds * CycleRate, UE_TWO_PI);
-    const float KickPulse = FMath::Pow(0.5f + 0.5f * FMath::Sin(Fish.KickCycle + Fish.Phase), 2.1f);
+    const float KickPulse = FMath::Pow(0.5f + 0.5f * FMath::Sin(Fish.KickCycle + Fish.Phase), 2.0f);
     const float TargetSpeed = bHighIntensity
         ? Speed
-        : Speed * (bSharkOrCuda ? FMath::Lerp(0.88f, 1.12f, KickPulse) : FMath::Lerp(0.76f, 1.24f, KickPulse));
+        : Speed * (bSharkOrCuda ? FMath::Lerp(0.92f, 1.12f, KickPulse) : FMath::Lerp(0.80f, 1.22f, KickPulse));
     Fish.SmoothedSpeed = bHighIntensity
         ? TargetSpeed
-        : FMath::FInterpTo(Fish.SmoothedSpeed > 1.f ? Fish.SmoothedSpeed : TargetSpeed, TargetSpeed, DeltaSeconds, 5.5f);
+        : FMath::FInterpTo(Fish.SmoothedSpeed > 1.f ? Fish.SmoothedSpeed : TargetSpeed, TargetSpeed, DeltaSeconds, 4.8f);
 
     const FVector Next = ClampToReef(Position + (Fish.Heading * Fish.SmoothedSpeed + Fish.Recoil) * DeltaSeconds);
     Fish.Recoil = FMath::VInterpTo(Fish.Recoil, FVector::ZeroVector, DeltaSeconds, RecoilDecay);
@@ -2992,18 +3288,20 @@ void ANurseryPreviewMode::MoveReefFish(FReefFish& Fish, const FVector& DesiredHe
     }
     else
     {
-        // Steer out next frame and keep the unblocked part of this movement.
-        Fish.Heading = Direction;
+        // Slide smoothly along rock normal instead of snapping heading!
+        const FVector SlideDir = FVector::VectorPlaneProject(Fish.Heading, Hit.Normal).GetSafeNormal();
+        if (!SlideDir.IsNearlyZero())
+            Fish.Heading = FMath::VInterpTo(Fish.Heading, SlideDir, DeltaSeconds, 8.f).GetSafeNormal(UE_SMALL_NUMBER, SlideDir);
         if (!Hit.bStartPenetrating)
             Actor->SetActorLocation(Hit.Location);
     }
 
     // Smooth living spine C-curve (TurnBend) and aerodynamic banking roll into turns!
-    const float TargetBend = FMath::Clamp(YawRateDeg / 72.f, -1.f, 1.f);
-    Fish.TurnBend = FMath::FInterpTo(Fish.TurnBend, TargetBend, DeltaSeconds, 6.8f);
-    const float MaxBank = bSharkOrCuda ? 28.f : 22.f;
+    const float TargetBend = FMath::Clamp(YawRateDeg / 64.f, -1.f, 1.f);
+    Fish.TurnBend = FMath::FInterpTo(Fish.TurnBend, TargetBend, DeltaSeconds, 6.2f);
+    const float MaxBank = bSharkOrCuda ? 32.f : 24.f;
     const float TargetRoll = Fish.TurnBend * MaxBank;
-    Fish.BankRoll = FMath::FInterpTo(Fish.BankRoll, TargetRoll, DeltaSeconds, 6.2f);
+    Fish.BankRoll = FMath::FInterpTo(Fish.BankRoll, TargetRoll, DeltaSeconds, 5.8f);
 
     FRotator Facing = Fish.Heading.Rotation();
     Facing.Pitch = FMath::Clamp(FRotator::NormalizeAxis(Facing.Pitch), -38.f, 38.f);
@@ -3592,26 +3890,29 @@ void ANurseryPreviewMode::AdvanceSchool(float DeltaSeconds, ANurserySwimmer* Pla
                 Separation += FromGiant.GetSafeNormal() * 1.6;
         }
 
-        // Natural figure-8 reef cruising arc with individual vertical layering!
-        const float Phase = Time * .24f + Fish.School * 1.3f;
-        const double OrbitScale = Fish.Species == ENurserySpecies::JuvenileChromis ? 0.35 : 1.15;
+        // Sweeping figure-8 reef cruising ribbon with smooth cohesion & strong alignment (flows like liquid silver!)
+        const float Phase = Time * .32f + Fish.School * 1.4f;
+        const double OrbitScale = Fish.Species == ENurserySpecies::JuvenileChromis ? 0.35 : 1.35;
         const FVector Lure = Fish.Home + FVector(
-            210 * OrbitScale * FMath::Sin(Phase),
-            165 * OrbitScale * FMath::Sin(Phase * 2.0f) * 0.65 + 90 * OrbitScale * FMath::Cos(Phase),
-            48 * OrbitScale * FMath::Sin(Phase * 1.1f + Fish.Phase));
+            265 * OrbitScale * FMath::Sin(Phase),
+            210 * OrbitScale * FMath::Sin(Phase * 2.0f) * 0.60 + 115 * OrbitScale * FMath::Cos(Phase),
+            52 * OrbitScale * FMath::Sin(Phase * 0.9f + Fish.Phase * 0.4f));
 
-        FVector Direction = (Lure - Position).GetSafeNormal() * 0.85 + Separation * 1.05;
+        // Gently pull toward the sweeping reef path while staying strongly aligned with schoolmates!
+        const FVector ToLure = Lure - Position;
+        const float LureWeight = FMath::Clamp(ToLure.Size() / 220.f, 0.25f, 1.15f);
+        FVector Direction = ToLure.GetSafeNormal() * LureWeight + Separation * 1.18 + Fish.Heading * 0.55;
         if (Neighbours > 0)
-            Direction += (Centre / Neighbours).GetSafeNormal() * .38 + Alignment.GetSafeNormal() * .68;
+            Direction += (Centre / Neighbours).GetSafeNormal() * .35 + Alignment.GetSafeNormal() * 1.15;
 
         if (bFlee)
         {
             const FVector Escape = (Position - Fish.LastThreatPosition).GetSafeNormal();
             if (!Escape.IsNearlyZero())
-                Direction = Escape * 2.4 + Separation * .6;
+                Direction = Escape * 2.5 + Separation * .65;
         }
         MoveReefFish(Fish, Direction.GetSafeNormal(), bFlee ? Profile.FleeSpeedCm : Profile.SwimSpeedCm,
-            DeltaSeconds, bFlee ? 6.5f : 2.6f, 12.f, 56.0, -91.0, 6.f);
+            DeltaSeconds, bFlee ? 6.2f : 2.9f, 12.f, 56.0, -91.0, 6.f);
     }
 }
 
@@ -3973,7 +4274,67 @@ void ANurseryPreviewMode::RunSmokeTest()
         TEXT("NURSERY_SUBNAUTICA_BIOMECHANICS (assets=%d, whaleSolid=%d, slipstream=%d, deflect=%d, bigSolid=%d, headBite=%d, kinematics=%d)"),
         bHasSubnauticaAssets, bWhaleSolid, bWhaleSlip, bWhaleDeflect, bBigFishSolid, bBigFishHeadBite, bNaturalKinematics);
 
-    const bool bReady = bSubnauticaBiomech && bMap2Apex && bMorayLeviathan && bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
+    // 16. Verify AAA Polish: Hollow Karst Arch Swim-Through, Strict Gameplay Lock, Rebindable Keybinds, Sleek Chromis & Shark Cruiser!
+    FHitResult ArchHit;
+    FCollisionQueryParams ArchQuery(SCENE_QUERY_STAT(NurseryKarstArchSmoke), false, TestPlayer);
+    const FVector ArchStart = FirstArchCenter - FirstArchThroughDir * 240.0;
+    const FVector ArchEnd = FirstArchCenter + FirstArchThroughDir * 240.0;
+    const bool bArchPassable = !FirstArchCenter.IsZero()
+        && !GetWorld()->SweepSingleByChannel(ArchHit, ArchStart, ArchEnd, FQuat::Identity, ECC_WorldStatic,
+            FCollisionShape::MakeSphere(52.f), ArchQuery);
+    const FVector ArchPillarAxis = FVector::CrossProduct(FVector::UpVector, FirstArchThroughDir).GetSafeNormal();
+    const FVector PillarProbeA = FirstArchCenter + ArchPillarAxis * 220.0 - FirstArchThroughDir * 180.0;
+    const FVector PillarProbeB = FirstArchCenter + ArchPillarAxis * 220.0 + FirstArchThroughDir * 180.0;
+    const bool bArchPillarSolid = !FirstArchCenter.IsZero()
+        && GetWorld()->SweepSingleByChannel(ArchHit, PillarProbeA, PillarProbeB, FQuat::Identity, ECC_WorldStatic,
+            FCollisionShape::MakeSphere(42.f), ArchQuery);
+
+    // Strict gameplay lock: player input CANNOT change fish/map/mode while Playing; ONLY on Main Hub (Title)!
+    SessionState = ENurserySessionState::Playing;
+    const bool bLockedPlaying = !TestPlayer->TryInputSwitchSpecies()
+        && !TestPlayer->TryInputCycleMode()
+        && !TestPlayer->TryInputCycleMap();
+    SessionState = ENurserySessionState::Title;
+    const bool bUnlockedHub = TestPlayer->TryInputSwitchSpecies();
+    const bool bPlayLockOk = bLockedPlaying && bUnlockedHub;
+
+    // Rebindable keybind round-trip check
+    SetKeybind(ENurseryKeyAction::Ability, EKeys::Q);
+    const bool bReboundQ = GetKeybind(ENurseryKeyAction::Ability) == EKeys::Q
+        && GetKeybindLabel(ENurseryKeyAction::Ability) == TEXT("Q");
+    ResetDefaultKeybinds();
+    const bool bResetE = GetKeybind(ENurseryKeyAction::Ability) == EKeys::E;
+    const bool bKeybindsOk = bReboundQ && bResetE;
+
+    // New sleek Chromis mesh & 1024px spectral ocean wave normal map loaded!
+    const bool bNewVisualAssets = LoadObject<UStaticMesh>(nullptr, ChromisMeshPath) != nullptr
+        && LoadObject<UTexture2D>(nullptr, TEXT("/Game/Imported/Reef/Textures/T_WaterWave_Normal.T_WaterWave_Normal")) != nullptr;
+
+    // Reef Shark obligate cruiser never drops to dead stop even during attack windup!
+    bool bSharkCruiserOk = false;
+    for (FReefFish& F : ReefFish)
+    {
+        if (F.Species == ENurserySpecies::ReefShark && F.Actor.IsValid())
+        {
+            const FVector SPos(-2400.0, 2700.0, -320.0);
+            F.Actor->SetActorLocation(SPos);
+            F.Heading = FVector::ForwardVector;
+            F.StrikeWindup = 0.25f;
+            F.StrikeTime = 0.f;
+            F.AttackCooldown = 0.f;
+            TestPlayer->ResetToStart(SPos + FVector(190.0, 0.0, 0.0), EPlayerSpecies::CoralHind);
+            AdvanceOpenPredator(F, 0.05f, TestPlayer);
+            bSharkCruiserOk = F.SmoothedSpeed >= 155.f;
+            break;
+        }
+    }
+
+    const bool bAaaPolish = bArchPassable && bArchPillarSolid && bPlayLockOk && bKeybindsOk && bNewVisualAssets && bSharkCruiserOk;
+    UE_LOG(LogTemp, Display,
+        TEXT("NURSERY_AAA_POLISH (archPass=%d, archSolid=%d, playLock=%d, keybinds=%d, chromis=%d, sharkCruise=%d)"),
+        bArchPassable, bArchPillarSolid, bPlayLockOk, bKeybindsOk, bNewVisualAssets, bSharkCruiserOk);
+
+    const bool bReady = bAaaPolish && bSubnauticaBiomech && bMap2Apex && bMorayLeviathan && bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
         && bOpenWaterMiss && bRockBlocksSight && bKilledJuvenile && bSwallowedJuvenile
         && bHit1 && bHit2 && bTear1 && bRivalAlerted && bEat1 && bTear2 && bEat2
         && bFirstMealGutOk && bGrewToStage2 && bGrewToStage3 && bSwallowedLiveChromis

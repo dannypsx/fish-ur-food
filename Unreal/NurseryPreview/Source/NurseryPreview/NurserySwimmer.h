@@ -81,6 +81,9 @@ public:
     bool ExecuteAbility();
     bool ExecuteBite();
     bool ExecuteSwallow();
+    bool TryInputSwitchSpecies();
+    bool TryInputCycleMode();
+    bool TryInputCycleMap();
 
 protected:
     virtual void BeginPlay() override;
@@ -139,6 +142,7 @@ private:
 
     EPlayerSpecies Species = EPlayerSpecies::CoralHind;
     FVector2D SwimInput = FVector2D::ZeroVector;
+    float VerticalInput = 0.f;
     bool bSprinting = false;
     bool bActiveSprint = false;
     bool bSprintExhausted = false;

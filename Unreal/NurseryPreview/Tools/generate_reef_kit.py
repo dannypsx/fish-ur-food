@@ -301,16 +301,16 @@ def gen_karst_arch():
     t = np.linspace(0.0, 2.0 * np.pi, nv, endpoint=False)
     ss, tt = np.meshgrid(s, t, indexing="ij")
 
-    # Sweeping horseshoe arch curve from (-240, 0, -25) over (0, 25, 290) to (+240, 0, -25)
+    # Sweeping wide horseshoe arch curve: 360cm clear opening wide x 280cm tall so ANY fish glides cleanly through!
     ang = (1.0 - ss) * np.pi
-    cx = 235.0 * np.cos(ang)
-    cy = 32.0 * np.sin(ang * 2.0)
-    cz = 275.0 * np.sin(ang) - 20.0
+    cx = 265.0 * np.cos(ang)
+    cy = 28.0 * np.sin(ang * 2.0)
+    cz = 310.0 * np.sin(ang) - 18.0
 
     # Tangent along arch
-    tx = 235.0 * np.sin(ang) * np.pi
-    ty = 64.0 * np.cos(ang * 2.0) * np.pi
-    tz = -275.0 * np.cos(ang) * np.pi
+    tx = 265.0 * np.sin(ang) * np.pi
+    ty = 56.0 * np.cos(ang * 2.0) * np.pi
+    tz = -310.0 * np.cos(ang) * np.pi
     tlen = np.sqrt(tx * tx + ty * ty + tz * tz) + 1e-8
     tx, ty, tz = tx / tlen, ty / tlen, tz / tlen
 
