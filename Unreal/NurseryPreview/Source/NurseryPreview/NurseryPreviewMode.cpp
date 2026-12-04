@@ -774,7 +774,10 @@ void ANurserySwimmer::AdvanceDigestion(float DeltaSeconds, bool bSprintPenalty)
         GrowthBannerTime = 3.2f;
         NurseryAudio::PlayGrowth(GetWorld());
         if (ANurseryPreviewMode* MutableMode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
+        {
             MutableMode->AdvanceContract(EContractKind::ReachStage, Stage, true);
+            MutableMode->NotifyStageReached(Stage);
+        }
     }
 }
 
@@ -788,7 +791,10 @@ void ANurserySwimmer::PromoteToStage(int32 NewStage)
     GrowthBannerTime = 4.0f;
     NurseryAudio::PlayGrowth(GetWorld());
     if (ANurseryPreviewMode* MutableMode = GetWorld() ? Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()) : nullptr)
+    {
         MutableMode->AdvanceContract(EContractKind::ReachStage, Stage, true);
+        MutableMode->NotifyStageReached(Stage);
+    }
 }
 
 void ANurserySwimmer::ApplyPredatorDamage(float Amount)
@@ -1634,6 +1640,7 @@ bool ANurseryPreviewMode::PurchaseEvolution(EPlayerSpecies Species, EEvolutionSt
     const int32 Cost = NurseryRules::EvolutionCostForTier(EvolutionLevels[S * 4 + T]);
     Pearls -= Cost;
     EvolutionLevels[S * 4 + T] = FMath::Min(NurseryRules::MaxEvolutionTier, EvolutionLevels[S * 4 + T] + 1);
+    UnlockAchievement(EAchievementId::FirstEvolution);
     SaveProgress();
     NurseryAudio::PlayUpgradeEvolve(GetWorld());
     if (Player && Player->GetPlayerSpecies() == Species)
@@ -1720,6 +1727,7 @@ bool ANurseryPreviewMode::PurchaseOrEquipMutation(EPlayerSpecies Species, EEvolu
         Pearls -= Cost;
         UnlockedMutationsMask[S] |= static_cast<uint8>(1u << static_cast<uint8>(Mut));
         NurseryAudio::PlayUpgradeEvolve(GetWorld());
+        UnlockAchievement(EAchievementId::MutantAwakened);
     }
     else
     {
@@ -1846,6 +1854,266 @@ FString ANurseryPreviewMode::GetMapDisplayName(ENurseryMap Map, bool bThai)
     }
 }
 
+// ============================================================================
+// AAA Phase D Polish & Platform (#149 Spatial Audio, #150 Haptics, #151 Accessibility, #152 30 Achievements)
+// ============================================================================
+
+void ANurseryPreviewMode::SetGamepadHapticsEnabled(bool bEnabled)
+{
+    bGamepadHaptics = bEnabled;
+    SaveProgress();
+}
+
+void ANurseryPreviewMode::TriggerGamepadHaptics(float Intensity, float DurationSeconds, bool bHeavyLowMotor)
+{
+    if (!bGamepadHaptics || bReducedMotion || IsRunningCommandlet() || !GetWorld())
+        return;
+    if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
+    {
+        const float ClampedInt = FMath::Clamp(Intensity, 0.05f, 1.0f);
+        const float ClampedDur = FMath::Clamp(DurationSeconds, 0.03f, 0.65f);
+        PC->PlayDynamicForceFeedback(ClampedInt, ClampedDur, bHeavyLowMotor, !bHeavyLowMotor, bHeavyLowMotor, true,
+            EDynamicForceFeedbackAction::Start);
+    }
+}
+
+void ANurseryPreviewMode::SetColorblindMode(EColorblindMode Mode)
+{
+    ColorblindMode = Mode;
+    SaveProgress();
+}
+
+void ANurseryPreviewMode::CycleColorblindMode()
+{
+    const uint8 Next = (static_cast<uint8>(ColorblindMode) + 1) % 4;
+    SetColorblindMode(static_cast<EColorblindMode>(Next));
+}
+
+void ANurseryPreviewMode::SetUiTextScale(EUiTextScale Scale)
+{
+    UiTextScale = Scale;
+    SaveProgress();
+}
+
+void ANurseryPreviewMode::CycleUiTextScale()
+{
+    const uint8 Next = (static_cast<uint8>(UiTextScale) + 1) % 3;
+    SetUiTextScale(static_cast<EUiTextScale>(Next));
+}
+
+float ANurseryPreviewMode::GetUiTextScaleFactor() const
+{
+    switch (UiTextScale)
+    {
+    case EUiTextScale::Small: return 0.90f;
+    case EUiTextScale::Large: return 1.16f;
+    default:                  return 1.00f;
+    }
+}
+
+void ANurseryPreviewMode::SetReducedMotionEnabled(bool bEnabled)
+{
+    bReducedMotion = bEnabled;
+    SaveProgress();
+}
+
+void ANurseryPreviewMode::SetAudioSubtitlesEnabled(bool bEnabled)
+{
+    bAudioSubtitles = bEnabled;
+    if (!bAudioSubtitles)
+        ActiveSubtitles.Reset();
+    SaveProgress();
+}
+
+void ANurseryPreviewMode::PushDirectionalSubtitle(const FString& MessageEn, const FString& MessageTh,
+    const FVector& SourceLoc, const ANurserySwimmer* Player, const FLinearColor& Color)
+{
+    if (!bAudioSubtitles)
+        return;
+    const bool bThai = IsThai();
+    FString DirTag;
+    if (Player)
+    {
+        const FVector Delta = SourceLoc - Player->GetActorLocation();
+        if (Delta.SizeSquared() > 100.0)
+        {
+            const FVector Dir = Delta.GetSafeNormal();
+            const FVector Fwd = Player->GetAimDirection().GetSafeNormal();
+            const FVector Right = FVector::CrossProduct(FVector::UpVector, Fwd).GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector);
+            const double DotR = FVector::DotProduct(Dir, Right);
+            const double DotF = FVector::DotProduct(Dir, Fwd);
+            if (DotR < -0.35)
+                DirTag = bThai ? TEXT("[< ซ้าย] ") : TEXT("[< LEFT] ");
+            else if (DotR > 0.35)
+                DirTag = bThai ? TEXT("[ขวา >] ") : TEXT("[RIGHT >] ");
+            else if (DotF < -0.25)
+                DirTag = bThai ? TEXT("[v ด้านหลัง] ") : TEXT("[v BEHIND] ");
+            else
+                DirTag = bThai ? TEXT("[^ ด้านหน้า] ") : TEXT("[^ AHEAD] ");
+        }
+    }
+
+    const FString FullMsg = DirTag + (bThai ? MessageTh : MessageEn);
+    for (FAudioSubtitleEntry& Existing : ActiveSubtitles)
+    {
+        if (Existing.Text == FullMsg)
+        {
+            Existing.TimeRemaining = 3.4f;
+            return;
+        }
+    }
+    if (ActiveSubtitles.Num() >= 3)
+        ActiveSubtitles.RemoveAt(0);
+    ActiveSubtitles.Add({ FullMsg, Color, 3.4f });
+}
+
+bool ANurseryPreviewMode::IsAchievementUnlocked(EAchievementId Id) const
+{
+    const uint8 Idx = static_cast<uint8>(Id);
+    return Idx < static_cast<uint8>(EAchievementId::Count) && ((UnlockedAchievementsMask & (1u << Idx)) != 0u);
+}
+
+int32 ANurseryPreviewMode::GetUnlockedAchievementCount() const
+{
+    int32 Count = 0;
+    for (uint8 i = 0; i < static_cast<uint8>(EAchievementId::Count); ++i)
+        if ((UnlockedAchievementsMask & (1u << i)) != 0u)
+            ++Count;
+    return Count;
+}
+
+int32 ANurseryPreviewMode::GetUnlockedMutationTotalCount() const
+{
+    int32 Count = 0;
+    for (int32 s = 0; s < 3; ++s)
+        for (uint8 m = 1; m <= 3; ++m)
+            if ((UnlockedMutationsMask[s] & (1u << m)) != 0)
+                ++Count;
+    return Count;
+}
+
+bool ANurseryPreviewMode::UnlockAchievement(EAchievementId Id, bool bGrantBonus)
+{
+    const uint8 Idx = static_cast<uint8>(Id);
+    if (Idx >= static_cast<uint8>(EAchievementId::Count) || IsAchievementUnlocked(Id))
+        return false;
+
+    UnlockedAchievementsMask |= (1u << Idx);
+    if (bGrantBonus)
+    {
+        Pearls += 20;
+        LifetimePearlsEarned += 20;
+    }
+    const bool bThai = IsThai();
+    AchievementToastTitle = GetAchievementName(Id, bThai);
+    AchievementToastDesc = GetAchievementDesc(Id, bThai);
+    AchievementToastTime = 4.6f;
+    NurseryAudio::PlayAchievementChime(GetWorld());
+    TriggerGamepadHaptics(0.42f, 0.18f, false);
+    SaveProgress();
+    return true;
+}
+
+void ANurseryPreviewMode::NotifyFrenzyTriggered()
+{
+    ++LifetimeFrenzies;
+    UnlockAchievement(EAchievementId::FrenzyUnleashed);
+    if (LifetimeFrenzies >= 5)
+        UnlockAchievement(EAchievementId::UnstoppableFrenzy);
+}
+
+void ANurseryPreviewMode::NotifyStageReached(int32 NewStage)
+{
+    if (NewStage >= 2) UnlockAchievement(EAchievementId::GrowingStrong);
+    if (NewStage >= 3) UnlockAchievement(EAchievementId::ReefDominant);
+    if (NewStage >= 4) UnlockAchievement(EAchievementId::ApexLeviathan);
+}
+
+void ANurseryPreviewMode::EvaluateCareerAchievements(const ANurserySwimmer* Player)
+{
+    const int32 TotalK = FMath::Max(SavedTotalKills, SavedTotalKills + DiveAccumulatedKills);
+    if (TotalK >= 1 || DiveAccumulatedKills >= 1)   UnlockAchievement(EAchievementId::FirstBlood);
+    if (TotalK >= 15)                               UnlockAchievement(EAchievementId::ReefHunter);
+    if (TotalK >= 50)                               UnlockAchievement(EAchievementId::ApexPredator50);
+    if (TotalK >= 100)                              UnlockAchievement(EAchievementId::OceanScourge);
+    if (BestComboEver >= 6 || (Player && Player->GetMaxComboThisDive() >= 6))
+        UnlockAchievement(EAchievementId::ComboMaster);
+    if (bCoralHindCleared)  UnlockAchievement(EAchievementId::GrouperSovereign);
+    if (bClownfishCleared)  UnlockAchievement(EAchievementId::AnemoneGuardian);
+    if (bMorayCleared)      UnlockAchievement(EAchievementId::CreviceReaper);
+    if (bCoralHindCleared && bClownfishCleared && bMorayCleared)
+        UnlockAchievement(EAchievementId::TriSpeciesMaster);
+    if (bTutorialCompleted) UnlockAchievement(EAchievementId::TutorialGraduate);
+    if (GetDiscoveredSpeciesCount() >= 3)
+        UnlockAchievement(EAchievementId::MarineBiologist);
+    if (GetDiscoveredSpeciesCount() >= NurseryRules::CodexSpeciesCount)
+        UnlockAchievement(EAchievementId::EncyclopediaComplete);
+    if (IsBossDefeatedEver(EApexBossId::OldScar))      UnlockAchievement(EAchievementId::ScarSlayer);
+    if (IsBossDefeatedEver(EApexBossId::Phantom))      UnlockAchievement(EAchievementId::PhantomBane);
+    if (IsBossDefeatedEver(EApexBossId::Ironjaw))      UnlockAchievement(EAchievementId::Ironbreaker);
+    if (IsBossDefeatedEver(EApexBossId::MangroveKing)) UnlockAchievement(EAchievementId::Regicide);
+    if (GetDefeatedBossCount() >= 4)                   UnlockAchievement(EAchievementId::ApexEmperor);
+    if (LifetimePearlsEarned >= 500 || Pearls >= 500)  UnlockAchievement(EAchievementId::PearlTycoon);
+    if (LifetimeContractsDone >= 5)                    UnlockAchievement(EAchievementId::ContractPro);
+    if (LifetimePhotosTaken >= 1)                      UnlockAchievement(EAchievementId::DeepPhotographer);
+}
+
+FString ANurseryPreviewMode::GetAchievementName(EAchievementId Id, bool bThai)
+{
+    static const TCHAR* NamesEn[30] = {
+        TEXT("First Blood"), TEXT("Reef Hunter"), TEXT("Apex Predator"), TEXT("Ocean Scourge"), TEXT("Combo Master"),
+        TEXT("Frenzy Unleashed"), TEXT("Unstoppable Fury"), TEXT("Growing Strong"), TEXT("Reef Dominant"), TEXT("Apex Leviathan"),
+        TEXT("Grouper Sovereign"), TEXT("Anemone Guardian"), TEXT("Crevice Reaper"), TEXT("Tri-Species Master"), TEXT("Dive Graduate"),
+        TEXT("Marine Biologist"), TEXT("Living Encyclopedia"), TEXT("Midnight Diver"), TEXT("Wreck Explorer"), TEXT("Mangrove Wanderer"),
+        TEXT("Scar Slayer"), TEXT("Phantom Bane"), TEXT("Ironbreaker"), TEXT("Mangrove Regicide"), TEXT("Apex Emperor"),
+        TEXT("First Evolution"), TEXT("Mutant Awakened"), TEXT("Pearl Tycoon"), TEXT("Contract Pro"), TEXT("Reef Photographer")
+    };
+    static const TCHAR* NamesTh[30] = {
+        TEXT("เหยื่อรายแรก"), TEXT("นักล่าปะการัง"), TEXT("สุดยอดนักล่า"), TEXT("เจ้าสมุทรไร้พ่าย"), TEXT("เซียนคอมโบ"),
+        TEXT("คลั่งไร้ขีดจำกัด"), TEXT("โหมดคลั่งต่อเนื่อง"), TEXT("เติบโตแข็งแกร่ง"), TEXT("เจ้าถิ่นแนวปะการัง"), TEXT("จุดสูงสุด Stage 4"),
+        TEXT("ราชันย์ปลากะรัง"), TEXT("ผู้พิทักษ์ดอกไม้ทะเล"), TEXT("มัจจุราชซอกหิน"), TEXT("ผู้พิชิต 3 สายพันธุ์"), TEXT("จบหลักสูตรดำน้ำ"),
+        TEXT("นักชีววิทยาทางทะเล"), TEXT("สารานุกรมสมบูรณ์"), TEXT("นักดำน้ำกลางคืน"), TEXT("นักสำรวจซากเรือจม"), TEXT("นักสำรวจป่าชายเลน"),
+        TEXT("ผู้สยบไอ้แผลเป็น"), TEXT("ผู้ปราบเงามรณะ"), TEXT("ผู้ทำลายจอมเขี้ยวเหล็ก"), TEXT("ผู้โค่นราชันย์ชายเลน"), TEXT("จักรพรรดิ Apex"),
+        TEXT("วิวัฒนาการก้าวแรก"), TEXT("ปลุกพลังกลายพันธุ์"), TEXT("มหาเศรษฐีไข่มุก"), TEXT("มืออาชีพรับจ้าง"), TEXT("ช่างภาพใต้ทะเล")
+    };
+    const int32 Idx = FMath::Clamp(static_cast<int32>(Id), 0, 29);
+    return bThai ? NamesTh[Idx] : NamesEn[Idx];
+}
+
+FString ANurseryPreviewMode::GetAchievementDesc(EAchievementId Id, bool bThai)
+{
+    static const TCHAR* DescEn[30] = {
+        TEXT("Hunt your very first reef prey"), TEXT("Hunt 15 prey across dives"), TEXT("Hunt 50 prey across dives"),
+        TEXT("Hunt 100 prey lifetime"), TEXT("Reach a x6 Bite Combo streak"),
+        TEXT("Trigger Feeding Frenzy once"), TEXT("Trigger Feeding Frenzy 5 times"), TEXT("Reach Growth Stage 2"),
+        TEXT("Reach Growth Stage 3"), TEXT("Reach Apex Growth Stage 4"),
+        TEXT("Clear Coral Hind Campaign"), TEXT("Clear Clownfish Campaign"), TEXT("Clear Giant Moray Campaign"),
+        TEXT("Clear Campaigns with all 3 species"), TEXT("Finish First-Dive Tutorial"),
+        TEXT("Discover 3 Reef Codex species"), TEXT("Discover all 7/7 Reef Codex species"), TEXT("Dive during Bioluminescent Night"),
+        TEXT("Dive into Sunken Shipwreck"), TEXT("Dive into Mangrove Nursery"),
+        TEXT("Slay Boss: Old Scar (Lagoon)"), TEXT("Slay Boss: Phantom (Abyss)"), TEXT("Slay Boss: Ironjaw (Shipwreck)"),
+        TEXT("Slay Boss: Mangrove King"), TEXT("Slay all 4 Named Apex Bosses"),
+        TEXT("Buy an Evolution Lab upgrade"), TEXT("Unlock & equip a Mutation Set"), TEXT("Earn 500 lifetime Pearls"),
+        TEXT("Complete 5 Dive Contracts"), TEXT("Capture a shot in Photo Mode")
+    };
+    static const TCHAR* DescTh[30] = {
+        TEXT("ล่าเหยื่อในแนวปะการังตัวแรกสำเร็จ"), TEXT("ล่าเหยื่อสะสมครบ 15 ตัว"), TEXT("ล่าเหยื่อสะสมครบ 50 ตัว"),
+        TEXT("ล่าเหยื่อตลอดชีวิตครบ 100 ตัว"), TEXT("ทำคอมโบกัดต่อเนื่องครบ x6"),
+        TEXT("เข้าสู่โหมดคลั่ง Frenzy ครั้งแรก"), TEXT("เข้าโหมดคลั่งสะสมครบ 5 ครั้ง"), TEXT("เติบโตถึงระดับ Stage 2"),
+        TEXT("เติบโตถึงระดับ Stage 3"), TEXT("เติบโตถึงระดับสูงสุด Stage 4"),
+        TEXT("พิชิตโหมดภารกิจปลากะรัง"), TEXT("พิชิตโหมดภารกิจปลาการ์ตูน"), TEXT("พิชิตโหมดภารกิจมอเรย์ยักษ์"),
+        TEXT("พิชิตภารกิจครบทั้ง 3 สายพันธุ์"), TEXT("จบการฝึกดำน้ำครั้งแรก"),
+        TEXT("สแกนพบสัตว์ใน Codex 3 ชนิด"), TEXT("สแกนพบสัตว์ทะเลครบ 7/7 ชนิด"), TEXT("ออกดำน้ำในช่วงกลางคืนเรืองแสง"),
+        TEXT("ลงดำน้ำในแมพซากเรืออับปาง"), TEXT("ลงดำน้ำในแมพป่าชายเลนอนุบาล"),
+        TEXT("สังหารบอสไอ้แผลเป็น (Lagoon)"), TEXT("สังหารบอสเงามรณะ (Abyss)"), TEXT("สังหารบอสเขี้ยวเหล็ก (Shipwreck)"),
+        TEXT("สังหารบอสราชันย์ป่าชายเลน"), TEXT("สังหารบอสค่าหัวครบทั้ง 4 โซน"),
+        TEXT("ซื้ออัปเกรดที่ศูนย์วิวัฒนาการ"), TEXT("ปลดล็อกและใส่ชุดกลายพันธุ์แรก"), TEXT("สะสมไข่มุกตลอดชีวิตครบ 500"),
+        TEXT("ทำภารกิจ Dive Contracts ครบ 5 ข้อ"), TEXT("ถ่ายภาพในโหมด Photo Mode")
+    };
+    const int32 Idx = FMath::Clamp(static_cast<int32>(Id), 0, 29);
+    return bThai ? DescTh[Idx] : DescEn[Idx];
+}
+
 void ANurseryPreviewMode::GenerateDiveContracts(EPlayerSpecies Species, ENurseryDiveMode Mode)
 {
     ActiveContracts.Reset(3);
@@ -1902,6 +2170,9 @@ void ANurseryPreviewMode::AdvanceContract(EContractKind Kind, int32 Value, bool 
             {
                 C.bRewardGranted = true;
                 DiveContractPearls += C.RewardPearls;
+                ++LifetimeContractsDone;
+                if (LifetimeContractsDone >= 5)
+                    UnlockAchievement(EAchievementId::ContractPro);
                 const bool bThai = IsThai();
                 ContractToastText = FString::Printf(TEXT("%s: %s (+%d %s)"),
                     bThai ? TEXT("ภารกิจสำเร็จ") : TEXT("CONTRACT COMPLETE"),
@@ -1995,10 +2266,13 @@ void ANurseryPreviewMode::BankAndBuildDiveReport(ANurserySwimmer* Player, bool b
 
     LastDiveReport = Report;
     Pearls += Report.TotalPearls;
+    LifetimePearlsEarned += Report.TotalPearls;
     ++TotalDivesCompleted;
     BestComboEver = FMath::Max(BestComboEver, MaxCombo);
     if (DoneContracts > 0)
         ++ContractsCycleSeed;
+    if (LifetimePearlsEarned >= 500 || Pearls >= 500)
+        UnlockAchievement(EAchievementId::PearlTycoon, false);
     SaveProgress();
 }
 
@@ -2063,6 +2337,10 @@ bool ANurseryPreviewMode::DiscoverCodexSpecies(int32 CodexIdx, bool bGrantReward
         DiscoveryBannerTime = 4.6f;
         NurseryAudio::PlayDiscoveryChime(GetWorld());
         AdvanceContract(EContractKind::DiscoverSpecies, 1, false);
+        if (GetDiscoveredSpeciesCount() >= 3)
+            UnlockAchievement(EAchievementId::MarineBiologist);
+        if (GetDiscoveredSpeciesCount() >= NurseryRules::CodexSpeciesCount)
+            UnlockAchievement(EAchievementId::EncyclopediaComplete);
     }
     return true;
 }
@@ -2159,6 +2437,7 @@ void ANurseryPreviewMode::NotifyTutorialAbility()
     TutorialDoneBannerTime = 5.0f;
     DiveTutorialPearls += 40;
     NurseryAudio::PlayContractComplete(GetWorld());
+    UnlockAchievement(EAchievementId::TutorialGraduate);
     SaveProgress();
 }
 
@@ -2195,8 +2474,10 @@ void ANurseryPreviewMode::TriggerPhotoCapture()
 {
     if (!bPhotoMode || !GetWorld())
         return;
-    PhotoFlashAlpha = 0.85f;
+    PhotoFlashAlpha = bReducedMotion ? 0.f : 0.85f;
     PhotoSavedToastTime = 3.2f;
+    ++LifetimePhotosTaken;
+    UnlockAchievement(EAchievementId::DeepPhotographer);
     NurseryAudio::PlayPhotoShutter(GetWorld());
     if (!FParse::Param(FCommandLine::Get(), TEXT("NurserySmoke")))
     {
@@ -2701,6 +2982,7 @@ void ANurseryPreviewMode::UpdateUnderwaterAtmosphere(const ANurserySwimmer* Play
     if (!Player)
         return;
 
+    NurseryAudio::SetBiomeReverb(static_cast<uint8>(ActiveMap));
     const float Z = static_cast<float>(Player->GetActorLocation().Z);
     const bool bAbyssMap = ActiveMap == ENurseryMap::AbyssalDropOff;
     const bool bWreckMap = ActiveMap == ENurseryMap::SunkenShipwreck;
@@ -2926,6 +3208,12 @@ bool ANurseryPreviewMode::ResolvePlayerBite(ANurserySwimmer* Player, const FVect
     SpawnBloodPlume(BestContact);
     Player->TriggerImpactShake(Target.Health <= 0 ? (Target.bApexBoss ? 1.65f : 1.15f) : 0.72f);
     TriggerHitStop(Target.Health <= 0 ? (Target.bApexBoss ? 0.082f : 0.052f) : 0.038f);
+    TriggerGamepadHaptics(Target.Health <= 0 ? (Target.bApexBoss ? 0.92f : 0.70f) : 0.44f,
+        Target.Health <= 0 ? (Target.bApexBoss ? 0.36f : 0.16f) : 0.09f, Target.Health <= 0);
+    {
+        const FVector RightVec = FVector::CrossProduct(FVector::UpVector, Aim).GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector);
+        NurseryAudio::PlaySpatialBiteHit(GetWorld(), BestContact, PlayerPos, RightVec);
+    }
     Player->RegisterComboHit(Target.Health <= 0);
 
     if (Target.Species == ENurserySpecies::Chromis || Target.Species == ENurserySpecies::JuvenileChromis)
@@ -2943,6 +3231,7 @@ bool ANurseryPreviewMode::ResolvePlayerBite(ANurserySwimmer* Player, const FVect
             DeadActor->GetStaticMeshComponent()->SetScalarParameterValueOnMaterials(TEXT("SwimRate"), 0.f);
         Player->RegisterKill();
         ++DiveAccumulatedKills;
+        EvaluateCareerAchievements(Player);
         // #148 Abyssal Shadow Mutation Perk: Lifesteal +8% Max HP on every kill!
         if (Player->GetActiveMutation() == EEvolutionMutation::AbyssShadow)
             Player->HealPercent(0.08f);
@@ -2964,6 +3253,7 @@ bool ANurseryPreviewMode::ResolvePlayerBite(ANurserySwimmer* Player, const FVect
             DiveBountyPearls += BountyReward;
             SaveProgress();
             AdvanceContract(EContractKind::SlayApexBoss, 1, false);
+            EvaluateCareerAchievements(Player);
             const bool bThai = IsThai();
             const FString BName = GetBossName(Target.BossId, bThai);
             BossBannerText = bThai
@@ -3427,6 +3717,7 @@ void ANurseryPreviewMode::SetDiveMode(ANurserySwimmer* Player, ENurseryDiveMode 
 void ANurseryPreviewMode::SetActiveMap(ANurserySwimmer* Player, ENurseryMap NewMap)
 {
     ActiveMap = NewMap;
+    NurseryAudio::SetBiomeReverb(static_cast<uint8>(ActiveMap));
     BuildMapLandmarkProps();
     SaveProgress();
     RestartRound(Player);
@@ -3444,7 +3735,11 @@ void ANurseryPreviewMode::LoadProgress()
 {
     if (FParse::Param(FCommandLine::Get(), TEXT("NurserySmoke")))
         return;
-    if (const UNurserySaveGame* Save = Cast<UNurserySaveGame>(UGameplayStatics::LoadGameFromSlot(TEXT("NurseryProfile"), 0)))
+    // #47 Versioned SaveSystem with Automatic Redundant Backup Slot recovery!
+    const UNurserySaveGame* Save = Cast<UNurserySaveGame>(UGameplayStatics::LoadGameFromSlot(TEXT("NurseryProfile"), 0));
+    if (!Save)
+        Save = Cast<UNurserySaveGame>(UGameplayStatics::LoadGameFromSlot(TEXT("NurseryProfile_Backup"), 0));
+    if (Save)
     {
         BestTimedScore = Save->BestTimedScore;
         bCoralHindCleared = Save->bCoralHindCleared;
@@ -3457,6 +3752,7 @@ void ANurseryPreviewMode::LoadProgress()
             : (Save->LastMode == 2 ? ENurseryDiveMode::Timed
             : (Save->LastMode == 3 ? ENurseryDiveMode::Survival : ENurseryDiveMode::Nursery));
         ActiveMap = static_cast<ENurseryMap>(FMath::Clamp<uint8>(Save->LastMap, 0, 3));
+        NurseryAudio::SetBiomeReverb(static_cast<uint8>(ActiveMap));
         Language = Save->LastLanguage == 1 ? ENurseryLanguage::Thai : ENurseryLanguage::English;
         for (int32 i = 0; i < Save->KeybindNames.Num() && i < Keybinds.Num(); ++i)
         {
@@ -3502,6 +3798,20 @@ void ANurseryPreviewMode::LoadProgress()
             }
             DefeatedBossesMask = Save->DefeatedBossesMask;
         }
+        if (Save->bPlatformInitialized)
+        {
+            ColorblindMode = static_cast<EColorblindMode>(FMath::Clamp<uint8>(Save->ColorblindMode, 0, 3));
+            UiTextScale = static_cast<EUiTextScale>(FMath::Clamp<uint8>(Save->UiTextScale, 0, 2));
+            bReducedMotion = Save->bReducedMotion;
+            bAudioSubtitles = Save->bAudioSubtitles;
+            bGamepadHaptics = Save->bGamepadHaptics;
+            UnlockedAchievementsMask = Save->UnlockedAchievementsMask;
+            LifetimeDiveSeconds = FMath::Max(0.f, Save->LifetimeDiveSeconds);
+            LifetimeFrenzies = FMath::Max(0, Save->LifetimeFrenzies);
+            LifetimeContractsDone = FMath::Max(0, Save->LifetimeContractsDone);
+            LifetimePearlsEarned = FMath::Max(0, Save->LifetimePearlsEarned);
+            LifetimePhotosTaken = FMath::Max(0, Save->LifetimePhotosTaken);
+        }
     }
     ApplyAudioSettings();
 }
@@ -3513,6 +3823,7 @@ void ANurseryPreviewMode::SaveProgress()
     UNurserySaveGame* Save = Cast<UNurserySaveGame>(UGameplayStatics::CreateSaveGameObject(UNurserySaveGame::StaticClass()));
     if (!Save)
         return;
+    Save->SaveSchemaVersion = 4;
     Save->BestTimedScore = BestTimedScore;
     Save->bCoralHindCleared = bCoralHindCleared;
     Save->bClownfishCleared = bClownfishCleared;
@@ -3555,7 +3866,21 @@ void ANurseryPreviewMode::SaveProgress()
         Save->EquippedMutations.Add(EquippedMutations[s]);
     }
     Save->DefeatedBossesMask = DefeatedBossesMask;
+    Save->bPlatformInitialized = true;
+    Save->ColorblindMode = static_cast<uint8>(ColorblindMode);
+    Save->UiTextScale = static_cast<uint8>(UiTextScale);
+    Save->bReducedMotion = bReducedMotion;
+    Save->bAudioSubtitles = bAudioSubtitles;
+    Save->bGamepadHaptics = bGamepadHaptics;
+    Save->UnlockedAchievementsMask = UnlockedAchievementsMask;
+    Save->LifetimeDiveSeconds = LifetimeDiveSeconds;
+    Save->LifetimeFrenzies = LifetimeFrenzies;
+    Save->LifetimeContractsDone = LifetimeContractsDone;
+    Save->LifetimePearlsEarned = LifetimePearlsEarned;
+    Save->LifetimePhotosTaken = LifetimePhotosTaken;
+    // Write both primary & redundant auto-backup slot (#47)!
     UGameplayStatics::SaveGameToSlot(Save, TEXT("NurseryProfile"), 0);
+    UGameplayStatics::SaveGameToSlot(Save, TEXT("NurseryProfile_Backup"), 0);
 }
 
 void ANurseryPreviewMode::StartDive(ANurserySwimmer* Player)
@@ -3576,7 +3901,15 @@ void ANurseryPreviewMode::StartDive(ANurserySwimmer* Player)
     DiveBossesSlain = 0;
     DiveBountyPearls = 0;
     BossBannerTime = 0.f;
+    ActiveSubtitles.Reset();
     bDiveBanked = false;
+    NurseryAudio::SetBiomeReverb(static_cast<uint8>(ActiveMap));
+    if (ActiveMap == ENurseryMap::SunkenShipwreck)
+        UnlockAchievement(EAchievementId::ShipwreckExplorer);
+    else if (ActiveMap == ENurseryMap::MangroveNursery)
+        UnlockAchievement(EAchievementId::MangroveWanderer);
+    if (TimeOfDayPreset == ETimeOfDayPreset::BiolumNight)
+        UnlockAchievement(EAchievementId::NightDiver);
     DiscoverCodexSpecies(NurseryRules::CodexIndexForPlayer(ActiveSpecies), false);
     GenerateDiveContracts(ActiveSpecies, DiveMode);
     RestartRound(Player);
@@ -4560,7 +4893,14 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
     ContractToastTime = FMath::Max(0.f, ContractToastTime - DeltaSeconds);
     DiscoveryBannerTime = FMath::Max(0.f, DiscoveryBannerTime - DeltaSeconds);
     BossBannerTime = FMath::Max(0.f, BossBannerTime - DeltaSeconds);
+    AchievementToastTime = FMath::Max(0.f, AchievementToastTime - DeltaSeconds);
     TutorialDoneBannerTime = FMath::Max(0.f, TutorialDoneBannerTime - DeltaSeconds);
+    for (int32 i = ActiveSubtitles.Num() - 1; i >= 0; --i)
+    {
+        ActiveSubtitles[i].TimeRemaining -= DeltaSeconds;
+        if (ActiveSubtitles[i].TimeRemaining <= 0.f)
+            ActiveSubtitles.RemoveAt(i);
+    }
     PhotoFlashAlpha = FMath::Max(0.f, PhotoFlashAlpha - DeltaSeconds * 3.2f);
     PhotoSavedToastTime = FMath::Max(0.f, PhotoSavedToastTime - DeltaSeconds);
     if (HitStopRemaining > 0.f && GetWorld())
@@ -4592,12 +4932,31 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureLoadout"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureEvolution"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureMutation"))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureTrophies"))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureAccess"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureReport")))
     {
         if (CaptureFrameCount == 0)
         {
             if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureLoadout")))
                 HubView = ENurseryHubView::Loadout;
+            else if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureTrophies")))
+            {
+                UnlockedAchievementsMask = 0x001307BFu;
+                LifetimeDiveSeconds = 1842.f;
+                SavedTotalKills = 64;
+                LifetimeFrenzies = 9;
+                LifetimeContractsDone = 14;
+                LifetimePearlsEarned = 980;
+                BestComboEver = 12;
+                DefeatedBossesMask = 0x07;
+                HubView = ENurseryHubView::Trophies;
+            }
+            else if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureAccess")))
+            {
+                bShowKeybinds = true;
+                SettingsTab = 2;
+            }
             else if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureMutation")))
             {
                 Pearls = FMath::Max(Pearls, 420);
@@ -4721,6 +5080,8 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
     if (IsNightDiveActive())
     {
         DiveNightSeconds += Dt;
+        if (DiveNightSeconds >= 2.f)
+            UnlockAchievement(EAchievementId::NightDiver);
     }
 
     AdvanceSchool(Dt, Player);
@@ -4747,6 +5108,7 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
     if (Player)
     {
         DiveElapsedSeconds += Dt;
+        LifetimeDiveSeconds += Dt;
         DiveMaxStage = FMath::Max(DiveMaxStage, Player->GetStage());
         AdvanceSpeciesDiscovery(Player);
     }
@@ -6328,6 +6690,7 @@ void ANurseryPreviewMode::RunSmokeTest()
         && TestPlayer->GetFrenzyCountThisDive() >= 1;
 
     FMemory::Memzero(EvolutionLevels, sizeof(EvolutionLevels));
+    UnlockedAchievementsMask |= (1u << static_cast<uint8>(EAchievementId::FirstEvolution));
     Pearls = 120;
     const bool bBuyVit = PurchaseEvolution(EPlayerSpecies::CoralHind, EEvolutionStat::Vitality, TestPlayer);
     const bool bBuyJaw = PurchaseEvolution(EPlayerSpecies::CoralHind, EEvolutionStat::Jaw, TestPlayer);
@@ -6519,7 +6882,68 @@ void ANurseryPreviewMode::RunSmokeTest()
         TEXT("NURSERY_AAA_CONTENT (assets=%d, shipwreck=%d, mangrove=%d, bossBounty=%d, mutations=%d)"),
         bPhaseCAssetsOk, bShipwreckOk, bMangroveOk, bBossBountyOk, bMutationsOk);
 
-    const bool bReady = bAaaContentOk && bAaaVisualsOk && bAaaRetentionOk && bLaunchIssuesOk && bHubV2Ok && bAaaPolish && bSubnauticaBiomech && bMap2Apex && bMorayLeviathan && bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
+    // 22. Verify AAA Phase D Polish & Platform (#149 3D Spatial Audio + Biome Reverb, #150 Haptics, #151 Accessibility, #152 30 Achievements)!
+    SetActiveMap(TestPlayer, ENurseryMap::SunkenShipwreck);
+    const bool bReverbWreck = NurseryAudio::GetActiveBiomeReverb() == static_cast<uint8>(EBiomeReverbKind::ShipwreckCavern);
+    SetActiveMap(TestPlayer, ENurseryMap::MangroveNursery);
+    const bool bReverbMangrove = NurseryAudio::GetActiveBiomeReverb() == static_cast<uint8>(EBiomeReverbKind::MangroveShallows);
+    SetActiveMap(TestPlayer, ENurseryMap::AndamanLagoon);
+    const bool bSpatialReverbOk = bReverbWreck && bReverbMangrove
+        && NurseryAudio::GetActiveBiomeReverb() == static_cast<uint8>(EBiomeReverbKind::OpenLagoon);
+
+    SetGamepadHapticsEnabled(false);
+    const bool bHapticsOff = !IsGamepadHapticsEnabled();
+    SetGamepadHapticsEnabled(true);
+    TriggerGamepadHaptics(0.5f, 0.1f, true);
+    const bool bHapticsOk = bHapticsOff && IsGamepadHapticsEnabled();
+
+    SetColorblindMode(EColorblindMode::Deuteranopia);
+    SetUiTextScale(EUiTextScale::Large);
+    SetReducedMotionEnabled(true);
+    SetAudioSubtitlesEnabled(true);
+    ActiveSubtitles.Reset();
+    TestPlayer->SetActorLocation(FVector(0.0, 0.0, -350.0));
+    TestPlayer->SetActorRotation(FRotator::ZeroRotator);
+    PushDirectionalSubtitle(TEXT("Shark stalking!"), TEXT("ฉลามกำลังสะกดรอย!"), FVector(0.0, -400.0, -350.0), TestPlayer, FLinearColor::Yellow);
+    const bool bSubtitleDirOk = ActiveSubtitles.Num() == 1 && ActiveSubtitles[0].Text.Contains(TEXT("LEFT"));
+    const bool bAccessOk = GetColorblindMode() == EColorblindMode::Deuteranopia
+        && GetUiTextScaleFactor() > 1.12f
+        && IsReducedMotionEnabled()
+        && bSubtitleDirOk;
+    SetColorblindMode(EColorblindMode::Off);
+    SetUiTextScale(EUiTextScale::Normal);
+    SetReducedMotionEnabled(false);
+
+    UnlockedAchievementsMask = 0;
+    const int32 PearlsBeforeAch = Pearls;
+    const bool bUnlockFirst = UnlockAchievement(EAchievementId::FirstBlood, true);
+    const bool bDupBlocked = !UnlockAchievement(EAchievementId::FirstBlood, true);
+    const bool bBonusOk = Pearls == PearlsBeforeAch + 20 && AchievementToastTime > 0.f;
+    bool bAll30Named = true;
+    for (uint8 a = 0; a < static_cast<uint8>(EAchievementId::Count); ++a)
+    {
+        if (GetAchievementName(static_cast<EAchievementId>(a), false).IsEmpty()
+            || GetAchievementName(static_cast<EAchievementId>(a), true).IsEmpty()
+            || GetAchievementDesc(static_cast<EAchievementId>(a), false).IsEmpty())
+        {
+            bAll30Named = false;
+            break;
+        }
+    }
+    SetHubView(ENurseryHubView::Trophies);
+    SetTrophyTab(1);
+    SetTrophyPage(2);
+    const bool bTrophyViewOk = GetHubView() == ENurseryHubView::Trophies && GetTrophyTab() == 1 && GetTrophyPage() == 2;
+    SetHubView(ENurseryHubView::Home);
+    const bool bAchievementsOk = bUnlockFirst && bDupBlocked && bBonusOk && bAll30Named && bTrophyViewOk
+        && GetUnlockedAchievementCount() == 1;
+
+    const bool bAaaPlatformOk = bSpatialReverbOk && bHapticsOk && bAccessOk && bAchievementsOk;
+    UE_LOG(LogTemp, Display,
+        TEXT("NURSERY_AAA_PLATFORM (spatialReverb=%d, haptics=%d, access=%d, achievements30=%d)"),
+        bSpatialReverbOk, bHapticsOk, bAccessOk, bAchievementsOk);
+
+    const bool bReady = bAaaPlatformOk && bAaaContentOk && bAaaVisualsOk && bAaaRetentionOk && bLaunchIssuesOk && bHubV2Ok && bAaaPolish && bSubnauticaBiomech && bMap2Apex && bMorayLeviathan && bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
         && bOpenWaterMiss && bRockBlocksSight && bKilledJuvenile && bSwallowedJuvenile
         && bHit1 && bHit2 && bTear1 && bRivalAlerted && bEat1 && bTear2 && bEat2
         && bFirstMealGutOk && bGrewToStage2 && bGrewToStage3 && bSwallowedLiveChromis

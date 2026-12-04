@@ -95,16 +95,17 @@ void ANurseryHUD::EnsureUITextures()
 
 FVector2D ANurseryHUD::MeasureVecText(const FString& Text, int32 PixelSize, UFont* FallbackFont) const
 {
+    const int32 EffPx = FMath::Clamp(FMath::RoundToInt(static_cast<float>(PixelSize) * CachedTextScale), 8, 42);
     if (VectorFont && FSlateApplication::IsInitialized())
     {
         if (FSlateRenderer* Renderer = FSlateApplication::Get().GetRenderer())
         {
-            FSlateFontInfo FontInfo(VectorFont.Get(), PixelSize);
+            FSlateFontInfo FontInfo(VectorFont.Get(), EffPx);
             return Renderer->GetFontMeasureService()->Measure(Text, FontInfo);
         }
     }
     float W = 0.f, H = 0.f;
-    GetTextSize(Text, W, H, FallbackFont, FMath::Max(0.75f, PixelSize / 13.f));
+    GetTextSize(Text, W, H, FallbackFont, FMath::Max(0.75f, EffPx / 13.f));
     return FVector2D(W, H);
 }
 
@@ -114,12 +115,13 @@ void ANurseryHUD::DrawVecText(const FString& Text, float X, float Y, const FLine
     if (!Canvas || Text.IsEmpty() || Color.A <= 0.01f)
         return;
 
+    const int32 EffPx = FMath::Clamp(FMath::RoundToInt(static_cast<float>(PixelSize) * CachedTextScale), 8, 42);
     if (VectorFont && FSlateApplication::IsInitialized())
     {
-        FSlateFontInfo FontInfo(VectorFont.Get(), PixelSize);
+        FSlateFontInfo FontInfo(VectorFont.Get(), EffPx);
         if (bOutline)
         {
-            FontInfo.OutlineSettings.OutlineSize = FMath::Clamp(FMath::RoundToInt(PixelSize * 0.085f), 1, 4);
+            FontInfo.OutlineSettings.OutlineSize = FMath::Clamp(FMath::RoundToInt(EffPx * 0.085f), 1, 4);
             FontInfo.OutlineSettings.OutlineColor = FLinearColor(0.006f, 0.012f, 0.020f, Color.A * 0.96f);
         }
         FCanvasTextItem Item(FVector2D(X, Y), FText::FromString(Text), FontInfo, Color);
@@ -128,7 +130,7 @@ void ANurseryHUD::DrawVecText(const FString& Text, float X, float Y, const FLine
         return;
     }
 
-    const float Scale = FMath::Max(0.75f, PixelSize / 13.f);
+    const float Scale = FMath::Max(0.75f, EffPx / 13.f);
     DrawText(Text, FLinearColor(0.01f, 0.01f, 0.015f, Color.A * 0.92f), X + 1.5f, Y + 1.5f, FallbackFont, Scale);
     DrawText(Text, Color, X, Y, FallbackFont, Scale);
 }
@@ -484,207 +486,8 @@ void ANurseryHUD::ProcessMenuMouseAndRebind(APlayerController* PC, ANurserySwimm
                 continue;
             }
             bClickedUi = true;
-
-            if (Btn.Action == FName("SelectSpecies"))
-            {
-                if (Mode->GetSessionState() == ENurserySessionState::Title)
-                    Mode->SwitchPlayerSpecies(Player, static_cast<EPlayerSpecies>(Btn.Payload));
-            }
-            else if (Btn.Action == FName("SelectMap"))
-            {
-                if (Mode->GetSessionState() == ENurserySessionState::Title)
-                {
-                    NurseryAudio::PlayUiClick(GetWorld());
-                    Mode->SetActiveMap(Player, static_cast<ENurseryMap>(Btn.Payload));
-                }
-            }
-            else if (Btn.Action == FName("SelectMode"))
-            {
-                if (Mode->GetSessionState() == ENurserySessionState::Title)
-                {
-                    NurseryAudio::PlayUiClick(GetWorld());
-                    Mode->SetDiveMode(Player, static_cast<ENurseryDiveMode>(Btn.Payload));
-                }
-            }
-            else if (Btn.Action == FName("SelectDifficulty"))
-            {
-                if (Mode->GetSessionState() == ENurserySessionState::Title)
-                {
-                    NurseryAudio::PlayUiClick(GetWorld());
-                    Mode->SetDifficulty(static_cast<ENurseryDifficulty>(Btn.Payload));
-                }
-            }
-            else if (Btn.Action == FName("SelectTimeOfDay"))
-            {
-                if (Mode->GetSessionState() == ENurserySessionState::Title)
-                {
-                    NurseryAudio::PlayUiClick(GetWorld());
-                    Mode->SetTimeOfDayPreset(static_cast<ETimeOfDayPreset>(Btn.Payload));
-                }
-            }
-            else if (Btn.Action == FName("PhotoCycleTime"))
-            {
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->CycleTimeOfDayPreset();
-            }
-            else if (Btn.Action == FName("ToggleScreenShake"))
-            {
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->SetScreenShakeEnabled(!Mode->IsScreenShakeEnabled());
-            }
-            else if (Btn.Action == FName("ToggleHitStop"))
-            {
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->SetHitStopEnabled(!Mode->IsHitStopEnabled());
-            }
-            else if (Btn.Action == FName("CycleQuality"))
-            {
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->CycleGraphicsQuality();
-            }
-            else if (Btn.Action == FName("OpenLoadout"))
-            {
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->SetHubView(ENurseryHubView::Loadout);
-            }
-            else if (Btn.Action == FName("OpenCodex"))
-            {
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->SetHubView(ENurseryHubView::Codex);
-            }
-            else if (Btn.Action == FName("OpenEvolution"))
-            {
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->SetEvolutionSpeciesTab(static_cast<int32>(Mode->GetActiveSpecies()));
-                Mode->SetHubView(ENurseryHubView::Evolution);
-            }
-            else if (Btn.Action == FName("SelectEvoSpecies"))
-            {
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->SetEvolutionSpeciesTab(Btn.Payload);
-            }
-            else if (Btn.Action == FName("BuyEvolution"))
-            {
-                const EPlayerSpecies TargetSp = static_cast<EPlayerSpecies>(FMath::Clamp(Mode->GetEvolutionSpeciesTab(), 0, 2));
-                const EEvolutionStat TargetSt = static_cast<EEvolutionStat>(FMath::Clamp(Btn.Payload, 0, 3));
-                if (!Mode->PurchaseEvolution(TargetSp, TargetSt, Player))
-                    NurseryAudio::PlayUiHover(GetWorld());
-            }
-            else if (Btn.Action == FName("SelectMutation"))
-            {
-                const EPlayerSpecies TargetSp = static_cast<EPlayerSpecies>(FMath::Clamp(Mode->GetEvolutionSpeciesTab(), 0, 2));
-                const EEvolutionMutation Mut = static_cast<EEvolutionMutation>(FMath::Clamp(Btn.Payload, 0, 3));
-                if (!Mode->PurchaseOrEquipMutation(TargetSp, Mut, Player))
-                    NurseryAudio::PlayUiHover(GetWorld());
-            }
-            else if (Btn.Action == FName("UnequipMutation"))
-            {
-                const EPlayerSpecies TargetSp = static_cast<EPlayerSpecies>(FMath::Clamp(Mode->GetEvolutionSpeciesTab(), 0, 2));
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->UnequipMutation(TargetSp, Player);
-            }
-            else if (Btn.Action == FName("ResetTutorial"))
-            {
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->ResetTutorial();
-            }
-            else if (Btn.Action == FName("PhotoCapture"))
-            {
-                Mode->TriggerPhotoCapture();
-            }
-            else if (Btn.Action == FName("PhotoToggleDof"))
-            {
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->TogglePhotoDof();
-            }
-            else if (Btn.Action == FName("PhotoToggleBar"))
-            {
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->TogglePhotoToolbar();
-            }
-            else if (Btn.Action == FName("PhotoExit"))
-            {
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->TogglePhotoMode(Player);
-            }
-            else if (Btn.Action == FName("BackToHome"))
-            {
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->SetHubView(ENurseryHubView::Home);
-            }
-            else if (Btn.Action == FName("SelectCodex"))
-            {
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->SetCodexIndex(Btn.Payload);
-            }
-            else if (Btn.Action == FName("ToggleLang"))
-            {
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->ToggleLanguage();
-            }
-            else if (Btn.Action == FName("OpenKeybinds"))
-            {
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->SetKeybindsModalOpen(true);
-            }
-            else if (Btn.Action == FName("CloseKeybinds"))
-            {
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->SetKeybindsModalOpen(false);
-            }
-            else if (Btn.Action == FName("SetSettingsTab"))
-            {
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->SetSettingsTab(Btn.Payload);
-            }
-            else if (Btn.Action == FName("ToggleInvertY"))
-            {
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->SetInvertLookY(!Mode->IsInvertLookY());
-            }
-            else if (Btn.Action == FName("CycleWindowMode"))
-            {
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->CycleWindowMode();
-            }
-            else if (Btn.Action == FName("StartRebind"))
-            {
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->SetRebindingActionIndex(Btn.Payload);
-            }
-            else if (Btn.Action == FName("ResetKeybinds"))
-            {
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->ResetDefaultKeybinds();
-                Mode->SetRebindingActionIndex(INDEX_NONE);
-            }
-            else if (Btn.Action == FName("PlayDive"))
-            {
-                Mode->SetKeybindsModalOpen(false);
-                Mode->StartDive(Player);
-            }
-            else if (Btn.Action == FName("ResumeDive"))
-            {
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->SetKeybindsModalOpen(false);
-                Mode->TogglePauseState();
-            }
-            else if (Btn.Action == FName("RestartDive"))
-            {
-                Mode->SetKeybindsModalOpen(false);
-                Mode->StartDive(Player);
-            }
-            else if (Btn.Action == FName("ReturnHub"))
-            {
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->SetKeybindsModalOpen(false);
-                Mode->ReturnToTitle(Player);
-            }
-            else if (Btn.Action == FName("QuitGame"))
-            {
-                NurseryAudio::PlayUiClick(GetWorld());
-                Mode->QuitToDesktop();
-            }
+            bGamepadNavActive = false;
+            ExecuteButtonAction(Btn, Player, Mode);
             return;
         }
     }
@@ -709,6 +512,359 @@ void ANurseryHUD::ProcessMenuMouseAndRebind(APlayerController* PC, ANurserySwimm
     }
 }
 
+void ANurseryHUD::ExecuteButtonAction(const FUiButton& Btn, ANurserySwimmer* Player, ANurseryPreviewMode* Mode)
+{
+    if (!Mode)
+        return;
+
+    if (Btn.Action == FName("SelectSpecies"))
+    {
+        if (Mode->GetSessionState() == ENurserySessionState::Title)
+            Mode->SwitchPlayerSpecies(Player, static_cast<EPlayerSpecies>(Btn.Payload));
+    }
+    else if (Btn.Action == FName("SelectMap"))
+    {
+        if (Mode->GetSessionState() == ENurserySessionState::Title)
+        {
+            NurseryAudio::PlayUiClick(GetWorld());
+            Mode->SetActiveMap(Player, static_cast<ENurseryMap>(Btn.Payload));
+        }
+    }
+    else if (Btn.Action == FName("SelectMode"))
+    {
+        if (Mode->GetSessionState() == ENurserySessionState::Title)
+        {
+            NurseryAudio::PlayUiClick(GetWorld());
+            Mode->SetDiveMode(Player, static_cast<ENurseryDiveMode>(Btn.Payload));
+        }
+    }
+    else if (Btn.Action == FName("SelectDifficulty"))
+    {
+        if (Mode->GetSessionState() == ENurserySessionState::Title)
+        {
+            NurseryAudio::PlayUiClick(GetWorld());
+            Mode->SetDifficulty(static_cast<ENurseryDifficulty>(Btn.Payload));
+        }
+    }
+    else if (Btn.Action == FName("SelectTimeOfDay"))
+    {
+        if (Mode->GetSessionState() == ENurserySessionState::Title)
+        {
+            NurseryAudio::PlayUiClick(GetWorld());
+            Mode->SetTimeOfDayPreset(static_cast<ETimeOfDayPreset>(Btn.Payload));
+        }
+    }
+    else if (Btn.Action == FName("PhotoCycleTime"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->CycleTimeOfDayPreset();
+    }
+    else if (Btn.Action == FName("ToggleScreenShake"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->SetScreenShakeEnabled(!Mode->IsScreenShakeEnabled());
+    }
+    else if (Btn.Action == FName("ToggleHitStop"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->SetHitStopEnabled(!Mode->IsHitStopEnabled());
+    }
+    else if (Btn.Action == FName("CycleQuality"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->CycleGraphicsQuality();
+    }
+    else if (Btn.Action == FName("CycleColorblind"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->CycleColorblindMode();
+    }
+    else if (Btn.Action == FName("CycleTextScale"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->CycleUiTextScale();
+    }
+    else if (Btn.Action == FName("ToggleReducedMotion"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->SetReducedMotionEnabled(!Mode->IsReducedMotionEnabled());
+    }
+    else if (Btn.Action == FName("ToggleSubtitles"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->SetAudioSubtitlesEnabled(!Mode->IsAudioSubtitlesEnabled());
+    }
+    else if (Btn.Action == FName("ToggleHaptics"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->SetGamepadHapticsEnabled(!Mode->IsGamepadHapticsEnabled());
+    }
+    else if (Btn.Action == FName("OpenLoadout"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->SetHubView(ENurseryHubView::Loadout);
+        GamepadFocusIndex = 0;
+    }
+    else if (Btn.Action == FName("OpenCodex"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->SetHubView(ENurseryHubView::Codex);
+        GamepadFocusIndex = 0;
+    }
+    else if (Btn.Action == FName("OpenEvolution"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->SetEvolutionSpeciesTab(static_cast<int32>(Mode->GetActiveSpecies()));
+        Mode->SetHubView(ENurseryHubView::Evolution);
+        GamepadFocusIndex = 0;
+    }
+    else if (Btn.Action == FName("OpenTrophies"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->SetHubView(ENurseryHubView::Trophies);
+        GamepadFocusIndex = 0;
+    }
+    else if (Btn.Action == FName("SetTrophyTab"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->SetTrophyTab(Btn.Payload);
+    }
+    else if (Btn.Action == FName("SetTrophyPage"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->SetTrophyPage(Btn.Payload);
+    }
+    else if (Btn.Action == FName("SelectEvoSpecies"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->SetEvolutionSpeciesTab(Btn.Payload);
+    }
+    else if (Btn.Action == FName("BuyEvolution"))
+    {
+        const EPlayerSpecies TargetSp = static_cast<EPlayerSpecies>(FMath::Clamp(Mode->GetEvolutionSpeciesTab(), 0, 2));
+        const EEvolutionStat TargetSt = static_cast<EEvolutionStat>(FMath::Clamp(Btn.Payload, 0, 3));
+        if (!Mode->PurchaseEvolution(TargetSp, TargetSt, Player))
+            NurseryAudio::PlayUiHover(GetWorld());
+    }
+    else if (Btn.Action == FName("SelectMutation"))
+    {
+        const EPlayerSpecies TargetSp = static_cast<EPlayerSpecies>(FMath::Clamp(Mode->GetEvolutionSpeciesTab(), 0, 2));
+        const EEvolutionMutation Mut = static_cast<EEvolutionMutation>(FMath::Clamp(Btn.Payload, 0, 3));
+        if (!Mode->PurchaseOrEquipMutation(TargetSp, Mut, Player))
+            NurseryAudio::PlayUiHover(GetWorld());
+    }
+    else if (Btn.Action == FName("UnequipMutation"))
+    {
+        const EPlayerSpecies TargetSp = static_cast<EPlayerSpecies>(FMath::Clamp(Mode->GetEvolutionSpeciesTab(), 0, 2));
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->UnequipMutation(TargetSp, Player);
+    }
+    else if (Btn.Action == FName("ResetTutorial"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->ResetTutorial();
+    }
+    else if (Btn.Action == FName("PhotoCapture"))
+    {
+        Mode->TriggerPhotoCapture();
+    }
+    else if (Btn.Action == FName("PhotoToggleDof"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->TogglePhotoDof();
+    }
+    else if (Btn.Action == FName("PhotoToggleBar"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->TogglePhotoToolbar();
+    }
+    else if (Btn.Action == FName("PhotoExit"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->TogglePhotoMode(Player);
+    }
+    else if (Btn.Action == FName("BackToHome"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->SetHubView(ENurseryHubView::Home);
+        GamepadFocusIndex = 0;
+    }
+    else if (Btn.Action == FName("SelectCodex"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->SetCodexIndex(Btn.Payload);
+    }
+    else if (Btn.Action == FName("ToggleLang"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->ToggleLanguage();
+    }
+    else if (Btn.Action == FName("OpenKeybinds"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->SetKeybindsModalOpen(true);
+        GamepadFocusIndex = 0;
+    }
+    else if (Btn.Action == FName("CloseKeybinds"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->SetKeybindsModalOpen(false);
+        GamepadFocusIndex = 0;
+    }
+    else if (Btn.Action == FName("SetSettingsTab"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->SetSettingsTab(Btn.Payload);
+    }
+    else if (Btn.Action == FName("ToggleInvertY"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->SetInvertLookY(!Mode->IsInvertLookY());
+    }
+    else if (Btn.Action == FName("CycleWindowMode"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->CycleWindowMode();
+    }
+    else if (Btn.Action == FName("StartRebind"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->SetRebindingActionIndex(Btn.Payload);
+    }
+    else if (Btn.Action == FName("ResetKeybinds"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->ResetDefaultKeybinds();
+        Mode->SetRebindingActionIndex(INDEX_NONE);
+    }
+    else if (Btn.Action == FName("PlayDive"))
+    {
+        Mode->SetKeybindsModalOpen(false);
+        Mode->StartDive(Player);
+    }
+    else if (Btn.Action == FName("ResumeDive"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->SetKeybindsModalOpen(false);
+        Mode->TogglePauseState();
+    }
+    else if (Btn.Action == FName("RestartDive"))
+    {
+        Mode->SetKeybindsModalOpen(false);
+        Mode->StartDive(Player);
+    }
+    else if (Btn.Action == FName("ReturnHub"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->SetKeybindsModalOpen(false);
+        Mode->ReturnToTitle(Player);
+    }
+    else if (Btn.Action == FName("QuitGame"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->QuitToDesktop();
+    }
+}
+
+void ANurseryHUD::ProcessGamepadUiNavigation(APlayerController* PC, ANurserySwimmer* Player, ANurseryPreviewMode* Mode)
+{
+    if (!PC || !Mode || Buttons.Num() == 0 || Mode->GetRebindingActionIndex() != INDEX_NONE)
+        return;
+
+    const float Dt = GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.016f;
+    GamepadNavCooldown = FMath::Max(0.f, GamepadNavCooldown - Dt);
+
+    if (bHasValidMousePos && LastMousePos.X > -1000.f && FVector2D::DistSquared(MousePos, LastMousePos) > 16.f)
+        bGamepadNavActive = false;
+
+    const float StickY = PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftY);
+    const float StickX = PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftX);
+    const bool bUp = PC->WasInputKeyJustPressed(EKeys::Gamepad_DPad_Up) || (StickY > 0.58f && GamepadNavCooldown <= 0.f);
+    const bool bDown = PC->WasInputKeyJustPressed(EKeys::Gamepad_DPad_Down) || (StickY < -0.58f && GamepadNavCooldown <= 0.f);
+    const bool bLeft = PC->WasInputKeyJustPressed(EKeys::Gamepad_DPad_Left) || (StickX < -0.58f && GamepadNavCooldown <= 0.f);
+    const bool bRight = PC->WasInputKeyJustPressed(EKeys::Gamepad_DPad_Right) || (StickX > 0.58f && GamepadNavCooldown <= 0.f);
+    const bool bConfirm = PC->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Bottom);
+    const bool bBack = PC->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Right);
+    const bool bLB = PC->WasInputKeyJustPressed(EKeys::Gamepad_LeftShoulder);
+    const bool bRB = PC->WasInputKeyJustPressed(EKeys::Gamepad_RightShoulder);
+
+    if (bUp || bDown || bLeft || bRight)
+    {
+        bGamepadNavActive = true;
+        GamepadNavCooldown = 0.20f;
+        if (GamepadFocusIndex < 0 || GamepadFocusIndex >= Buttons.Num())
+            GamepadFocusIndex = 0;
+        else
+        {
+            const int32 Step = (bDown || bRight) ? 1 : -1;
+            GamepadFocusIndex = (GamepadFocusIndex + Step + Buttons.Num()) % Buttons.Num();
+        }
+        NurseryAudio::PlayUiHover(GetWorld());
+        Mode->TriggerGamepadHaptics(0.12f, 0.04f, false);
+    }
+
+    // LB / RB Tab Switching across Settings, Evolution Lab, Trophy Room & Loadout!
+    if (bLB || bRB)
+    {
+        bGamepadNavActive = true;
+        const int32 Dir = bRB ? 1 : -1;
+        NurseryAudio::PlayUiClick(GetWorld());
+        if (Mode->IsKeybindsModalOpen())
+            Mode->SetSettingsTab((Mode->GetSettingsTab() + Dir + 3) % 3);
+        else if (Mode->GetHubView() == ENurseryHubView::Evolution)
+            Mode->SetEvolutionSpeciesTab((Mode->GetEvolutionSpeciesTab() + Dir + 3) % 3);
+        else if (Mode->GetHubView() == ENurseryHubView::Trophies)
+            Mode->SetTrophyTab((Mode->GetTrophyTab() + 1) % 2);
+        else if (Mode->GetHubView() == ENurseryHubView::Loadout && Player)
+            Mode->SwitchPlayerSpecies(Player, static_cast<EPlayerSpecies>((static_cast<int32>(Mode->GetActiveSpecies()) + Dir + 3) % 3));
+        GamepadFocusIndex = 0;
+        return;
+    }
+
+    // B / Circle: Smart Back Navigation
+    if (bBack)
+    {
+        bGamepadNavActive = true;
+        NurseryAudio::PlayUiClick(GetWorld());
+        if (Mode->IsKeybindsModalOpen())
+            Mode->SetKeybindsModalOpen(false);
+        else if (Mode->IsPhotoModeActive())
+            Mode->TogglePhotoMode(Player);
+        else if (Mode->GetSessionState() == ENurserySessionState::Paused)
+            Mode->TogglePauseState();
+        else if (Mode->GetHubView() != ENurseryHubView::Home)
+            Mode->SetHubView(ENurseryHubView::Home);
+        GamepadFocusIndex = 0;
+        return;
+    }
+
+    // A / Cross: Confirm Currently Focused Button
+    if (bConfirm && bGamepadNavActive && Buttons.IsValidIndex(GamepadFocusIndex))
+    {
+        Mode->TriggerGamepadHaptics(0.24f, 0.06f, false);
+        ExecuteButtonAction(Buttons[GamepadFocusIndex], Player, Mode);
+        return;
+    }
+
+    // Draw Glowing Gold Gamepad Focus Ring + Compact Gamepad Prompt Strip whenever Gamepad Nav is active!
+    if (bGamepadNavActive && Buttons.IsValidIndex(GamepadFocusIndex) && Canvas)
+    {
+        const FUiButton& F = Buttons[GamepadFocusIndex];
+        const float Pulse = 0.65f + 0.35f * FMath::Sin((GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f) * 8.f);
+        const FLinearColor FocusCol(1.0f, 0.84f, 0.24f, 0.85f + 0.15f * Pulse);
+        DrawPill(F.X - 3.f, F.Y - 3.f, F.W + 6.f, F.H + 6.f, FLinearColor(1.f, 0.85f, 0.25f, 0.08f * Pulse), FocusCol);
+
+        UFont* FallbackFont = GEngine ? GEngine->GetSmallFont() : nullptr;
+        const FString PadHint = Mode->IsThai()
+            ? TEXT("[D-PAD] เลือก  ·  [A] ยืนยัน  ·  [B] ย้อนกลับ  ·  [LB/RB] เปลี่ยนแท็บ")
+            : TEXT("[D-PAD] NAVIGATE  ·  [A] SELECT  ·  [B] BACK  ·  [LB/RB] SWITCH TAB");
+        const FVector2D Hsz = MeasureVecText(PadHint, 11, FallbackFont);
+        DrawChamferPanel((Canvas->SizeX - Hsz.X - 28.f) * 0.5f, Canvas->SizeY - 32.f, Hsz.X + 28.f, 24.f, 5.f,
+            FgPalette::DarkBezel, FgPalette::GoldAccent, 0.04f);
+        DrawVecText(PadHint, (Canvas->SizeX - Hsz.X) * 0.5f, Canvas->SizeY - 27.f, FgPalette::GoldAccent, 11, FallbackFont, true);
+    }
+}
+
 void ANurseryHUD::DrawTitleSanctuary(const ANurserySwimmer* Player, ANurseryPreviewMode* Mode, UFont* FallbackFont, float UiAlpha)
 {
     const float W = Canvas->SizeX;
@@ -725,7 +881,7 @@ void ANurseryHUD::DrawTitleSanctuary(const ANurserySwimmer* Player, ANurseryPrev
 
     const float Slide = (1.f - FMath::SmoothStep(0.f, 1.f, ColdBootTime / 0.65f)) * -28.f;
     const float LeftX = 30.f + Slide;
-    const float MenuW = 308.f;
+    const float MenuW = 322.f;
 
     // 1. TOP-LEFT: Iconic FISH UR FOOD Emblem Logo
     float CurY = 16.f;
@@ -757,7 +913,7 @@ void ANurseryHUD::DrawTitleSanctuary(const ANurserySwimmer* Player, ANurseryPrev
             : (Mode->GetDiveMode() == ENurseryDiveMode::Survival
                 ? FgPalette::Loc(bThai, TEXT("Survival"), TEXT("เอาตัวรอด"))
                 : FgPalette::Loc(bThai, TEXT("Campaign"), TEXT("ภารกิจ"))));
-    const FString LoadoutLine = FString::Printf(TEXT("%s  ·  %s  ·  %s"), SpecShort, *MapShort, ModeShort);
+    const FString LoadoutLine = FString::Printf(TEXT("%s · %s · %s"), SpecShort, *MapShort, ModeShort);
 
     // 2. CLEAN SANCTUARY VERTICAL MENU (6 crisp items — zero clutter!)
     {
@@ -783,42 +939,50 @@ void ANurseryHUD::DrawTitleSanctuary(const ANurserySwimmer* Player, ANurseryPrev
         CurY += BtnH + 10.f;
     }
 
-    DrawClickButton(LeftX, CurY, MenuW, 48.f,
+    DrawClickButton(LeftX, CurY, MenuW, 44.f,
         FgPalette::Loc(bThai, TEXT("FISH & REEF PREP"), TEXT("เลือกปลา & แผนที่ทะเล")),
         FgPalette::Loc(bThai, TEXT("3 Species · 4 Biomes · 4 Modes"), TEXT("เปลี่ยนชนิดปลา แผนที่ทั้ง 4 โซน & โหมด")),
-        FName("OpenLoadout"), 0, false, FgPalette::GoldAccent, FallbackFont, 15, UiAlpha);
-    CurY += 56.f;
+        FName("OpenLoadout"), 0, false, FgPalette::GoldAccent, FallbackFont, 14, UiAlpha);
+    CurY += 50.f;
 
-    DrawClickButton(LeftX, CurY, MenuW, 48.f,
+    DrawClickButton(LeftX, CurY, MenuW, 44.f,
         FgPalette::Loc(bThai, TEXT("EVOLUTION LAB"), TEXT("ศูนย์วิวัฒนาการปลา")),
-        bThai ? FString::Printf(TEXT("%d ไข่มุก · อัปเกรดพลังถาวร 4 สาย"), Mode->GetPearls())
-              : FString::Printf(TEXT("%d Pearls · 4 Upgrade Trees"), Mode->GetPearls()),
-        FName("OpenEvolution"), 0, false, FgPalette::GoldAccent, FallbackFont, 15, UiAlpha);
-    CurY += 56.f;
+        bThai ? FString::Printf(TEXT("%d ไข่มุก · 4 สาย + ชุดกลายพันธุ์"), Mode->GetPearls())
+              : FString::Printf(TEXT("%d Pearls · 4 Trees + Mutations"), Mode->GetPearls()),
+        FName("OpenEvolution"), 0, false, FgPalette::GoldAccent, FallbackFont, 14, UiAlpha);
+    CurY += 50.f;
 
     const int32 DiscCount = Mode->GetDiscoveredSpeciesCount();
     const int32 DiscPct = FMath::RoundToInt((static_cast<float>(DiscCount) / static_cast<float>(NurseryRules::CodexSpeciesCount)) * 100.f);
-    DrawClickButton(LeftX, CurY, MenuW, 46.f,
+    DrawClickButton(LeftX, CurY, MenuW, 44.f,
         FgPalette::Loc(bThai, TEXT("REEF CODEX"), TEXT("สารานุกรมสัตว์ทะเล")),
         bThai ? FString::Printf(TEXT("ค้นพบแล้ว %d/7 สายพันธุ์ (%d%%)"), DiscCount, DiscPct)
               : FString::Printf(TEXT("Discovered %d/7 Species (%d%%)"), DiscCount, DiscPct),
-        FName("OpenCodex"), 0, false, FgPalette::MorayEmerald, FallbackFont, 15, UiAlpha);
-    CurY += 54.f;
+        FName("OpenCodex"), 0, false, FgPalette::MorayEmerald, FallbackFont, 14, UiAlpha);
+    CurY += 50.f;
 
-    DrawClickButton(LeftX, CurY, MenuW, 46.f,
-        FgPalette::Loc(bThai, TEXT("SETTINGS & KEYBINDS"), TEXT("ตั้งค่าปุ่ม เสียง & หน้าจอ")),
-        FgPalette::Loc(bThai, TEXT("15 Keys · Audio · Mouse · Display"), TEXT("ตั้งค่า 15 ปุ่ม · เสียง · เมาส์ · โหมดจอ")),
-        FName("OpenKeybinds"), 0, false, FgPalette::AquaAccent, FallbackFont, 15, UiAlpha);
-    CurY += 54.f;
+    const int32 AchCount = Mode->GetUnlockedAchievementCount();
+    DrawClickButton(LeftX, CurY, MenuW, 44.f,
+        FgPalette::Loc(bThai, TEXT("TROPHIES & STATS"), TEXT("ถ้วยรางวัล & สถิติ")),
+        bThai ? FString::Printf(TEXT("ปลดล็อก %d/30 ถ้วย · บอส %d/4"), AchCount, Mode->GetDefeatedBossCount())
+              : FString::Printf(TEXT("Unlocked %d/30 Trophies · Bosses %d/4"), AchCount, Mode->GetDefeatedBossCount()),
+        FName("OpenTrophies"), 0, false, FgPalette::AmberWarn, FallbackFont, 14, UiAlpha);
+    CurY += 50.f;
 
-    DrawClickButton(LeftX, CurY, MenuW, 38.f,
+    DrawClickButton(LeftX, CurY, MenuW, 44.f,
+        FgPalette::Loc(bThai, TEXT("SETTINGS & ACCESS"), TEXT("ตั้งค่าปุ่ม เสียง & ช่วยเหลือ")),
+        FgPalette::Loc(bThai, TEXT("Keys · Audio · Gamepad · Colorblind"), TEXT("15 ปุ่ม · เสียง · จอย · โหมดตาบอดสี")),
+        FName("OpenKeybinds"), 0, false, FgPalette::AquaAccent, FallbackFont, 14, UiAlpha);
+    CurY += 50.f;
+
+    DrawClickButton(LeftX, CurY, MenuW, 36.f,
         FgPalette::Loc(bThai, TEXT("LANGUAGE : ENGLISH"), TEXT("ภาษา : ไทย (THAI)")), TEXT(""),
-        FName("ToggleLang"), 0, false, FgPalette::AbyssBlue, FallbackFont, 14, UiAlpha);
+        FName("ToggleLang"), 0, false, FgPalette::AbyssBlue, FallbackFont, 13, UiAlpha);
 
     // Bottom-left Quit button with generous sanctuary spacing
-    DrawClickButton(LeftX, H - 54.f, MenuW, 38.f,
+    DrawClickButton(LeftX, H - 52.f, MenuW, 36.f,
         FgPalette::Loc(bThai, TEXT("QUIT GAME"), TEXT("ออกจากเกม")), TEXT(""),
-        FName("QuitGame"), 0, false, FgPalette::HealthRed, FallbackFont, 14, UiAlpha);
+        FName("QuitGame"), 0, false, FgPalette::HealthRed, FallbackFont, 13, UiAlpha);
 
     // 3. TOP-RIGHT: Progression & Pearl Vault Strip with crisp drawn pearl emblem!
     {
@@ -1779,6 +1943,163 @@ void ANurseryHUD::DrawDiveReportModal(ANurseryPreviewMode* Mode, UFont* Fallback
         FName("OpenEvolution"), 0, true, FgPalette::GoldAccent, FallbackFont, 15);
 }
 
+void ANurseryHUD::DrawTrophyRoomModal(ANurseryPreviewMode* Mode, UFont* FallbackFont)
+{
+    if (!Mode)
+        return;
+    Buttons.Reset();
+    Sliders.Reset();
+
+    const float W = Canvas->SizeX;
+    const float H = Canvas->SizeY;
+    const bool bThai = Mode->IsThai();
+    const int32 Tab = Mode->GetTrophyTab();
+    const int32 Page = Mode->GetTrophyPage();
+    const int32 Unlocked = Mode->GetUnlockedAchievementCount();
+    const int32 Pct = FMath::RoundToInt((static_cast<float>(Unlocked) / 30.f) * 100.f);
+
+    DrawRect(FLinearColor(0.003f, 0.010f, 0.020f, 0.82f), 0.f, 0.f, W, H);
+
+    const float ModalW = FMath::Min(896.f, W - 40.f);
+    const float ModalH = 620.f;
+    const float Mx = (W - ModalW) * 0.5f;
+    const float My = (H - ModalH) * 0.5f;
+
+    DrawChamferPanel(Mx, My, ModalW, ModalH, 12.f, FgPalette::DarkBezel, FgPalette::GoldAccent, 0.05f);
+    DrawRect(FLinearColor(1.0f, 0.78f, 0.20f, 0.09f), Mx + 12.f, My + 2.f, ModalW - 24.f, 58.f);
+
+    const FString Title = FgPalette::Loc(bThai, TEXT("TROPHY ROOM & CAREER STATS"), TEXT("ห้องถ้วยรางวัล & สถิติตลอดชีวิต"));
+    DrawVecText(Title, Mx + 26.f, My + 10.f, FgPalette::TextWhite, 22, FallbackFont, true);
+    const FString Sub = bThai
+        ? FString::Printf(TEXT("ปลดล็อกถ้วยรางวัลแล้ว %d / 30 (%d%%)  ·  ทุกถ้วยมอบโบนัส +20 ไข่มุก"), Unlocked, Pct)
+        : FString::Printf(TEXT("Unlocked %d / 30 Achievements (%d%%)  ·  Each Trophy grants +20 Bonus Pearls"), Unlocked, Pct);
+    DrawVecText(Sub, Mx + 26.f, My + 38.f, FgPalette::GoldAccent, 11, FallbackFont, false);
+
+    // Top 2-Tab Switcher
+    const float TabY = My + 66.f;
+    const float TabW = (ModalW - 56.f) * 0.5f;
+    DrawClickButton(Mx + 22.f, TabY, TabW, 38.f,
+        bThai ? FString::Printf(TEXT("ถ้วยรางวัล (%d / 30)"), Unlocked) : FString::Printf(TEXT("ACHIEVEMENTS (%d / 30)"), Unlocked),
+        TEXT(""), FName("SetTrophyTab"), 0, Tab == 0, FgPalette::GoldAccent, FallbackFont, 14);
+    DrawClickButton(Mx + 34.f + TabW, TabY, TabW, 38.f,
+        FgPalette::Loc(bThai, TEXT("CAREER STATS (LIFETIME)"), TEXT("สถิติตลอดชีวิต (CAREER STATS)")),
+        TEXT(""), FName("SetTrophyTab"), 1, Tab == 1, FgPalette::AquaAccent, FallbackFont, 14);
+
+    if (Tab == 0)
+    {
+        // Page Switcher (3 pages x 10 achievements = 30 Achievements!)
+        const float PageY = TabY + 46.f;
+        const float PageW = (ModalW - 68.f) / 3.f;
+        const TCHAR* PageEn[3] = { TEXT("1 · HUNT & FRENZY (1-10)"), TEXT("2 · EXPLORE & MASTERY (11-20)"), TEXT("3 · BOSSES & META (21-30)") };
+        const TCHAR* PageTh[3] = { TEXT("หน้า 1 · ล่า & คลั่ง (1-10)"), TEXT("หน้า 2 · สำรวจ & สายพันธุ์ (11-20)"), TEXT("หน้า 3 · บอส & วิวัฒนาการ (21-30)") };
+        for (int32 p = 0; p < 3; ++p)
+        {
+            DrawClickButton(Mx + 22.f + p * (PageW + 12.f), PageY, PageW, 30.f,
+                FgPalette::Loc(bThai, PageEn[p], PageTh[p]), TEXT(""),
+                FName("SetTrophyPage"), p, Page == p, FgPalette::AquaAccent, FallbackFont, 11);
+        }
+
+        const float GridY = PageY + 40.f;
+        const float ColGap = 14.f;
+        const float CardW = (ModalW - 44.f - ColGap) * 0.5f;
+        const float CardH = 74.f;
+        const int32 StartIdx = Page * 10;
+
+        for (int32 i = 0; i < 10; ++i)
+        {
+            const int32 AchIdx = StartIdx + i;
+            if (AchIdx >= 30) break;
+            const EAchievementId Id = static_cast<EAchievementId>(AchIdx);
+            const bool bDone = Mode->IsAchievementUnlocked(Id);
+            const int32 Col = i / 5;
+            const int32 Row = i % 5;
+            const float Cx = Mx + 22.f + Col * (CardW + ColGap);
+            const float Cy = GridY + Row * (CardH + 8.f);
+
+            const FLinearColor BorderCol = bDone ? FgPalette::GoldAccent : FLinearColor(0.20f, 0.30f, 0.38f, 0.65f);
+            const FLinearColor FillCol = bDone ? FLinearColor(0.06f, 0.13f, 0.16f, 0.95f) : FgPalette::DarkCard;
+            DrawChamferPanel(Cx, Cy, CardW, CardH, 7.f, FillCol, BorderCol, bDone ? 0.07f : 0.02f);
+
+            // Trophy Medallion Emblem
+            const FVector2D MedC(Cx + 28.f, Cy + CardH * 0.5f);
+            DrawArcSegment(MedC, 0.f, 15.f, 0.f, 360.f,
+                bDone ? FgPalette::GoldAccent : FLinearColor(0.12f, 0.18f, 0.24f, 0.9f),
+                bDone ? FLinearColor(0.95f, 0.45f, 0.08f, 1.f) : FLinearColor(0.24f, 0.34f, 0.42f, 0.8f));
+            const FString NumBadge = FString::Printf(TEXT("%02d"), AchIdx + 1);
+            const FVector2D Nsz = MeasureVecText(NumBadge, 11, FallbackFont);
+            DrawVecText(NumBadge, MedC.X - Nsz.X * 0.5f, MedC.Y - Nsz.Y * 0.5f,
+                bDone ? FLinearColor(0.02f, 0.04f, 0.06f, 1.f) : FgPalette::TextMuted, 11, FallbackFont, false);
+
+            DrawVecText(ANurseryPreviewMode::GetAchievementName(Id, bThai), Cx + 52.f, Cy + 12.f,
+                bDone ? FgPalette::GoldAccent : FgPalette::TextWhite, 13, FallbackFont, true);
+            DrawVecText(ANurseryPreviewMode::GetAchievementDesc(Id, bThai), Cx + 52.f, Cy + 36.f,
+                bDone ? FgPalette::TextWhite : FgPalette::TextMuted, 10, FallbackFont, false);
+
+            const FString Tag = bDone
+                ? FgPalette::Loc(bThai, TEXT("UNLOCKED"), TEXT("ปลดล็อกแล้ว"))
+                : FgPalette::Loc(bThai, TEXT("LOCKED"), TEXT("ยังไม่ปลดล็อก"));
+            const FVector2D Tgsz = MeasureVecText(Tag, 10, FallbackFont);
+            DrawVecText(Tag, Cx + CardW - Tgsz.X - 12.f, Cy + 13.f,
+                bDone ? FgPalette::MorayEmerald : FLinearColor(0.45f, 0.54f, 0.62f, 0.85f), 10, FallbackFont, true);
+        }
+    }
+    else
+    {
+        // Tab 1: Executive 12-Tile Lifetime Career Stats Dashboard (3 rows x 4 cols)
+        const int32 TotalSec = FMath::FloorToInt(Mode->GetLifetimeDiveSeconds());
+        const int32 BestSurv = FMath::FloorToInt(Mode->GetBestSurvivalSeconds());
+        const int32 DiscPct = FMath::RoundToInt((static_cast<float>(Mode->GetDiscoveredSpeciesCount()) / 7.f) * 100.f);
+
+        const FString LabelsEn[12] = {
+            TEXT("TOTAL DIVE TIME"), TEXT("PREY HUNTED"), TEXT("APEX BOSSES"), TEXT("ACHIEVEMENTS"),
+            TEXT("BEST BITE COMBO"), TEXT("TOTAL FRENZIES"), TEXT("CONTRACTS DONE"), TEXT("LIFETIME PEARLS"),
+            TEXT("CODEX SCANNED"), TEXT("MUTATIONS OWNED"), TEXT("BEST TIMED SCORE"), TEXT("BEST SURVIVAL")
+        };
+        const FString LabelsTh[12] = {
+            TEXT("เวลาดำน้ำสะสม"), TEXT("ล่าเหยื่อรวม"), TEXT("บอสที่สังหาร"), TEXT("ถ้วยรางวัล"),
+            TEXT("คอมโบสูงสุด"), TEXT("โหมดคลั่งรวม"), TEXT("ภารกิจสำเร็จ"), TEXT("ไข่มุกสะสมรวม"),
+            TEXT("สแกน CODEX"), TEXT("ชุดกลายพันธุ์"), TEXT("คะแนนจับเวลา"), TEXT("เอาตัวรอดนานสุด")
+        };
+        const FString Vals[12] = {
+            FString::Printf(TEXT("%dh %02dm"), TotalSec / 3600, (TotalSec % 3600) / 60),
+            FString::FromInt(Mode->GetSavedTotalKills()),
+            FString::Printf(TEXT("%d / 4"), Mode->GetDefeatedBossCount()),
+            FString::Printf(TEXT("%d / 30"), Unlocked),
+            FString::Printf(TEXT("x%d"), Mode->GetBestComboEver()),
+            FString::FromInt(Mode->GetLifetimeFrenzies()),
+            FString::FromInt(Mode->GetLifetimeContractsDone()),
+            FString::FromInt(FMath::Max(Mode->GetLifetimePearlsEarned(), Mode->GetPearls())),
+            FString::Printf(TEXT("%d%%"), DiscPct),
+            FString::Printf(TEXT("%d / 9"), Mode->GetUnlockedMutationTotalCount()),
+            FString::FromInt(Mode->GetBestTimedScore()),
+            FString::Printf(TEXT("%02d:%02d"), BestSurv / 60, BestSurv % 60)
+        };
+        const FLinearColor Cols[12] = {
+            FgPalette::AquaAccent, FgPalette::FoodGreen, FgPalette::HealthRed, FgPalette::GoldAccent,
+            FgPalette::AmberWarn, FgPalette::HealthRed, FgPalette::MorayEmerald, FgPalette::GoldAccent,
+            FgPalette::MorayEmerald, FLinearColor(0.78f, 0.34f, 1.0f, 1.f), FgPalette::AquaAccent, FgPalette::AmberWarn
+        };
+
+        const float GridY = TabY + 54.f;
+        const float Gap = 14.f;
+        const float TileW = (ModalW - 44.f - Gap * 3.f) / 4.f;
+        const float TileH = 118.f;
+        for (int32 m = 0; m < 12; ++m)
+        {
+            const float Tx = Mx + 22.f + (m % 4) * (TileW + Gap);
+            const float Ty = GridY + (m / 4) * (TileH + 14.f);
+            DrawChamferPanel(Tx, Ty, TileW, TileH, 8.f, FgPalette::DarkCard, FgPalette::WithAlpha(Cols[m], 0.72f), 0.04f);
+            DrawVecText(bThai ? LabelsTh[m] : LabelsEn[m], Tx + 14.f, Ty + 16.f, FgPalette::TextMuted, 11, FallbackFont, false);
+            DrawVecText(Vals[m], Tx + 14.f, Ty + 52.f, Cols[m], 24, FallbackFont, true);
+        }
+    }
+
+    const float FootY = My + ModalH - 52.f;
+    DrawClickButton(Mx + 22.f, FootY, 224.f, 38.f,
+        FgPalette::Loc(bThai, TEXT("<  BACK TO SANCTUARY"), TEXT("<  กลับหน้าหลัก")), TEXT(""),
+        FName("BackToHome"), 0, false, FgPalette::AquaAccent, FallbackFont, 14);
+}
+
 void ANurseryHUD::DrawPhotoModeOverlay(ANurserySwimmer* Player, ANurseryPreviewMode* Mode, UFont* FallbackFont)
 {
     if (!Mode)
@@ -1868,15 +2189,18 @@ void ANurseryHUD::DrawSettingsModal(ANurseryPreviewMode* Mode, UFont* FallbackFo
     const FVector2D Tsz = MeasureVecText(Title, 22, FallbackFont);
     DrawVecText(Title, Mx + (ModalW - Tsz.X) * 0.5f, My + 14.f, FgPalette::TextWhite, 22, FallbackFont, true);
 
-    // Top Tab Switcher: [KEYBINDS (15)] | [AUDIO, MOUSE & DISPLAY]
+    // Top 3-Tab Switcher: [KEYBINDS (15)] | [AUDIO & DISPLAY] | [ACCESSIBILITY & GAMEPAD]
     const float TabY = My + 64.f;
-    const float TabW = (ModalW - 60.f) * 0.5f;
+    const float TabW = (ModalW - 72.f) / 3.f;
     DrawClickButton(Mx + 24.f, TabY, TabW, 38.f,
-        FgPalette::Loc(bThai, TEXT("KEYBINDS  (15 ACTIONS)"), TEXT("ตั้งค่าปุ่มควบคุม  (15 คำสั่ง)")), TEXT(""),
-        FName("SetSettingsTab"), 0, Tab == 0, FgPalette::AquaAccent, FallbackFont, 14);
+        FgPalette::Loc(bThai, TEXT("KEYBINDS (15)"), TEXT("ปุ่มควบคุม (15)")), TEXT(""),
+        FName("SetSettingsTab"), 0, Tab == 0, FgPalette::AquaAccent, FallbackFont, 13);
     DrawClickButton(Mx + 36.f + TabW, TabY, TabW, 38.f,
-        FgPalette::Loc(bThai, TEXT("AUDIO, MOUSE & DISPLAY"), TEXT("เสียง · เมาส์ · โหมดหน้าจอ")), TEXT(""),
-        FName("SetSettingsTab"), 1, Tab == 1, FgPalette::GoldAccent, FallbackFont, 14);
+        FgPalette::Loc(bThai, TEXT("AUDIO & DISPLAY"), TEXT("เสียง & หน้าจอ")), TEXT(""),
+        FName("SetSettingsTab"), 1, Tab == 1, FgPalette::GoldAccent, FallbackFont, 13);
+    DrawClickButton(Mx + 48.f + TabW * 2.f, TabY, TabW, 38.f,
+        FgPalette::Loc(bThai, TEXT("ACCESSIBILITY"), TEXT("การเข้าถึง & จอย")), TEXT(""),
+        FName("SetSettingsTab"), 2, Tab == 2, FgPalette::MorayEmerald, FallbackFont, 13);
 
     if (Tab == 0)
     {
@@ -1959,7 +2283,7 @@ void ANurseryHUD::DrawSettingsModal(ANurseryPreviewMode* Mode, UFont* FallbackFo
             FgPalette::Loc(bThai, TEXT("DONE / CLOSE"), TEXT("เสร็จสิ้น / ปิด")), TEXT(""),
             FName("CloseKeybinds"), 0, true, FgPalette::AquaAccent, FallbackFont, 15);
     }
-    else
+    else if (Tab == 1)
     {
         // Tab 1: Interactive Audio, Mouse & Display Sliders + Toggles!
         const float PadX = 36.f;
@@ -2032,6 +2356,81 @@ void ANurseryHUD::DrawSettingsModal(ANurseryPreviewMode* Mode, UFont* FallbackFo
         DrawClickButton(Mx + 24.f, FootY, 224.f, 40.f,
             FgPalette::Loc(bThai, TEXT("REPLAY TUTORIAL"), TEXT("เล่นบทสอนอีกครั้ง")), TEXT(""),
             FName("ResetTutorial"), 0, !Mode->IsTutorialCompleted(), FgPalette::MorayEmerald, FallbackFont, 13);
+        DrawClickButton(Mx + ModalW - 24.f - 210.f, FootY, 210.f, 40.f,
+            FgPalette::Loc(bThai, TEXT("DONE / CLOSE"), TEXT("เสร็จสิ้น / ปิด")), TEXT(""),
+            FName("CloseKeybinds"), 0, true, FgPalette::AquaAccent, FallbackFont, 15);
+    }
+    else
+    {
+        // Tab 2 (#150 Gamepad + #151 Accessibility): Colorblind Filter, UI Text Scale, Reduced Motion, Directional Subtitles, Haptics!
+        const float PadX = 32.f;
+        const float RowW = ModalW - PadX * 2.f;
+        float Ry = TabY + 54.f;
+        const float RowH = 56.f;
+        const float BtnW = 248.f;
+
+        auto DrawAccessRow = [&](const FString& Label, const FString& Desc, const FString& ValText,
+            FName Action, bool bActive, const FLinearColor& Accent)
+        {
+            DrawChamferPanel(Mx + PadX, Ry, RowW, RowH, 7.f, FgPalette::DarkCard,
+                bActive ? Accent : FLinearColor(0.24f, 0.38f, 0.48f, 0.65f), 0.04f);
+            DrawVecText(Label, Mx + PadX + 16.f, Ry + 9.f, FgPalette::TextWhite, 14, FallbackFont, true);
+            DrawVecText(Desc, Mx + PadX + 16.f, Ry + 31.f, FgPalette::TextMuted, 11, FallbackFont, false);
+            DrawClickButton(Mx + PadX + RowW - BtnW - 10.f, Ry + 8.f, BtnW, 40.f, ValText, TEXT(""),
+                Action, 0, bActive, Accent, FallbackFont, 13);
+            Ry += RowH + 10.f;
+        };
+
+        const EColorblindMode Cb = Mode->GetColorblindMode();
+        const TCHAR* CbName = Cb == EColorblindMode::Protanopia ? FgPalette::Loc(bThai, TEXT("PROTANOPIA (ตาบอดแดง)"), TEXT("PROTANOPIA (ตาบอดแดง)"))
+            : (Cb == EColorblindMode::Deuteranopia ? FgPalette::Loc(bThai, TEXT("DEUTERANOPIA (ตาบอดเขียว)"), TEXT("DEUTERANOPIA (ตาบอดเขียว)"))
+            : (Cb == EColorblindMode::Tritanopia ? FgPalette::Loc(bThai, TEXT("TRITANOPIA (ตาบอดน้ำเงิน)"), TEXT("TRITANOPIA (ตาบอดน้ำเงิน)"))
+                                                 : FgPalette::Loc(bThai, TEXT("OFF (STANDARD)"), TEXT("ปิด (สีปกติ)"))));
+        DrawAccessRow(
+            FgPalette::Loc(bThai, TEXT("COLORBLIND FILTER"), TEXT("โหมดปรับสีสำหรับผู้ตาบอดสี")),
+            FgPalette::Loc(bThai, TEXT("Real-time Daltonization camera grading across all 4 ocean biomes"),
+                TEXT("ปรับจูนเฉดสีกล้องใต้น้ำแบบเรียลไทม์ทั้ง 4 แมพ")),
+            CbName, FName("CycleColorblind"), Cb != EColorblindMode::Off, FgPalette::AquaAccent);
+
+        const EUiTextScale Ts = Mode->GetUiTextScale();
+        const TCHAR* TsName = Ts == EUiTextScale::Small ? FgPalette::Loc(bThai, TEXT("SMALL (90%)"), TEXT("เล็ก (90%)"))
+            : (Ts == EUiTextScale::Large ? FgPalette::Loc(bThai, TEXT("LARGE (116%)"), TEXT("ใหญ่ (116%)"))
+                                         : FgPalette::Loc(bThai, TEXT("NORMAL (100%)"), TEXT("ปกติ (100%)")));
+        DrawAccessRow(
+            FgPalette::Loc(bThai, TEXT("UI TEXT SCALE"), TEXT("ขนาดตัวอักษร UI")),
+            FgPalette::Loc(bThai, TEXT("Scales HUD, Hub, Codex, Contracts & Subtitle legibility"),
+                TEXT("ปรับขนาดตัวอักษรทั้งหน้าจอเมนู ภารกิจ และคำบรรยาย")),
+            TsName, FName("CycleTextScale"), Ts != EUiTextScale::Normal, FgPalette::GoldAccent);
+
+        DrawAccessRow(
+            FgPalette::Loc(bThai, TEXT("REDUCED FLASH & MOTION"), TEXT("โหมดลดแสงกระพริบและจอสั่น")),
+            FgPalette::Loc(bThai, TEXT("Disables strobe pulses, photo flash & dampens shake by 75%"),
+                TEXT("ปิดแสงแฟลช/ขอบจอกระพริบ และลดแรงสั่นของกล้องลง 75%")),
+            Mode->IsReducedMotionEnabled() ? FgPalette::Loc(bThai, TEXT("ON (COMFORT)"), TEXT("เปิด (ถนอมสายตา)"))
+                                           : FgPalette::Loc(bThai, TEXT("OFF"), TEXT("ปิด")),
+            FName("ToggleReducedMotion"), Mode->IsReducedMotionEnabled(), FgPalette::MorayEmerald);
+
+        DrawAccessRow(
+            FgPalette::Loc(bThai, TEXT("DIRECTIONAL AUDIO SUBTITLES"), TEXT("คำบรรยายเสียงเตือนทิศทาง")),
+            FgPalette::Loc(bThai, TEXT("Shows [< LEFT] / [RIGHT >] visual captions for predator & boss cues"),
+                TEXT("แสดงข้อความบอกทิศทาง [< ซ้าย] / [ขวา >] เมื่อนักล่าหรือบอสเข้าใกล้")),
+            Mode->IsAudioSubtitlesEnabled() ? FgPalette::Loc(bThai, TEXT("ON (ENABLED)"), TEXT("เปิดใช้งาน"))
+                                            : FgPalette::Loc(bThai, TEXT("OFF"), TEXT("ปิด")),
+            FName("ToggleSubtitles"), Mode->IsAudioSubtitlesEnabled(), FgPalette::AmberWarn);
+
+        DrawAccessRow(
+            FgPalette::Loc(bThai, TEXT("GAMEPAD HAPTICS & RUMBLE"), TEXT("ระบบสั่นจอยเกม (HAPTICS)")),
+            FgPalette::Loc(bThai, TEXT("Controller vibration on bites, kills, Frenzy & Apex Boss hits"),
+                TEXT("สั่นจอยตอนกัด ฆ่าเหยื่อ โหมดคลั่ง และปะทะบอส (ใช้ D-Pad/A/B/LB/RB คุมเมนูได้ทุกหน้า)")),
+            Mode->IsGamepadHapticsEnabled() ? FgPalette::Loc(bThai, TEXT("ON (ACTIVE)"), TEXT("เปิดใช้งาน"))
+                                            : FgPalette::Loc(bThai, TEXT("OFF"), TEXT("ปิด")),
+            FName("ToggleHaptics"), Mode->IsGamepadHapticsEnabled(), FgPalette::AbyssBlue);
+
+        const float FootY = My + ModalH - 56.f;
+        DrawVecText(FgPalette::Loc(bThai,
+            TEXT("Gamepad UI: [D-Pad/Stick] Move · [A] Select · [B] Back · [LB/RB] Switch Tabs"),
+            TEXT("คุมเมนูด้วยจอย: [D-Pad/แกนซ้าย] เลื่อน · [A] ตกลง · [B] ย้อนกลับ · [LB/RB] เปลี่ยนแท็บ")),
+            Mx + 26.f, FootY + 12.f, FgPalette::GoldAccent, 11, FallbackFont, true);
         DrawClickButton(Mx + ModalW - 24.f - 210.f, FootY, 210.f, 40.f,
             FgPalette::Loc(bThai, TEXT("DONE / CLOSE"), TEXT("เสร็จสิ้น / ปิด")), TEXT(""),
             FName("CloseKeybinds"), 0, true, FgPalette::AquaAccent, FallbackFont, 15);
@@ -2358,6 +2757,8 @@ void ANurseryHUD::DrawHUD()
     if (!Player || !Mode)
         return;
 
+    CachedTextScale = Mode->GetUiTextScaleFactor();
+    CachedColorblindMode = static_cast<int32>(Mode->GetColorblindMode());
     const ENurserySessionState Session = Mode->GetSessionState();
     const bool bInMenu = Session != ENurserySessionState::Playing || Mode->IsPhotoModeActive();
     if (bInMenu && PC)
@@ -2411,9 +2812,32 @@ void ANurseryHUD::DrawHUD()
             DrawEvolutionModal(Player, Mode, FallbackFont);
         else if (Mode->GetHubView() == ENurseryHubView::DiveReport)
             DrawDiveReportModal(Mode, FallbackFont);
+        else if (Mode->GetHubView() == ENurseryHubView::Trophies)
+            DrawTrophyRoomModal(Mode, FallbackFont);
 
         if (Mode->IsKeybindsModalOpen())
             DrawSettingsModal(Mode, FallbackFont);
+
+        // #152 AAA Achievement Unlocked Toast (visible even in Hub/Evolution Lab!)
+        if (Mode->GetAchievementToastTime() > 0.f)
+        {
+            const float Alpha = FMath::Clamp(Mode->GetAchievementToastTime() / 0.7f, 0.f, 1.f);
+            const float Tw = 356.f, Th = 62.f;
+            const float Tx = Canvas->SizeX - Tw - 22.f;
+            const float Ty = Canvas->SizeY - Th - 22.f;
+            DrawChamferPanel(Tx, Ty, Tw, Th, 9.f,
+                FLinearColor(0.05f, 0.09f, 0.14f, 0.95f * Alpha),
+                FgPalette::WithAlpha(FgPalette::GoldAccent, Alpha), 0.10f * Alpha);
+            DrawArcSegment(FVector2D(Tx + 28.f, Ty + 31.f), 0.f, 14.f, 0.f, 360.f,
+                FgPalette::WithAlpha(FgPalette::GoldAccent, Alpha),
+                FgPalette::WithAlpha(FLinearColor(0.95f, 0.45f, 0.08f, 1.f), Alpha));
+            DrawVecText(FgPalette::Loc(bThai, TEXT("TROPHY UNLOCKED  ·  +20 PEARLS"), TEXT("ปลดล็อกถ้วยรางวัล  ·  +20 ไข่มุก")),
+                Tx + 52.f, Ty + 8.f, FgPalette::WithAlpha(FgPalette::GoldAccent, Alpha), 10, FallbackFont, true);
+            DrawVecText(Mode->GetAchievementToastTitle(), Tx + 52.f, Ty + 24.f,
+                FgPalette::WithAlpha(FgPalette::TextWhite, Alpha), 14, FallbackFont, true);
+            DrawVecText(Mode->GetAchievementToastDesc(), Tx + 52.f, Ty + 43.f,
+                FgPalette::WithAlpha(FgPalette::AquaAccent, Alpha), 10, FallbackFont, false);
+        }
 
         // Smooth Cold-Boot Deep Ocean Fade-In Curtain (first 0.75s)
         if (ColdBootTime < 0.75f)
@@ -2423,7 +2847,9 @@ void ANurseryHUD::DrawHUD()
         }
 
         ProcessMenuMouseAndRebind(PC, Player, Mode);
-        DrawCustomCursor(!ActiveHoveredKeyId.IsEmpty(), bDraggingFish);
+        ProcessGamepadUiNavigation(PC, Player, Mode);
+        if (!bGamepadNavActive)
+            DrawCustomCursor(!ActiveHoveredKeyId.IsEmpty(), bDraggingFish);
         LastMousePos = MousePos;
         return;
     }
@@ -2433,7 +2859,8 @@ void ANurseryHUD::DrawHUD()
     {
         DrawPhotoModeOverlay(Player, Mode, FallbackFont);
         ProcessMenuMouseAndRebind(PC, Player, Mode);
-        if (!Mode->IsPhotoToolbarHidden())
+        ProcessGamepadUiNavigation(PC, Player, Mode);
+        if (!Mode->IsPhotoToolbarHidden() && !bGamepadNavActive)
             DrawCustomCursor(!ActiveHoveredKeyId.IsEmpty(), bDraggingFish);
         LastMousePos = MousePos;
         return;
@@ -2689,9 +3116,12 @@ void ANurseryHUD::DrawHUD()
             DrawVecText(Label, Cx - Lsz.X * 0.5f, Fy - 22.f, FrenzyCol, 13, FallbackFont, true);
             DrawRect(FLinearColor(0.06f, 0.03f, 0.01f, 0.95f), Cx - Bw * 0.5f + 12.f, Fy + 2.f, Bw - 24.f, 8.f);
             DrawRect(FrenzyCol, Cx - Bw * 0.5f + 12.f, Fy + 2.f, (Bw - 24.f) * Frac, 8.f);
-            // Subtle warm golden screen edge shimmer while in Frenzy!
-            DrawRect(FLinearColor(1.0f, 0.68f, 0.12f, 0.12f * Pulse), 0.f, 0.f, Canvas->SizeX, 12.f);
-            DrawRect(FLinearColor(1.0f, 0.68f, 0.12f, 0.12f * Pulse), 0.f, Canvas->SizeY - 12.f, Canvas->SizeX, 12.f);
+            // Subtle warm golden screen edge shimmer while in Frenzy (suppressed under Reduced Motion Accessibility mode!)
+            if (!Mode->IsReducedMotionEnabled())
+            {
+                DrawRect(FLinearColor(1.0f, 0.68f, 0.12f, 0.12f * Pulse), 0.f, 0.f, Canvas->SizeX, 12.f);
+                DrawRect(FLinearColor(1.0f, 0.68f, 0.12f, 0.12f * Pulse), 0.f, Canvas->SizeY - 12.f, Canvas->SizeX, 12.f);
+            }
         }
         else
         {
@@ -2960,12 +3390,54 @@ void ANurseryHUD::DrawHUD()
             FLinearColor(1.f, 0.86f, 0.28f, Alpha), 22, FallbackFont, true);
     }
 
-    // 10. Pause Modal (Mouse-Clickable + Tabbed Settings + Custom Aquatic Cursor!)
+    // 9B. #151 Directional Accessibility Audio Subtitles (bottom-center above gauge cluster) & #152 Achievement Unlocked Toast!
+    if (Session == ENurserySessionState::Playing && Mode->IsAudioSubtitlesEnabled())
+    {
+        const TArray<FAudioSubtitleEntry>& Subs = Mode->GetActiveSubtitles();
+        float SubY = Canvas->SizeY - 178.f;
+        for (int32 s = Subs.Num() - 1; s >= 0; --s)
+        {
+            const FAudioSubtitleEntry& E = Subs[s];
+            const float Alpha = FMath::Clamp(E.TimeRemaining / 0.65f, 0.f, 1.f);
+            const FVector2D Ssz = MeasureVecText(E.Text, 13, FallbackFont);
+            const float Pw = Ssz.X + 28.f;
+            const float Px = (Canvas->SizeX - Pw) * 0.5f;
+            DrawChamferPanel(Px, SubY, Pw, 26.f, 5.f,
+                FLinearColor(0.008f, 0.014f, 0.024f, 0.88f * Alpha),
+                FgPalette::WithAlpha(E.Color, 0.78f * Alpha), 0.03f * Alpha);
+            DrawVecText(E.Text, Px + 14.f, SubY + 5.f, FgPalette::WithAlpha(E.Color, Alpha), 13, FallbackFont, true);
+            SubY -= 30.f;
+        }
+    }
+
+    if (Mode->GetAchievementToastTime() > 0.f)
+    {
+        const float Alpha = FMath::Clamp(Mode->GetAchievementToastTime() / 0.7f, 0.f, 1.f);
+        const float Tw = 356.f, Th = 62.f;
+        const float Tx = Canvas->SizeX - Tw - 22.f;
+        const float Ty = Canvas->SizeY - Th - 22.f;
+        DrawChamferPanel(Tx, Ty, Tw, Th, 9.f,
+            FLinearColor(0.05f, 0.09f, 0.14f, 0.95f * Alpha),
+            FgPalette::WithAlpha(FgPalette::GoldAccent, Alpha), 0.10f * Alpha);
+        DrawArcSegment(FVector2D(Tx + 28.f, Ty + 31.f), 0.f, 14.f, 0.f, 360.f,
+            FgPalette::WithAlpha(FgPalette::GoldAccent, Alpha),
+            FgPalette::WithAlpha(FLinearColor(0.95f, 0.45f, 0.08f, 1.f), Alpha));
+        DrawVecText(FgPalette::Loc(bThai, TEXT("TROPHY UNLOCKED  ·  +20 PEARLS"), TEXT("ปลดล็อกถ้วยรางวัล  ·  +20 ไข่มุก")),
+            Tx + 52.f, Ty + 8.f, FgPalette::WithAlpha(FgPalette::GoldAccent, Alpha), 10, FallbackFont, true);
+        DrawVecText(Mode->GetAchievementToastTitle(), Tx + 52.f, Ty + 24.f,
+            FgPalette::WithAlpha(FgPalette::TextWhite, Alpha), 14, FallbackFont, true);
+        DrawVecText(Mode->GetAchievementToastDesc(), Tx + 52.f, Ty + 43.f,
+            FgPalette::WithAlpha(FgPalette::AquaAccent, Alpha), 10, FallbackFont, false);
+    }
+
+    // 10. Pause Modal (Mouse-Clickable + Full Gamepad Navigation + Tabbed Settings + Custom Aquatic Cursor!)
     if (Session == ENurserySessionState::Paused)
     {
         DrawPauseModal(Mode, FallbackFont);
         ProcessMenuMouseAndRebind(PC, Player, Mode);
-        DrawCustomCursor(!ActiveHoveredKeyId.IsEmpty(), false);
+        ProcessGamepadUiNavigation(PC, Player, Mode);
+        if (!bGamepadNavActive)
+            DrawCustomCursor(!ActiveHoveredKeyId.IsEmpty(), false);
         LastMousePos = MousePos;
         return;
     }

@@ -141,7 +141,74 @@ enum class ENurseryHubView : uint8
     Loadout,
     Codex,
     Evolution,
-    DiveReport
+    DiveReport,
+    Trophies
+};
+
+// AAA Phase D (#149-#152) Spatial Reverb, Accessibility & 30 Achievements
+enum class EBiomeReverbKind : uint8
+{
+    OpenLagoon = 0,
+    AbyssalTrench = 1,
+    ShipwreckCavern = 2,
+    MangroveShallows = 3
+};
+
+enum class EColorblindMode : uint8
+{
+    Off = 0,
+    Protanopia = 1,
+    Deuteranopia = 2,
+    Tritanopia = 3
+};
+
+enum class EUiTextScale : uint8
+{
+    Small = 0,
+    Normal = 1,
+    Large = 2
+};
+
+enum class EAchievementId : uint8
+{
+    FirstBlood = 0,
+    ReefHunter = 1,
+    ApexPredator50 = 2,
+    OceanScourge = 3,
+    ComboMaster = 4,
+    FrenzyUnleashed = 5,
+    UnstoppableFrenzy = 6,
+    GrowingStrong = 7,
+    ReefDominant = 8,
+    ApexLeviathan = 9,
+    GrouperSovereign = 10,
+    AnemoneGuardian = 11,
+    CreviceReaper = 12,
+    TriSpeciesMaster = 13,
+    TutorialGraduate = 14,
+    MarineBiologist = 15,
+    EncyclopediaComplete = 16,
+    NightDiver = 17,
+    ShipwreckExplorer = 18,
+    MangroveWanderer = 19,
+    ScarSlayer = 20,
+    PhantomBane = 21,
+    Ironbreaker = 22,
+    Regicide = 23,
+    ApexEmperor = 24,
+    FirstEvolution = 25,
+    MutantAwakened = 26,
+    PearlTycoon = 27,
+    ContractPro = 28,
+    DeepPhotographer = 29,
+    Count = 30
+};
+
+struct FAudioSubtitleEntry
+{
+    FString Text;
+    FLinearColor Color = FLinearColor::White;
+    float TimeRemaining = 0.f;
 };
 
 enum class EEvolutionStat : uint8

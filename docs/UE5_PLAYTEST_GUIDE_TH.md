@@ -1,9 +1,14 @@
-# FISH UR FOOD · คู่มือเล่นบิลด์ Unreal Engine 5.8 (AAA Phase A + B + C)
+# FISH UR FOOD · คู่มือเล่นบิลด์ Unreal Engine 5.8 (ครบทั้ง 4 เฟส AAA Track 21/21 ✅)
 
 บิลด์สำหรับทดสอบบน Windows PC: `Build/UnrealNursery/Windows/NurseryPreview/Binaries/Win64/NurseryPreview.exe`
 
-## ระบบหน้า Sanctuary Hub (2-Layer Mouse-Driven UI)
-- **Layer 1 · Sanctuary Home:** พื้นที่ชมปลาในแนวปะการังแบบโล่ง 70% พร้อมฉากชัดตื้น (Bokeh DOF), เพลงแอมเบียนต์ใต้น้ำ, ป้ายถ้วยรางวัลและคลังไข่มุก `PEARLS · APEX X/3 · BEST · HUNTED`, และเมนูหลัก 6 ปุ่ม (`DIVE NOW`, `FISH & REEF PREP`, `EVOLUTION LAB`, `REEF CODEX`, `SETTINGS & KEYBINDS`, `LANGUAGE`)
+## ระบบหน้า Sanctuary Hub (Mouse + Full Gamepad UI Navigation `#150`)
+- **Layer 1 · Sanctuary Home:** พื้นที่ชมปลาในแนวปะการังแบบโล่ง 70% พร้อมฉากชัดตื้น (Bokeh DOF), เพลงแอมเบียนต์ใต้น้ำ, ป้ายถ้วยรางวัลและคลังไข่มุก `PEARLS · APEX X/3 · BEST · HUNTED`, และเมนูหลัก 7 ปุ่ม (`DIVE NOW`, `FISH & REEF PREP`, `EVOLUTION LAB`, `REEF CODEX`, `TROPHIES & STATS`, `SETTINGS & ACCESS`, `LANGUAGE`) — ควบคุมได้ทั้ง **เมาส์** และ **จอยเกมเต็มรูปแบบ** (`D-Pad/Stick` เลื่อน, `A` ตกลง, `B` ย้อนกลับ, `LB/RB` สลับแท็บ)
+- **Trophy Room & Career Stats (`#152`):** ถ้วยรางวัล **30 Achievements** (3 หน้า × 10 ถ้วย, ปลดล็อกรับ +20 ไข่มุก + Toast แจ้งเตือนสด) พร้อมแท็บ **Lifetime Career Stats** แสดงสถิติตลอดชีวิต 12 ช่อง และระบบเซฟสำรองอัตโนมัติ (`NurseryProfile_Backup`, `#47`)
+- **Settings 3 แท็บ + Accessibility (`#151`):**
+  - แท็บ 1: ตั้งปุ่ม 15 ปุ่ม (เตือนปุ่มซ้ำอัตโนมัติ) · แท็บ 2: เสียง Master/Ambience/SFX, ความไวเมาส์, โหมดจอ, กราฟิก Low/Med/High, Shake/HitStop
+  - แท็บ 3 (**Accessibility & Gamepad**): โหมดตาบอดสี 3 แบบ (`Protanopia / Deuteranopia / Tritanopia`), ขนาดตัวอักษร UI (`90% / 100% / 116%`), ลดแสงกระพริบ/สั่นจอ 75%, คำบรรยายเสียงเตือนทิศทาง (`[< LEFT] / [RIGHT >]`), และเปิด/ปิดระบบสั่นจอย (`Gamepad Haptics`)
+- **3D Spatial Audio + Biome Reverb (`#149`):** เสียงนักล่าและบอสแยกทิศซ้าย-ขวา + ระยะใกล้-ไกลพร้อมเอฟเฟกต์ก้อง 4 โซน (แนวปะการังเปิด / ร่องน้ำลึก / ถ้ำเรืออับปาง / ป่าชายเลน)
 - **Layer 2 · Fish & Reef Prep:** เลือกสายพันธุ์ แมพทั้ง **4 โซน**, โหมด, ความยาก และช่วงเวลา พร้อม **กราฟพลังเปรียบเทียบ 4 ค่า** (อัปเดตตามระดับวิวัฒนาการและชุดกลายพันธุ์จริง!) + ป้ายบอสประจำโซน และ **ลากเมาส์หมุนดูปลา 360° + เลื่อนลูกกลิ้งซูม** ได้ทันที
 - **Evolution Lab & Mutation Sets (`#133`, `#148`):** ใช้สกุลเงินถาวร **Pearls (ไข่มุก)** อัปเกรดพลังถาวร 4 สาย (Vitality / Jaw / Fins / Gills สายละ 5 ขั้น) และปลดล็อก **ชุดกลายพันธุ์ 3 แบบต่อสายพันธุ์** (เปลี่ยนเฉดเดอร์สดทันทีบนปลา 3D + สกิลติดตัว):
   - **Bio-Luminous:** ลายเส้นไฟฟ้าสีฟ้าเรืองแสง + ไฟฉายชีวภาพใต้น้ำ · พลังกัด `+12%`, คูลดาวน์สกิลไวขึ้น `25%`, กัดช็อตกระเด็นแรง `1.6x`

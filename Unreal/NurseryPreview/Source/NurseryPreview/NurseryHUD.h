@@ -93,9 +93,18 @@ private:
     void DrawCodexModal(ANurseryPreviewMode* Mode, UFont* FallbackFont);
     void DrawEvolutionModal(ANurserySwimmer* Player, ANurseryPreviewMode* Mode, UFont* FallbackFont);
     void DrawDiveReportModal(ANurseryPreviewMode* Mode, UFont* FallbackFont);
+    void DrawTrophyRoomModal(ANurseryPreviewMode* Mode, UFont* FallbackFont);
     void DrawPhotoModeOverlay(ANurserySwimmer* Player, ANurseryPreviewMode* Mode, UFont* FallbackFont);
     void DrawSettingsModal(ANurseryPreviewMode* Mode, UFont* FallbackFont);
     void DrawPauseModal(ANurseryPreviewMode* Mode, UFont* FallbackFont);
+    void ProcessGamepadUiNavigation(APlayerController* PC, ANurserySwimmer* Player, ANurseryPreviewMode* Mode);
+    void ExecuteButtonAction(const FUiButton& Btn, ANurserySwimmer* Player, ANurseryPreviewMode* Mode);
+
+    int32 GamepadFocusIndex = INDEX_NONE;
+    bool bGamepadNavActive = false;
+    float GamepadNavCooldown = 0.f;
+    float CachedTextScale = 1.f;
+    int32 CachedColorblindMode = 0;
 
     void DrawArcSegment(const FVector2D& Centre, float InnerR, float OuterR,
         float StartAngleDeg, float EndAngleDeg, const FLinearColor& Fill, const FLinearColor& Border);

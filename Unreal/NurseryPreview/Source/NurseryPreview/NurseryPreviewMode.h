@@ -122,7 +122,7 @@ public:
     ENurseryHubView GetHubView() const { return HubView; }
     void SetHubView(ENurseryHubView NewView) { HubView = NewView; }
     int32 GetSettingsTab() const { return SettingsTab; }
-    void SetSettingsTab(int32 Tab) { SettingsTab = FMath::Clamp(Tab, 0, 1); if (SettingsTab != 0) RebindingActionIndex = INDEX_NONE; }
+    void SetSettingsTab(int32 Tab) { SettingsTab = FMath::Clamp(Tab, 0, 2); if (SettingsTab != 0) RebindingActionIndex = INDEX_NONE; }
     int32 GetCodexIndex() const { return CodexIndex; }
     void SetCodexIndex(int32 Idx) { CodexIndex = FMath::Clamp(Idx, 0, 6); }
 
@@ -251,6 +251,53 @@ public:
     static FString GetBossTitle(EApexBossId Id, bool bThai);
     static FString GetMapDisplayName(ENurseryMap Map, bool bThai);
     int32 GetLandmarkPropCount() const { return AbyssPropActors.Num(); }
+
+    // ========================================================================
+    // AAA Phase D Polish & Platform (#149 Spatial Audio, #150 Haptics, #151 Accessibility, #152 30 Achievements)
+    // ========================================================================
+    // #150 Gamepad Haptics (Force Feedback)
+    bool IsGamepadHapticsEnabled() const { return bGamepadHaptics; }
+    void SetGamepadHapticsEnabled(bool bEnabled);
+    void TriggerGamepadHaptics(float Intensity, float DurationSeconds, bool bHeavyLowMotor = true);
+
+    // #151 Accessibility Options (Colorblind, UI Text Scale, Reduced Motion, Audio Subtitles)
+    EColorblindMode GetColorblindMode() const { return ColorblindMode; }
+    void SetColorblindMode(EColorblindMode Mode);
+    void CycleColorblindMode();
+    EUiTextScale GetUiTextScale() const { return UiTextScale; }
+    void SetUiTextScale(EUiTextScale Scale);
+    void CycleUiTextScale();
+    float GetUiTextScaleFactor() const;
+    bool IsReducedMotionEnabled() const { return bReducedMotion; }
+    void SetReducedMotionEnabled(bool bEnabled);
+    bool IsAudioSubtitlesEnabled() const { return bAudioSubtitles; }
+    void SetAudioSubtitlesEnabled(bool bEnabled);
+    void PushDirectionalSubtitle(const FString& MessageEn, const FString& MessageTh, const FVector& SourceLoc,
+        const ANurserySwimmer* Player, const FLinearColor& Color);
+    const TArray<FAudioSubtitleEntry>& GetActiveSubtitles() const { return ActiveSubtitles; }
+
+    // #152 30 Achievements & Lifetime Career Stats + Trophy Room UI State
+    bool IsAchievementUnlocked(EAchievementId Id) const;
+    int32 GetUnlockedAchievementCount() const;
+    bool UnlockAchievement(EAchievementId Id, bool bGrantBonus = true);
+    void EvaluateCareerAchievements(const ANurserySwimmer* Player);
+    static FString GetAchievementName(EAchievementId Id, bool bThai);
+    static FString GetAchievementDesc(EAchievementId Id, bool bThai);
+    FString GetAchievementToastTitle() const { return AchievementToastTitle; }
+    FString GetAchievementToastDesc() const { return AchievementToastDesc; }
+    float GetAchievementToastTime() const { return AchievementToastTime; }
+    int32 GetTrophyTab() const { return TrophyTab; }
+    void SetTrophyTab(int32 Tab) { TrophyTab = FMath::Clamp(Tab, 0, 1); }
+    int32 GetTrophyPage() const { return TrophyPage; }
+    void SetTrophyPage(int32 Page) { TrophyPage = FMath::Clamp(Page, 0, 2); }
+    float GetLifetimeDiveSeconds() const { return LifetimeDiveSeconds; }
+    int32 GetLifetimeFrenzies() const { return LifetimeFrenzies; }
+    int32 GetLifetimeContractsDone() const { return LifetimeContractsDone; }
+    int32 GetLifetimePearlsEarned() const { return LifetimePearlsEarned; }
+    int32 GetLifetimePhotosTaken() const { return LifetimePhotosTaken; }
+    int32 GetUnlockedMutationTotalCount() const;
+    void NotifyFrenzyTriggered();
+    void NotifyStageReached(int32 NewStage);
 
 protected:
     virtual void BeginPlay() override;
@@ -467,4 +514,23 @@ private:
     int32 DiveBountyPearls = 0;
     FString BossBannerText;
     float BossBannerTime = 0.f;
+
+    // AAA Phase D state (#149 Spatial Subtitles, #150 Haptics, #151 Accessibility, #152 30 Achievements & Career Stats)
+    bool bGamepadHaptics = true;
+    EColorblindMode ColorblindMode = EColorblindMode::Off;
+    EUiTextScale UiTextScale = EUiTextScale::Normal;
+    bool bReducedMotion = false;
+    bool bAudioSubtitles = true;
+    TArray<FAudioSubtitleEntry> ActiveSubtitles;
+    uint32 UnlockedAchievementsMask = 0;
+    float LifetimeDiveSeconds = 0.f;
+    int32 LifetimeFrenzies = 0;
+    int32 LifetimeContractsDone = 0;
+    int32 LifetimePearlsEarned = 0;
+    int32 LifetimePhotosTaken = 0;
+    FString AchievementToastTitle;
+    FString AchievementToastDesc;
+    float AchievementToastTime = 0.f;
+    int32 TrophyTab = 0;
+    int32 TrophyPage = 0;
 };

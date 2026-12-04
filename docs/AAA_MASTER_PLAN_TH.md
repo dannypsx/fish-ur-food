@@ -77,13 +77,13 @@
 | AAA-16 | `#147` | **New Biomes: Sunken Shipwreck & Mangrove Nursery** — แมพ 3 ซากเรืออับปาง 15.5ม. ว่ายลอดท้องเรือได้ + ตะเกียงเรือเรืองแสง + ไฟฉายชีวภาพใต้น้ำ และ แมพ 4 ป่าชายเลนอนุบาลรากโกงกางโค้งลอดได้ + ฝูงปลาวัยอ่อนหนาแน่น | ✅ เสร็จแล้ว |
 | AAA-17 | `#148` | **Evolution Mutations (Cosmetic + Perk Sets)** — ชุดกลายพันธุ์ 3 แบบต่อสายพันธุ์ (Bio-Luminous / Armored Bone / Abyss Shadow) เปลี่ยนรูปลักษณ์สดบน GPU Shader พร้อมสกิลติดตัวเฉพาะทาง | ✅ เสร็จแล้ว |
 
-### Phase D · Polish & Platform
-| รหัส | Issue | งาน |
-|---|---|---|
-| AAA-18 | `#149` | **3D Spatial Audio + Biome Reverb** — เสียงนักล่ามีทิศทาง, reverb ถ้ำ/น้ำเปิด |
-| AAA-19 | `#150` | **Full Gamepad UI + Haptics** — นำทางเมนูด้วยจอยทั้งหมด, สั่นตอนกัด |
-| AAA-20 | `#151` | **Accessibility** — โหมดตาบอดสี, ขนาดตัวอักษร, ปิดกระพริบ, subtitles เสียงเตือน |
-| AAA-21 | `#152` | **Achievements & Stats** — 30 achievements + หน้าสถิติชีวิต |
+### Phase D · Polish & Platform (ทำเสร็จและทดสอบบน GPU ครบ 21/21 AAA Track แล้ว ✅)
+| รหัส | Issue | งาน | สถานะ |
+|---|---|---|---|
+| AAA-18 | `#149` | **3D Spatial Audio + Biome Reverb** — ระบบเสียงสเตอริโอ 3 มิติพร้อมระยะห่าง/ITD ซ้าย-ขวา + เสียงก้อง 4 ไบโอม (Open Lagoon / Abyssal Trench / Shipwreck Cavern / Mangrove Shallows) + เสียงคำรามบอส | ✅ เสร็จแล้ว |
+| AAA-19 | `#150` | **Full Gamepad UI Navigation + Haptics** — นำทางทุกเมนู (Hub / Loadout / Evolution / Codex / Trophy Room / Settings / Pause) ด้วย D-Pad/Stick/A/B/LB/RB + กรอบโฟกัสสีทอง + ระบบสั่นจอย Force Feedback ตอนกัด/ฆ่า/Frenzy/ปะทะบอส | ✅ เสร็จแล้ว |
+| AAA-20 | `#151` | **Accessibility Options** — แท็บ Accessibility ใน Settings: โหมดตาบอดสี 3 แบบ (Protanopia / Deuteranopia / Tritanopia) จูนกล้องเรียลไทม์, ขนาดตัวอักษร UI (`90% / 100% / 116%`), ลดแสงกระพริบ/สั่นจอ 75%, และคำบรรยายเสียงเตือนทิศทาง `[< LEFT] / [RIGHT >]` | ✅ เสร็จแล้ว |
+| AAA-21 | `#152` | **30 Achievements & Lifetime Career Stats** — ถ้วยรางวัล 30 รายการ (+20 Pearls/ถ้วย + Toast แจ้งเตือน) พร้อมหน้า Trophy Room & Career Stats 12 ช่อง และระบบเซฟสำรองอัตโนมัติ (`#47`) | ✅ เสร็จแล้ว |
 
 ---
 

@@ -27,6 +27,14 @@ namespace NurseryAudio
     void PlayDiscoveryChime(UWorld* World);
     void PlayUpgradeEvolve(UWorld* World);
     void PlayPhotoShutter(UWorld* World);
+    void PlayAchievementChime(UWorld* World);
+
+    // AAA Phase D (#149): True 3D Stereo Spatialization + Biome Acoustic Reverb
+    void SetBiomeReverb(uint8 ReverbKind);
+    uint8 GetActiveBiomeReverb();
+    void PlaySpatialRivalCue(UWorld* World, const FVector& SourceLoc, const FVector& ListenerLoc, const FVector& ListenerRight);
+    void PlaySpatialBossRoar(UWorld* World, const FVector& SourceLoc, const FVector& ListenerLoc, const FVector& ListenerRight, bool bEnraged = false);
+    void PlaySpatialBiteHit(UWorld* World, const FVector& SourceLoc, const FVector& ListenerLoc, const FVector& ListenerRight);
     void UpdateUnderwaterAmbience(UWorld* World, float DepthMeters, bool bPaused, bool bInHub = false,
         bool bThreatened = false, bool bFrenzy = false);
 }

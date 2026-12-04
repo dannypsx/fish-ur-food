@@ -12,6 +12,7 @@ namespace
     float GMasterVolume = 1.0f;
     float GAmbienceVolume = 0.85f;
     float GSfxVolume = 0.90f;
+    uint8 GActiveBiomeReverb = 0; // 0=OpenLagoon, 1=AbyssalTrench, 2=ShipwreckCavern, 3=MangroveShallows
 
     TWeakObjectPtr<UWorld> AmbienceWorld;
     TWeakObjectPtr<UAudioComponent> AmbienceComponent;
@@ -61,6 +62,163 @@ namespace
         Wave->bLooping = false;
         Wave->QueueAudio(reinterpret_cast<const uint8*>(Samples.GetData()), Samples.Num() * sizeof(int16));
         UGameplayStatics::PlaySound2D(World, Wave, FinalVol);
+    }
+
+    // #149 True 3D Binaural/Stereo Spatialization + Distance Muffle + 4-Biome Acoustic Reverb!
+    void PlaySpatialPCM(UWorld* World, const TArray<int16>& MonoSamples, const FVector& SourceLoc,
+        const FVector& ListenerLoc, const FVector& ListenerRight, float MaxRange, float Volume = 0.72f)
+    {
+        if (!World || MonoSamples.Num() == 0 || IsRunningCommandlet())
+            return;
+
+        const FVector Delta = SourceLoc - ListenerLoc;
+        const float Dist = static_cast<float>(Delta.Size());
+        if (Dist > MaxRange * 1.35f)
+            return;
+
+        const float DistFrac = FMath::Clamp(Dist / FMath::Max(100.f, MaxRange), 0.f, 1.f);
+        const float Atten = 1.0f / (1.0f + FMath::Square(DistFrac * 2.15f));
+        const float FinalVol = FMath::Clamp(Volume * Atten * GMasterVolume * GSfxVolume, 0.f, 1.5f);
+        if (FinalVol <= 0.004f)
+            return;
+
+        const FVector Dir = Dist > 1.f ? (Delta / Dist) : FVector::ForwardVector;
+        const float Pan = FMath::Clamp(static_cast<float>(FVector::DotProduct(Dir, ListenerRight.GetSafeNormal())), -1.f, 1.f);
+        const float Angle = (Pan + 1.f) * (UE_PI * 0.25f);
+        const float GainL = FMath::Cos(Angle);
+        const float GainR = FMath::Sin(Angle);
+        const int32 ItdSamples = FMath::RoundToInt(FMath::Abs(Pan) * 12.f); // up to ~0.55ms interaural delay
+
+        // Apply underwater distance absorption (low-pass filter) + biome acoustic reverb tail!
+        const int32 InCount = MonoSamples.Num();
+        const int32 TailSamples = GActiveBiomeReverb == 1 ? FMath::RoundToInt(SampleRate * 0.56f)
+            : (GActiveBiomeReverb == 2 ? FMath::RoundToInt(SampleRate * 0.34f) : FMath::RoundToInt(SampleRate * 0.20f));
+        const int32 TotalFrames = InCount + TailSamples;
+
+        TArray<float> Wet;
+        Wet.SetNumZeroed(TotalFrames);
+        const float LpAlpha = FMath::Lerp(0.95f, 0.14f, DistFrac);
+        float LpState = 0.f;
+        for (int32 i = 0; i < InCount; ++i)
+        {
+            const float Dry = static_cast<float>(MonoSamples[i]) / 32767.f;
+            LpState = FMath::Lerp(LpState, Dry, LpAlpha);
+            Wet[i] = LpState;
+        }
+
+        // Biome-specific acoustic early reflections & cavern/trench echo taps
+        struct FRevTap { int32 Delay; float Gain; };
+        TArray<FRevTap, TInlineAllocator<4>> Taps;
+        if (GActiveBiomeReverb == 1) // Abyssal Trench — deep vast canyon echo
+        {
+            Taps.Add({ FMath::RoundToInt(SampleRate * 0.110f), 0.34f });
+            Taps.Add({ FMath::RoundToInt(SampleRate * 0.230f), 0.24f });
+            Taps.Add({ FMath::RoundToInt(SampleRate * 0.375f), 0.16f });
+            Taps.Add({ FMath::RoundToInt(SampleRate * 0.510f), 0.10f });
+        }
+        else if (GActiveBiomeReverb == 2) // Shipwreck Cavern — enclosed hull metallic slapback
+        {
+            Taps.Add({ FMath::RoundToInt(SampleRate * 0.038f), 0.42f });
+            Taps.Add({ FMath::RoundToInt(SampleRate * 0.082f), 0.30f });
+            Taps.Add({ FMath::RoundToInt(SampleRate * 0.138f), 0.20f });
+            Taps.Add({ FMath::RoundToInt(SampleRate * 0.215f), 0.12f });
+        }
+        else if (GActiveBiomeReverb == 3) // Mangrove Shallows — warm soft root absorption
+        {
+            Taps.Add({ FMath::RoundToInt(SampleRate * 0.028f), 0.16f });
+            Taps.Add({ FMath::RoundToInt(SampleRate * 0.064f), 0.09f });
+        }
+        else // Open Lagoon — crisp sunlit mid-water reflection
+        {
+            Taps.Add({ FMath::RoundToInt(SampleRate * 0.065f), 0.18f });
+            Taps.Add({ FMath::RoundToInt(SampleRate * 0.140f), 0.10f });
+        }
+
+        TArray<float> OutMono;
+        OutMono.SetNumUninitialized(TotalFrames);
+        for (int32 i = 0; i < TotalFrames; ++i)
+        {
+            float Sum = Wet[i];
+            for (const FRevTap& Tap : Taps)
+            {
+                const int32 Src = i - Tap.Delay;
+                if (Src >= 0)
+                    Sum += Wet[Src] * Tap.Gain;
+            }
+            OutMono[i] = FMath::Clamp(Sum, -1.f, 1.f);
+        }
+
+        // Interleave 2-channel Stereo PCM with ITD delay on the far ear!
+        TArray<int16> Stereo;
+        Stereo.SetNumUninitialized(TotalFrames * 2);
+        const int32 DelayL = Pan > 0.f ? ItdSamples : 0;
+        const int32 DelayR = Pan < 0.f ? ItdSamples : 0;
+        for (int32 i = 0; i < TotalFrames; ++i)
+        {
+            const float SL = (i >= DelayL) ? (OutMono[i - DelayL] * GainL) : 0.f;
+            const float SR = (i >= DelayR) ? (OutMono[i - DelayR] * GainR) : 0.f;
+            Stereo[i * 2]     = static_cast<int16>(FMath::Clamp(SL, -1.f, 1.f) * 29000.f);
+            Stereo[i * 2 + 1] = static_cast<int16>(FMath::Clamp(SR, -1.f, 1.f) * 29000.f);
+        }
+
+        USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>();
+        if (!Wave)
+            return;
+        Wave->SetSampleRate(SampleRate);
+        Wave->NumChannels = 2;
+        Wave->Duration = static_cast<float>(TotalFrames) / static_cast<float>(SampleRate);
+        Wave->SoundGroup = SOUNDGROUP_Effects;
+        Wave->bLooping = false;
+        Wave->QueueAudio(reinterpret_cast<const uint8*>(Stereo.GetData()), Stereo.Num() * sizeof(int16));
+        UGameplayStatics::PlaySound2D(World, Wave, FinalVol);
+    }
+
+    TArray<int16> MakeBossRoarSound(bool bEnraged)
+    {
+        // Deep terrifying underwater Apex Boss leviathan growl + jagged resonant surge!
+        const int32 Count = FMath::RoundToInt(SampleRate * (bEnraged ? 0.85f : 0.62f));
+        TArray<int16> Out;
+        Out.SetNumUninitialized(Count);
+        FRandomStream Rng(bEnraged ? 7711 : 5503);
+        float Lp = 0.f, SubP = 0.f, MidP = 0.f;
+        for (int32 i = 0; i < Count; ++i)
+        {
+            const float T = static_cast<float>(i) / static_cast<float>(Count);
+            Lp = FMath::Lerp(Lp, Rng.FRandRange(-1.f, 1.f), 0.08f);
+            const float BaseHz = bEnraged ? FMath::Lerp(118.f, 44.f, T) : FMath::Lerp(96.f, 52.f, T);
+            SubP += UE_TWO_PI * BaseHz / SampleRate;
+            MidP += UE_TWO_PI * (BaseHz * 2.48f) / SampleRate;
+            const float Env = FMath::SmoothStep(0.f, 1.f, T * 14.f) * FMath::Exp(-2.2f * T) * (1.f - T);
+            const float Growl = FMath::Sin(SubP) * 0.54f + FMath::Sin(MidP) * (bEnraged ? 0.30f : 0.18f) + Lp * 0.42f;
+            Out[i] = static_cast<int16>(FMath::Clamp(Growl * Env, -1.f, 1.f) * 29000.f);
+        }
+        return Out;
+    }
+
+    TArray<int16> MakeAchievementChimeSound()
+    {
+        // Sparkling AAA trophy unlock chime (rising crystalline D-F#-A-D5 oceanic chord shimmer)!
+        const int32 Count = FMath::RoundToInt(SampleRate * 0.88f);
+        TArray<int16> Out;
+        Out.SetNumUninitialized(Count);
+        const float Notes[4] = { 587.33f, 739.99f, 880.00f, 1174.66f };
+        float P[4] = { 0.f, 0.f, 0.f, 0.f };
+        for (int32 i = 0; i < Count; ++i)
+        {
+            const float Sec = static_cast<float>(i) / static_cast<float>(SampleRate);
+            float Sum = 0.f;
+            for (int32 n = 0; n < 4; ++n)
+            {
+                const float Start = n * 0.075f;
+                if (Sec < Start) continue;
+                const float Local = Sec - Start;
+                P[n] += UE_TWO_PI * Notes[n] / SampleRate;
+                const float Env = FMath::SmoothStep(0.f, 1.f, Local * 38.f) * FMath::Exp(-3.6f * Local);
+                Sum += (FMath::Sin(P[n]) * 0.72f + FMath::Sin(P[n] * 2.f) * 0.20f) * Env * 0.24f;
+            }
+            Out[i] = static_cast<int16>(FMath::Clamp(Sum, -1.f, 1.f) * 28500.f);
+        }
+        return Out;
     }
 
     TArray<int16> MakeUiHoverSound()
@@ -704,6 +862,32 @@ namespace NurseryAudio
     void PlayDiscoveryChime(UWorld* World)   { PlayPCM(World, MakeDiscoveryChimeSound(), 0.72f); }
     void PlayUpgradeEvolve(UWorld* World)    { PlayPCM(World, MakeUpgradeEvolveSound(), 0.72f); }
     void PlayPhotoShutter(UWorld* World)     { PlayPCM(World, MakePhotoShutterSound(), 0.65f); }
+    void PlayAchievementChime(UWorld* World) { PlayPCM(World, MakeAchievementChimeSound(), 0.78f); }
+
+    void SetBiomeReverb(uint8 ReverbKind)
+    {
+        GActiveBiomeReverb = FMath::Clamp<uint8>(ReverbKind, 0, 3);
+    }
+
+    uint8 GetActiveBiomeReverb()
+    {
+        return GActiveBiomeReverb;
+    }
+
+    void PlaySpatialRivalCue(UWorld* World, const FVector& SourceLoc, const FVector& ListenerLoc, const FVector& ListenerRight)
+    {
+        PlaySpatialPCM(World, MakeTone(145.f, 88.f, 0.34f, 0.44f), SourceLoc, ListenerLoc, ListenerRight, 1800.f, 0.80f);
+    }
+
+    void PlaySpatialBossRoar(UWorld* World, const FVector& SourceLoc, const FVector& ListenerLoc, const FVector& ListenerRight, bool bEnraged)
+    {
+        PlaySpatialPCM(World, MakeBossRoarSound(bEnraged), SourceLoc, ListenerLoc, ListenerRight, 2600.f, bEnraged ? 0.92f : 0.82f);
+    }
+
+    void PlaySpatialBiteHit(UWorld* World, const FVector& SourceLoc, const FVector& ListenerLoc, const FVector& ListenerRight)
+    {
+        PlaySpatialPCM(World, MakeBiteSound(true), SourceLoc, ListenerLoc, ListenerRight, 1200.f, 0.80f);
+    }
 
     void UpdateUnderwaterAmbience(UWorld* World, float DepthMeters, bool bPaused, bool bInHub, bool bThreatened, bool bFrenzy)
     {
@@ -765,8 +949,10 @@ namespace NurseryAudio
         if (UAudioComponent* Comp = AmbienceComponent.Get())
         {
             const float DepthFrac = FMath::Clamp(DepthMeters / 22.f, 0.f, 1.f);
+            const float ReverbPitch = GActiveBiomeReverb == 1 ? 0.86f
+                : (GActiveBiomeReverb == 2 ? 0.90f : (GActiveBiomeReverb == 3 ? 1.08f : 1.0f));
             const float BaseVol = bInHub ? 0.26f : (bPaused ? 0.11f : FMath::Lerp(0.24f, 0.36f, DepthFrac));
-            const float TargetPitch = bPaused ? 0.84f : FMath::Lerp(1.06f, 0.78f, DepthFrac);
+            const float TargetPitch = bPaused ? 0.84f : (FMath::Lerp(1.06f, 0.78f, DepthFrac) * ReverbPitch);
             Comp->SetVolumeMultiplier(FMath::Max(0.001f, BaseVol * AmbScale));
             Comp->SetPitchMultiplier(TargetPitch);
         }

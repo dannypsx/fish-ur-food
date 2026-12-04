@@ -50,4 +50,19 @@ public:
     UPROPERTY() TArray<uint8> UnlockedMutationsMask;
     UPROPERTY() TArray<uint8> EquippedMutations;
     UPROPERTY() uint8 DefeatedBossesMask = 0;
+
+    // AAA Phase D Polish & Platform (#47 Versioned Backup, #150 Haptics, #151 Accessibility, #152 30 Achievements & Lifetime Stats)
+    UPROPERTY() int32 SaveSchemaVersion = 4;
+    UPROPERTY() bool bPlatformInitialized = false;
+    UPROPERTY() uint8 ColorblindMode = 0;
+    UPROPERTY() uint8 UiTextScale = 1;
+    UPROPERTY() bool bReducedMotion = false;
+    UPROPERTY() bool bAudioSubtitles = true;
+    UPROPERTY() bool bGamepadHaptics = true;
+    UPROPERTY() uint32 UnlockedAchievementsMask = 0;
+    UPROPERTY() float LifetimeDiveSeconds = 0.f;
+    UPROPERTY() int32 LifetimeFrenzies = 0;
+    UPROPERTY() int32 LifetimeContractsDone = 0;
+    UPROPERTY() int32 LifetimePearlsEarned = 0;
+    UPROPERTY() int32 LifetimePhotosTaken = 0;
 };

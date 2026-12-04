@@ -55,7 +55,11 @@ void ANurserySwimmer::RegisterComboHit(bool bKill)
 
     ANurseryPreviewMode* Mode = GetWorld() ? Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()) : nullptr;
     if (Mode)
+    {
         Mode->AdvanceContract(EContractKind::ComboStreak, ComboStreak, true);
+        if (ComboStreak >= 6)
+            Mode->UnlockAchievement(EAchievementId::ComboMaster);
+    }
 
     if (!IsFrenzyActive())
     {
@@ -69,7 +73,14 @@ void ANurserySwimmer::RegisterComboHit(bool bKill)
             TriggerImpactShake(1.25f);
             NurseryAudio::PlayFrenzyStart(GetWorld());
             if (Mode)
+            {
                 Mode->AdvanceContract(EContractKind::TriggerFrenzy, 1, false);
+                Mode->NotifyFrenzyTriggered();
+                Mode->TriggerGamepadHaptics(0.85f, 0.34f, true);
+                Mode->PushDirectionalSubtitle(TEXT("FEEDING FRENZY! (+50% DMG)"),
+                    TEXT("เข้าสู่โหมดคลั่ง FEEDING FRENZY! (ดาเมจ +50%)"), GetActorLocation(), this,
+                    FLinearColor(1.f, 0.72f, 0.14f, 1.f));
+            }
         }
     }
     else if (bKill)
@@ -210,7 +221,9 @@ void ANurserySwimmer::TriggerImpactShake(float Strength)
     const ANurseryPreviewMode* Mode = GetWorld() ? Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()) : nullptr;
     if (Mode && !Mode->IsScreenShakeEnabled())
         return;
-    ImpactShakeTime = FMath::Max(ImpactShakeTime, FMath::Clamp(Strength * 0.24f, 0.08f, 0.36f));
+    if (Mode && Mode->IsReducedMotionEnabled())
+        Strength *= 0.25f;
+    ImpactShakeTime = FMath::Max(ImpactShakeTime, FMath::Clamp(Strength * 0.24f, 0.06f, 0.36f));
 }
 
 bool ANurserySwimmer::IsHubDofActive() const
@@ -399,4 +412,23 @@ void ANurserySwimmer::UpdateUnderwaterGrade()
     Grade.VignetteIntensity = FMath::Lerp(.21f, .35f, Depth) + .08f * ShowcaseBlend + .10f * FrenzyBoost + .08f * NightF + (bWreckMap ? .10f : 0.f);
     Grade.BloomIntensity = FMath::Lerp(.32f, .42f, Depth) + .22f * FrenzyBoost + .34f * NightF + (bWreckMap ? .18f : 0.f);
     Grade.AutoExposureBias = FMath::Lerp(-.42f, -.25f, Depth) - .10f * NightF - (bWreckMap ? .12f : 0.f);
+
+    // #151 Accessibility: Real-time Colorblind Daltonization Camera Grading!
+    const EColorblindMode CbMode = Mode ? Mode->GetColorblindMode() : EColorblindMode::Off;
+    Grade.bOverride_ColorSaturation = (CbMode != EColorblindMode::Off);
+    if (CbMode == EColorblindMode::Protanopia)
+    {
+        Grade.ColorGain *= FVector4(0.92, 1.05, 1.14, 1.0);
+        Grade.ColorSaturation = FVector4(0.88, 1.08, 1.18, 1.0);
+    }
+    else if (CbMode == EColorblindMode::Deuteranopia)
+    {
+        Grade.ColorGain *= FVector4(1.08, 0.92, 1.14, 1.0);
+        Grade.ColorSaturation = FVector4(1.12, 0.88, 1.18, 1.0);
+    }
+    else if (CbMode == EColorblindMode::Tritanopia)
+    {
+        Grade.ColorGain *= FVector4(1.12, 1.06, 0.86, 1.0);
+        Grade.ColorSaturation = FVector4(1.16, 1.10, 0.82, 1.0);
+    }
 }

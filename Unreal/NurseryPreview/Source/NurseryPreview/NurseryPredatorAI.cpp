@@ -63,6 +63,7 @@ bool ANurseryPreviewMode::AdvancePredatorHunt(FReefFish& Predator, float DeltaSe
         {
             Predator.StrikeTime = 0.f;
             SpawnBloodPlume(PlayerPos);
+            TriggerGamepadHaptics(0.88f, 0.22f, true);
             Player->ApplyPredatorDamage(Profile.DamageToPlayer);
         }
         return true;
@@ -103,7 +104,12 @@ bool ANurseryPreviewMode::AdvancePredatorHunt(FReefFish& Predator, float DeltaSe
             Predator.StrikeWindup = WindupSeconds;
             Predator.StrikeDirection = (PlayerPos - Position).GetSafeNormal();
             Speed = bCruiser ? (Profile.SwimSpeedCm * 0.88f) : (Profile.SwimSpeedCm * 0.25f);
-            NurseryAudio::PlayRivalCue(GetWorld());
+            const FVector RightVec = FVector::CrossProduct(FVector::UpVector, Player->GetAimDirection()).GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector);
+            NurseryAudio::PlaySpatialRivalCue(GetWorld(), Position, PlayerPos, RightVec);
+            PushDirectionalSubtitle(
+                bCruiser ? TEXT("Predator surging to strike!") : TEXT("Rival predator lunging!"),
+                bCruiser ? TEXT("นักล่ากำลังพุ่งเข้าจู่โจม!") : TEXT("ปลานักล่าเจ้าถิ่นกำลังพุ่งกัด!"),
+                Position, Player, FLinearColor(1.0f, 0.72f, 0.20f, 1.f));
         }
         else if (Predator.AttackCooldown > 0.f && DistanceSq < FMath::Square(bCruiser ? 380.0 : ContactRange))
         {
@@ -291,15 +297,30 @@ void ANurseryPreviewMode::AdvanceApexBoss(FReefFish& Boss, float DeltaSeconds, A
     const FVector Position = Actor->GetActorLocation();
     const double Time = GetWorld()->GetTimeSeconds();
 
-    // Check Enrage Phase (<50% HP) -> ignite custom GPU BossEnraged scars/veins + roar cue!
+    // Check Enrage Phase (<50% HP) -> ignite custom GPU BossEnraged scars/veins + 3D spatial roar cue + directional subtitle!
     const bool bShouldEnrage = Boss.Health <= FMath::Max(1, Boss.MaxHealth / 2);
     if (bShouldEnrage && !Boss.bBossEnraged)
     {
         Boss.bBossEnraged = true;
         Actor->GetStaticMeshComponent()->SetScalarParameterValueOnMaterials(TEXT("BossEnraged"), 1.0f);
-        NurseryAudio::PlayRivalCue(GetWorld());
-        if (Player && FVector::DistSquared(Position, Player->GetActorLocation()) < FMath::Square(2400.0))
-            Player->TriggerImpactShake(0.95f);
+        if (Player)
+        {
+            const FVector RightVec = FVector::CrossProduct(FVector::UpVector, Player->GetAimDirection()).GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector);
+            NurseryAudio::PlaySpatialBossRoar(GetWorld(), Position, Player->GetActorLocation(), RightVec, true);
+            if (FVector::DistSquared(Position, Player->GetActorLocation()) < FMath::Square(2400.0))
+            {
+                Player->TriggerImpactShake(0.95f);
+                TriggerGamepadHaptics(0.84f, 0.32f, true);
+                PushDirectionalSubtitle(
+                    FString::Printf(TEXT("APEX BOSS %s ENRAGED!"), *GetBossName(Boss.BossId, false)),
+                    FString::Printf(TEXT("บอส %s เข้าสู่โหมดคลั่งดุเดือด!"), *GetBossName(Boss.BossId, true)),
+                    Position, Player, FLinearColor(1.0f, 0.24f, 0.20f, 1.f));
+            }
+        }
+        else
+        {
+            NurseryAudio::PlayRivalCue(GetWorld());
+        }
     }
 
     Boss.AttackCooldown = FMath::Max(0.f, Boss.AttackCooldown - DeltaSeconds);
@@ -346,6 +367,7 @@ void ANurseryPreviewMode::AdvanceApexBoss(FReefFish& Boss, float DeltaSeconds, A
         {
             Boss.StrikeTime = 0.f;
             SpawnBloodPlume(PlayerPos);
+            TriggerGamepadHaptics(0.95f, 0.28f, true);
             const float BossDmg = Profile.DamageToPlayer * (Boss.bBossEnraged ? 1.32f : 1.18f);
             Player->ApplyPredatorDamage(BossDmg);
         }
@@ -356,7 +378,8 @@ void ANurseryPreviewMode::AdvanceApexBoss(FReefFish& Boss, float DeltaSeconds, A
             --Boss.BossComboLeft;
             Boss.StrikeWindup = Boss.bBossEnraged ? 0.24f : 0.34f;
             Boss.StrikeDirection = (PlayerPos - Position).GetSafeNormal();
-            NurseryAudio::PlayRivalCue(GetWorld());
+            const FVector RightVec = FVector::CrossProduct(FVector::UpVector, Player->GetAimDirection()).GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector);
+            NurseryAudio::PlaySpatialBossRoar(GetWorld(), Position, PlayerPos, RightVec, Boss.bBossEnraged);
         }
     }
     else if (bVisible)
@@ -386,7 +409,12 @@ void ANurseryPreviewMode::AdvanceApexBoss(FReefFish& Boss, float DeltaSeconds, A
             // Arm multi-hit signature combo on initial lock!
             Boss.BossComboLeft = bOldScar ? (Boss.bBossEnraged ? 2 : 1)
                 : (bPhantom ? (Boss.bBossEnraged ? 2 : 1) : (Boss.bBossEnraged ? 1 : 0));
-            NurseryAudio::PlayRivalCue(GetWorld());
+            const FVector RightVec = FVector::CrossProduct(FVector::UpVector, Player->GetAimDirection()).GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector);
+            NurseryAudio::PlaySpatialBossRoar(GetWorld(), Position, PlayerPos, RightVec, false);
+            PushDirectionalSubtitle(
+                FString::Printf(TEXT("%s charging!"), *GetBossName(Boss.BossId, false)),
+                FString::Printf(TEXT("บอส %s กำลังพุ่งชาร์จ!"), *GetBossName(Boss.BossId, true)),
+                Position, Player, FLinearColor(1.0f, 0.56f, 0.18f, 1.f));
         }
         else if (Boss.AttackCooldown > 0.f && DistSq < FMath::Square(420.0))
         {
@@ -530,7 +558,10 @@ void ANurseryPreviewMode::AdvanceMoray(FReefFish& Eel, float DeltaSeconds, ANurs
         Eel.StrikeWindup = Telegraph;
         Target = PlayerPos;
         Speed = 0.f;
-        NurseryAudio::PlayRivalCue(GetWorld());
+        const FVector RightVec = FVector::CrossProduct(FVector::UpVector, Player->GetAimDirection()).GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector);
+        NurseryAudio::PlaySpatialRivalCue(GetWorld(), Position, PlayerPos, RightVec);
+        PushDirectionalSubtitle(TEXT("Giant Moray ambushing from crevice!"), TEXT("ปลาไหลมอเรย์ยักษ์พุ่งฉกจากซอกหิน!"),
+            Position, Player, FLinearColor(0.35f, 0.96f, 0.62f, 1.f));
     }
     else
     {
