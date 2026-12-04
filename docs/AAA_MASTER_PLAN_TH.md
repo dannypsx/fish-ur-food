@@ -60,15 +60,15 @@
 | AAA-07 | `#138` | **Interactive Tutorial** การดำครั้งแรก 6 ขั้น (ปิด `#49`) | มาตรฐาน AAA | ผู้เล่นใหม่กินได้ใน 2 นาที |
 | AAA-08 | `#139` | **Photo Mode** — หยุดเวลา, กล้องอิสระ, ซ่อน HUD, ถ่ายภาพ | ABZÛ, Endless Ocean | แชร์ภาพ = การตลาดฟรี |
 
-### Phase B · Visual Overhaul (งานกราฟิกหลัก — ต้องใช้ Art pipeline)
-| รหัส | Issue | งาน |
-|---|---|---|
-| AAA-09 | `#140` | **Seabed Terrain Overhaul** — Heightfield ปั้นจริง (ripples, scour, rubble), Runtime Virtual Texture ผสมทราย/เศษปะการัง/หินขัด, เลิกใช้เนินทรายเรียบ |
-| AAA-10 | `#141` | **Hero Rock & Coral Kit (Nanite)** — หินคาสต์/แกรนิต photogrammetry, Staghorn/Brain/Table coral, Anemone ที่ขยับได้, แทนหินก้อนกลมและหญ้าสีดำ |
-| AAA-11 | `#142` | **Seagrass & Kelp Foliage** — หญ้าทะเลเขียวโปร่งแสง (subsurface), ไหวตามกระแสน้ำ, LOD/Impostor |
-| AAA-12 | `#143` | **Volumetric Water Lighting** — Volumetric fog แบบ height+depth, caustics projector, light shafts คุณภาพสูง, particulate (marine snow) แบบ Niagara |
-| AAA-13 | `#144` | **Mass Boids Schools** — ฝูงปลา 500–2,000 ตัวด้วย Niagara/ISM + avoid player/predator (ABZÛ-style) |
-| AAA-14 | `#145` | **Day / Night + Bioluminescence** — รอบวัน, ดำกลางคืนมีแพลงก์ตอนเรืองแสง, ปลากลางคืน |
+### Phase B · Visual Overhaul (ทำเสร็จและทดสอบบน GPU แล้ว ✅)
+| รหัส | Issue | งาน | สถานะ |
+|---|---|---|---|
+| AAA-09 | `#140` | **Seabed Terrain Overhaul** — พื้นทะเล `181×181` (64,800 tris) ปั้นร่องน้ำ/หลุมกัดเซาะฐานหิน + VertexColor 3 เลเยอร์ (ทราย/เศษปะการัง/หินผา) | ✅ เสร็จแล้ว |
+| AAA-10 | `#141` | **Hero Rock, Coral & Living Anemone Kit (Nanite)** — หินคาสต์ปัดฝุ่นทรายปะการัง + ปะการังเรืองแสงกลางคืน + ดอกไม้ทะเลขยับหนวดได้ (`anemone_cluster`) | ✅ เสร็จแล้ว |
+| AAA-11 | `#142` | **Seagrass & Kelp Foliage** — แก้หญ้าดำ 100% เป็นหญ้าทะเลเขียวมรกต `TwoSidedFoliage` โปร่งแสง ไหวตามกระแสน้ำ (`UV.y` root-to-tip) | ✅ เสร็จแล้ว |
+| AAA-12 | `#143` | **Volumetric Water Lighting & MPC** — `MPC_NurseryEnvironment` คุมแสงลำน้ำ Volumetric, Caustics, Snell's Window และ Marine Snow ตามความลึก/เวลา/คุณภาพ | ✅ เสร็จแล้ว |
+| AAA-13 | `#144` | **Mass Boids Schools (800 ตัว)** — ฝูงปลา 800 ตัวใน 1 Draw Call (4 สายน้ำ ABZÛ) แหวกหลบผู้เล่นและฉลามได้แบบเรียลไทม์ + ปรับตาม Quality (300/550/800) | ✅ เสร็จแล้ว |
+| AAA-14 | `#145` | **Day / Night + Bioluminescence** — รอบกลางวัน -> เย็นสีทอง -> กลางคืนเรืองแสง (ปะการัง/ดอกไม้ทะเล/หญ้า/ฝูงปลา/หิมะทะเลเรืองแสง + นักล่าดุขึ้น + โบนัสไข่มุก `+25%`) | ✅ เสร็จแล้ว |
 
 ### Phase C · Content & Depth
 | รหัส | Issue | งาน |

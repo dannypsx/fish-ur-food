@@ -514,6 +514,19 @@ void ANurseryHUD::ProcessMenuMouseAndRebind(APlayerController* PC, ANurserySwimm
                     Mode->SetDifficulty(static_cast<ENurseryDifficulty>(Btn.Payload));
                 }
             }
+            else if (Btn.Action == FName("SelectTimeOfDay"))
+            {
+                if (Mode->GetSessionState() == ENurserySessionState::Title)
+                {
+                    NurseryAudio::PlayUiClick(GetWorld());
+                    Mode->SetTimeOfDayPreset(static_cast<ETimeOfDayPreset>(Btn.Payload));
+                }
+            }
+            else if (Btn.Action == FName("PhotoCycleTime"))
+            {
+                NurseryAudio::PlayUiClick(GetWorld());
+                Mode->CycleTimeOfDayPreset();
+            }
             else if (Btn.Action == FName("ToggleScreenShake"))
             {
                 NurseryAudio::PlayUiClick(GetWorld());
@@ -963,6 +976,30 @@ void ANurseryHUD::DrawLoadoutPrep(const ANurserySwimmer* Player, ANurseryPreview
             FgPalette::Loc(bThai, TEXT("APEX"), TEXT("โหด")), TEXT(""),
             FName("SelectDifficulty"), static_cast<int32>(ENurseryDifficulty::Apex),
             Diff == ENurseryDifficulty::Apex, FgPalette::HealthRed, FallbackFont, 12, UiAlpha);
+        CurY += 42.f;
+
+        // #145 Time of Day & Bioluminescent Night Dive Selector!
+        DrawVecText(FgPalette::Loc(bThai, TEXT("TIME OF DAY  (NIGHT = +25% PEARLS)"), TEXT("ช่วงเวลา  (กลางคืน = ไข่มุก +25%)")),
+            LeftX + 4.f, CurY, FgPalette::WithAlpha(FgPalette::AquaAccent, UiAlpha), 11, FallbackFont, true);
+        CurY += 16.f;
+        const float TodW = (PanelW - 15.f) / 4.f;
+        const ETimeOfDayPreset Tod = Mode->GetTimeOfDayPreset();
+        DrawClickButton(LeftX, CurY, TodW, 30.f,
+            FgPalette::Loc(bThai, TEXT("CYCLE"), TEXT("วนรอบ")), TEXT(""),
+            FName("SelectTimeOfDay"), static_cast<int32>(ETimeOfDayPreset::DynamicCycle),
+            Tod == ETimeOfDayPreset::DynamicCycle, FgPalette::AquaAccent, FallbackFont, 10, UiAlpha);
+        DrawClickButton(LeftX + (TodW + 5.f), CurY, TodW, 30.f,
+            FgPalette::Loc(bThai, TEXT("DAY"), TEXT("กลางวัน")), TEXT(""),
+            FName("SelectTimeOfDay"), static_cast<int32>(ETimeOfDayPreset::SunlitDay),
+            Tod == ETimeOfDayPreset::SunlitDay, FgPalette::GoldAccent, FallbackFont, 10, UiAlpha);
+        DrawClickButton(LeftX + (TodW + 5.f) * 2.f, CurY, TodW, 30.f,
+            FgPalette::Loc(bThai, TEXT("DUSK"), TEXT("เย็น")), TEXT(""),
+            FName("SelectTimeOfDay"), static_cast<int32>(ETimeOfDayPreset::GoldenDusk),
+            Tod == ETimeOfDayPreset::GoldenDusk, FgPalette::AmberWarn, FallbackFont, 10, UiAlpha);
+        DrawClickButton(LeftX + (TodW + 5.f) * 3.f, CurY, TodW, 30.f,
+            FgPalette::Loc(bThai, TEXT("NIGHT"), TEXT("กลางคืน")), TEXT(""),
+            FName("SelectTimeOfDay"), static_cast<int32>(ETimeOfDayPreset::BiolumNight),
+            Tod == ETimeOfDayPreset::BiolumNight, FgPalette::MorayEmerald, FallbackFont, 10, UiAlpha);
 
         DrawClickButton(LeftX, H - 56.f, PanelW, 40.f,
             FgPalette::Loc(bThai, TEXT("<  BACK TO SANCTUARY"), TEXT("<  กลับหน้าหลัก")), TEXT(""),
@@ -1557,12 +1594,16 @@ void ANurseryHUD::DrawDiveReportModal(ANurseryPreviewMode* Mode, UFont* Fallback
         DrawVecText(VStr, RightX + RightW - 18.f - Vsz.X, Y, ValCol, 14, FallbackFont, true);
     };
 
-    float Ly = TopY + 52.f;
-    DrawLedgerRow(Ly, FgPalette::Loc(bThai, TEXT("Hunting & Kills"), TEXT("การล่าเหยื่อ")), R.HuntPearls, FgPalette::FoodGreen); Ly += 30.f;
-    DrawLedgerRow(Ly, FgPalette::Loc(bThai, TEXT("Growth & Stage Bonus"), TEXT("การเติบโต & ชัยชนะ")), R.GrowthPearls, FgPalette::AquaAccent); Ly += 30.f;
-    DrawLedgerRow(Ly, FgPalette::Loc(bThai, TEXT("Combo & Frenzy Bonus"), TEXT("โบนัสคอมโบ & คลั่ง")), R.ComboPearls, FgPalette::AmberWarn); Ly += 30.f;
-    DrawLedgerRow(Ly, bThai ? FString::Printf(TEXT("ภารกิจ (%d/3)"), R.ContractsCompleted) : FString::Printf(TEXT("Contracts (%d/3)"), R.ContractsCompleted), R.ContractPearls, FgPalette::GoldAccent); Ly += 30.f;
-    DrawLedgerRow(Ly, FgPalette::Loc(bThai, TEXT("Codex Discoveries"), TEXT("สแกนสัตว์ทะเลใหม่")), R.DiscoveryPearls, FgPalette::MorayEmerald); Ly += 30.f;
+    float Ly = TopY + 48.f;
+    DrawLedgerRow(Ly, FgPalette::Loc(bThai, TEXT("Hunting & Kills"), TEXT("การล่าเหยื่อ")), R.HuntPearls, FgPalette::FoodGreen); Ly += 26.f;
+    DrawLedgerRow(Ly, FgPalette::Loc(bThai, TEXT("Growth & Stage Bonus"), TEXT("การเติบโต & ชัยชนะ")), R.GrowthPearls, FgPalette::AquaAccent); Ly += 26.f;
+    DrawLedgerRow(Ly, FgPalette::Loc(bThai, TEXT("Combo & Frenzy Bonus"), TEXT("โบนัสคอมโบ & คลั่ง")), R.ComboPearls, FgPalette::AmberWarn); Ly += 26.f;
+    DrawLedgerRow(Ly, bThai ? FString::Printf(TEXT("ภารกิจ (%d/3)"), R.ContractsCompleted) : FString::Printf(TEXT("Contracts (%d/3)"), R.ContractsCompleted), R.ContractPearls, FgPalette::GoldAccent); Ly += 26.f;
+    DrawLedgerRow(Ly, FgPalette::Loc(bThai, TEXT("Codex Discoveries"), TEXT("สแกนสัตว์ทะเลใหม่")), R.DiscoveryPearls, FgPalette::MorayEmerald); Ly += 26.f;
+    if (R.NightBonusPearls > 0)
+    {
+        DrawLedgerRow(Ly, FgPalette::Loc(bThai, TEXT("Biolum Night Bonus (+25%)"), TEXT("โบนัสดำกลางคืน (+25%)")), R.NightBonusPearls, FgPalette::AquaAccent); Ly += 26.f;
+    }
     if (R.TutorialPearls > 0)
     {
         DrawLedgerRow(Ly, FgPalette::Loc(bThai, TEXT("First-Dive Training"), TEXT("โบนัสฝึกดำน้ำครั้งแรก")), R.TutorialPearls, FgPalette::GoldAccent);
@@ -1618,21 +1659,25 @@ void ANurseryHUD::DrawPhotoModeOverlay(ANurserySwimmer* Player, ANurseryPreviewM
         return;
 
     // Minimalist Photo Mode Toolbar at Bottom
-    const float BarW = 736.f;
+    const float BarW = 838.f;
     const float BarH = 56.f;
     const float Bx = (W - BarW) * 0.5f;
     const float By = H - BarH - 22.f;
     DrawChamferPanel(Bx, By, BarW, BarH, 10.f, FgPalette::DarkBezel, FgPalette::AquaAccent, 0.05f);
 
-    DrawVecText(FgPalette::Loc(bThai, TEXT("PHOTO MODE · Drag to Orbit · Scroll to Zoom"),
-        TEXT("โหมดถ่ายภาพ · ลากเมาส์หมุน 360° · ซูมด้วยลูกกลิ้ง")),
+    DrawVecText(FgPalette::Loc(bThai, TEXT("PHOTO MODE · Drag Orbit · Scroll Zoom"),
+        TEXT("โหมดถ่ายภาพ · ลากหมุน 360° · ซูมด้วยลูกกลิ้ง")),
         Bx + 18.f, By + 19.f, FgPalette::TextWhite, 13, FallbackFont, true);
 
-    float Cx = Bx + BarW - 398.f;
+    float Cx = Bx + BarW - 504.f;
     DrawClickButton(Cx, By + 10.f, 114.f, 36.f,
         FgPalette::Loc(bThai, TEXT("SHOT [SPACE]"), TEXT("ถ่ายภาพ")), TEXT(""),
         FName("PhotoCapture"), 0, true, FgPalette::GoldAccent, FallbackFont, 12);
     Cx += 120.f;
+    DrawClickButton(Cx, By + 10.f, 100.f, 36.f,
+        FgPalette::Loc(bThai, TEXT("TIME [T]"), TEXT("เวลา [T]")), TEXT(""),
+        FName("PhotoCycleTime"), 0, Mode->IsNightDiveActive(), FgPalette::MorayEmerald, FallbackFont, 12);
+    Cx += 106.f;
     DrawClickButton(Cx, By + 10.f, 92.f, 36.f,
         FString::Printf(TEXT("DOF: %s"), Mode->IsPhotoDofEnabled() ? TEXT("ON") : TEXT("OFF")), TEXT(""),
         FName("PhotoToggleDof"), 0, Mode->IsPhotoDofEnabled(), FgPalette::AquaAccent, FallbackFont, 12);
@@ -2300,11 +2345,12 @@ void ANurseryHUD::DrawHUD()
         const TCHAR* MapTag = Mode->GetActiveMap() == ENurseryMap::AbyssalDropOff
             ? FgPalette::Loc(bThai, TEXT("Abyssal Drop-Off"), TEXT("ร่องน้ำลึก"))
             : FgPalette::Loc(bThai, TEXT("Andaman Lagoon"), TEXT("อ่าวปะการัง"));
-        DrawVecText(FString::Printf(TEXT("%s: %.0f cm   ·   %s: %.1fm   ·   %s   ·   [%s] %s"),
+        DrawVecText(FString::Printf(TEXT("%s: %.0f cm   ·   %s: %.1fm   ·   %s   ·   %s   ·   [%s] %s"),
             FgPalette::Loc(bThai, TEXT("Size"), TEXT("ขนาด")), SizeCm,
             FgPalette::Loc(bThai, TEXT("Depth"), TEXT("ลึก")), DepthM, MapTag,
+            *Mode->GetTimeOfDayLabel(bThai),
             *PauseKey, FgPalette::Loc(bThai, TEXT("Menu"), TEXT("เมนู"))),
-            20.f, 14.f, FgPalette::TextWhite, 15, FallbackFont, true);
+            20.f, 14.f, Mode->IsNightDiveActive() ? FgPalette::AquaAccent : FgPalette::TextWhite, 14, FallbackFont, true);
         DrawVecText(Mode->GetObjectiveText(Player),
             20.f, 38.f, FgPalette::GoldAccent, 14, FallbackFont, true);
 

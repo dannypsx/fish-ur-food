@@ -3,6 +3,7 @@
 #include "NurseryHUD.h"
 #include "NurserySave.h"
 #include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetMaterialLibrary.h"
 #include "Kismet/KismetSystemLibrary.h"
 
 #include "Animation/AnimSequence.h"
@@ -31,6 +32,7 @@
 #include "GameFramework/SpringArmComponent.h"
 #include "HAL/PlatformMisc.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialParameterCollection.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "ProceduralMeshComponent.h"
@@ -115,16 +117,28 @@ namespace
     constexpr TCHAR GodRayMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryGodRay.M_NurseryGodRay");
     constexpr TCHAR PlanktonMeshPath[] = TEXT("/Game/Imported/Reef/plankton_cluster.plankton_cluster");
     constexpr TCHAR SunbeamMeshPath[] = TEXT("/Game/Imported/Reef/sunbeam_shaft.sunbeam_shaft");
+    constexpr TCHAR AnemoneMeshPath[] = TEXT("/Game/Imported/Reef/anemone_cluster.anemone_cluster");
+    constexpr TCHAR AnemoneMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryAnemone.M_NurseryAnemone");
+    constexpr TCHAR BoidsMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryBoidsSchool.M_NurseryBoidsSchool");
+    constexpr TCHAR EnvMpcPath[] = TEXT("/Game/Imported/Materials/MPC_NurseryEnvironment.MPC_NurseryEnvironment");
+
+    static const FVector2D ReefFormationSites[] = {
+        {-1200,-700},{-900,700},{-300,-800},{0,800},{800,-1300},{900,1200},
+        {1700,-1800},{1600,1800},{2500,-900},{2600,1000},{3400,100},
+        {-1400,-2200},{-1100,2400},{500,-2700},{500,2700},{2300,-2600},
+        {2300,2900},{-2700,-1600},{-2600,1600}
+    };
 
     double Seabed(double Forward, double Across)
     {
         const double Z = Forward * .01;
         const double X = Across * .01;
         const double Drop = FMath::Clamp((Z - 4.0) / 26.0, 0.0, 1.0);
-        // Multi-octave organic Andaman sand dunes + reef hollows + distant perimeter ridge (hides map edges naturally).
+        // Sculpted multi-octave Andaman reef seabed (#140): rolling dunes + sand-current ripples + reef scour hollows!
         const double Macro = 1.4 * FMath::Sin(.135 * X) + 1.2 * FMath::Cos(.17 * Z);
         const double Dunes = 0.28 * FMath::Sin(.41 * X + .32 * Z) * FMath::Cos(.29 * Z - .24 * X)
-            + 0.14 * FMath::Sin(.85 * X - .73 * Z);
+            + 0.14 * FMath::Sin(.85 * X - .73 * Z)
+            + 0.055 * FMath::Sin(2.15 * X + 1.45 * Z + 0.6 * FMath::Cos(0.55 * Z));
         const double EdgeDist = FMath::Sqrt(Forward * Forward + Across * Across);
         const double Rim = FMath::SmoothStep(3300.0, 4800.0, EdgeDist) * 3.8;
         return 100.0 * (-7.0 + Macro + Dunes - 5.0 * Drop * Drop * (3.0 - 2.0 * Drop) + Rim);
@@ -221,30 +235,54 @@ namespace
         Surface->RegisterComponent();
         Surface->SetCollisionProfileName(TEXT("BlockAll"));
         Surface->SetCollisionObjectType(ECC_WorldStatic);
-        constexpr int32 Side = 145;
-        constexpr double Step = 74.;
+        // #140 High-resolution 181x181 sculpted seabed (64,800 tris) with RVT-style VertexColor blending (R=Coral Rubble/Scour, G=Steep Bedrock, B=Depth)!
+        constexpr int32 Side = 181;
+        constexpr double Step = 60.;
         TArray<FVector> Vertices, Normals;
         TArray<int32> Indices;
         TArray<FVector2D> UV;
+        TArray<FLinearColor> Colors;
         Vertices.Reserve(Side * Side);
         Normals.Reserve(Side * Side);
         UV.Reserve(Side * Side);
+        Colors.Reserve(Side * Side);
         Indices.Reserve((Side - 1) * (Side - 1) * 6);
         for (int32 Row = 0; Row < Side; ++Row)
         for (int32 Column = 0; Column < Side; ++Column)
         {
             const double X = (Column - (Side - 1) / 2) * Step;
             const double Y = (Row - (Side - 1) / 2) * Step;
-            Vertices.Emplace(X, Y, Seabed(X, Y));
-            Normals.Add(FVector(Seabed(X - 10, Y) - Seabed(X + 10, Y), Seabed(X, Y - 10) - Seabed(X, Y + 10), 20).GetSafeNormal());
+
+            // Compute distance to nearest reef formation for natural rock-base current scour + coral rubble bed!
+            double NearestFormSq = 1e12;
+            for (const FVector2D& Site : ReefFormationSites)
+            {
+                const double Dx = X - Site.X;
+                const double Dy = Y - Site.Y;
+                NearestFormSq = FMath::Min(NearestFormSq, Dx * Dx + Dy * Dy);
+            }
+            const double NearestDist = FMath::Sqrt(NearestFormSq);
+            const double ScourDip = FMath::Exp(-FMath::Square((NearestDist - 260.0) / 145.0)) * -18.0;
+            const double BaseZ = Seabed(X, Y) + ScourDip;
+            const FVector Nrm = FVector(Seabed(X - 12, Y) - Seabed(X + 12, Y),
+                Seabed(X, Y - 12) - Seabed(X, Y + 12), 24).GetSafeNormal();
+
+            Vertices.Emplace(X, Y, BaseZ);
+            Normals.Add(Nrm);
             UV.Emplace(Column / double(Side - 1), Row / double(Side - 1));
+
+            const float RubbleMask = FMath::Clamp(1.0f - static_cast<float>(FMath::SmoothStep(160.0, 560.0, NearestDist)), 0.f, 1.f);
+            const float SlopeRock = FMath::Clamp((1.0f - static_cast<float>(Nrm.Z)) * 4.5f, 0.f, 1.f);
+            const float DepthMask = FMath::Clamp(static_cast<float>((-BaseZ - 350.0) / 900.0), 0.f, 1.f);
+            Colors.Emplace(RubbleMask, SlopeRock, DepthMask, 1.0f);
+
             if (Row > 0 && Column > 0)
             {
                 const int32 End = Row * Side + Column;
                 Indices.Append({End - Side - 1, End - 1, End, End - Side - 1, End, End - Side});
             }
         }
-        Surface->CreateMeshSection_LinearColor(0, Vertices, Indices, Normals, UV, TArray<FLinearColor>(),
+        Surface->CreateMeshSection_LinearColor(0, Vertices, Indices, Normals, UV, Colors,
             TArray<FProcMeshTangent>(), true);
         Surface->SetMaterial(0, LoadObject<UMaterialInterface>(nullptr,
             TEXT("/Game/Imported/Materials/M_NurseryReefSand.M_NurseryReefSand")));
@@ -859,6 +897,11 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
                     Mode->TogglePhotoToolbar();
                 if (PC->WasInputKeyJustPressed(EKeys::D))
                     Mode->TogglePhotoDof();
+                if (PC->WasInputKeyJustPressed(EKeys::T))
+                {
+                    Mode->CycleTimeOfDayPreset();
+                    NurseryAudio::PlayUiClick(GetWorld());
+                }
                 if (PC->WasInputKeyJustPressed(EKeys::SpaceBar) || PC->WasInputKeyJustPressed(EKeys::F12))
                     Mode->TriggerPhotoCapture();
             }
@@ -1724,8 +1767,13 @@ void ANurseryPreviewMode::BankAndBuildDiveReport(ANurserySwimmer* Player, bool b
     Report.ContractPearls = DiveContractPearls;
     Report.DiscoveryPearls = DiveDiscoveryPearls;
     Report.TutorialPearls = DiveTutorialPearls;
-    Report.TotalPearls = Report.HuntPearls + Report.GrowthPearls + Report.ComboPearls
+    const int32 SubTotal = Report.HuntPearls + Report.GrowthPearls + Report.ComboPearls
         + Report.ContractPearls + Report.DiscoveryPearls + Report.TutorialPearls;
+    // #145 Bioluminescent Night Dive Bonus (+25% Pearls for hunting under nocturnal danger!)
+    Report.NightBonusPearls = (DiveNightSeconds >= 10.f || TimeOfDayPreset == ETimeOfDayPreset::BiolumNight)
+        ? FMath::RoundToInt(SubTotal * 0.25f)
+        : 0;
+    Report.TotalPearls = SubTotal + Report.NightBonusPearls;
     // Guarantee minimum 10 Pearls on any real dive (>=10s) so even tough early deaths always progress!
     if (Report.TotalPearls < 10 && DiveElapsedSeconds >= 10.f)
     {
@@ -1943,6 +1991,220 @@ void ANurseryPreviewMode::TriggerPhotoCapture()
         if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
             PC->ConsoleCommand(TEXT("HighResShot 1920x1080"));
     }
+}
+
+// ============================================================================
+// AAA Phase B Visual Overhaul (#140-#145): Day/Night Bioluminescence & 800-Fish Mass Boids
+// ============================================================================
+
+void ANurseryPreviewMode::SetTimeOfDayPreset(ETimeOfDayPreset Preset)
+{
+    TimeOfDayPreset = Preset;
+    if (Preset == ETimeOfDayPreset::SunlitDay)        TimeOfDayPhase = 0.22f;
+    else if (Preset == ETimeOfDayPreset::GoldenDusk)  TimeOfDayPhase = 0.52f;
+    else if (Preset == ETimeOfDayPreset::BiolumNight) TimeOfDayPhase = 0.74f;
+    else                                              TimeOfDayPhase = 0.22f;
+    SaveProgress();
+    if (const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr)
+    {
+        if (const ANurserySwimmer* P = Cast<ANurserySwimmer>(PC->GetPawn()))
+            UpdateUnderwaterAtmosphere(P);
+    }
+}
+
+void ANurseryPreviewMode::CycleTimeOfDayPreset()
+{
+    const uint8 Next = (static_cast<uint8>(TimeOfDayPreset) + 1) % 4;
+    SetTimeOfDayPreset(static_cast<ETimeOfDayPreset>(Next));
+}
+
+float ANurseryPreviewMode::GetNightFactor() const
+{
+    if (TimeOfDayPreset == ETimeOfDayPreset::SunlitDay)   return 0.0f;
+    if (TimeOfDayPreset == ETimeOfDayPreset::GoldenDusk)  return 0.38f;
+    if (TimeOfDayPreset == ETimeOfDayPreset::BiolumNight) return 1.0f;
+    // Smooth cosine curve over dynamic 0..1 phase: Day (0.0..0.44) -> Dusk (0.44..0.58) -> Night (0.58..0.88) -> Dawn (0.88..1.0)
+    const float IntoNight = FMath::SmoothStep(0.46f, 0.62f, TimeOfDayPhase);
+    const float OutOfNight = 1.0f - FMath::SmoothStep(0.86f, 0.98f, TimeOfDayPhase);
+    return FMath::Clamp(IntoNight * OutOfNight, 0.f, 1.f);
+}
+
+float ANurseryPreviewMode::GetDuskFactor() const
+{
+    if (TimeOfDayPreset == ETimeOfDayPreset::GoldenDusk)  return 0.95f;
+    if (TimeOfDayPreset == ETimeOfDayPreset::SunlitDay)   return 0.0f;
+    if (TimeOfDayPreset == ETimeOfDayPreset::BiolumNight) return 0.0f;
+    const float DuskPeak = FMath::Exp(-FMath::Square((TimeOfDayPhase - 0.52f) / 0.075f));
+    const float DawnPeak = FMath::Exp(-FMath::Square((TimeOfDayPhase - 0.94f) / 0.065f));
+    return FMath::Clamp(FMath::Max(DuskPeak, DawnPeak), 0.f, 1.f);
+}
+
+FString ANurseryPreviewMode::GetTimeOfDayLabel(bool bThai) const
+{
+    const float NightF = GetNightFactor();
+    const float DuskF = GetDuskFactor();
+    if (NightF >= 0.55f)
+        return bThai ? TEXT("กลางคืนเรืองแสง (+25% ไข่มุก)") : TEXT("BIOLUM NIGHT (+25% PEARLS)");
+    if (DuskF >= 0.45f)
+        return bThai ? TEXT("ยามเย็นสีทอง") : TEXT("GOLDEN DUSK");
+    return bThai ? TEXT("กลางวันแดดใส") : TEXT("SUNLIT DAY");
+}
+
+int32 ANurseryPreviewMode::GetActiveMassBoidsCount() const
+{
+    if (MassBoids.Num() == 0)
+        return 0;
+    const int32 Cap = GraphicsQuality <= 0 ? 300 : (GraphicsQuality == 1 ? 550 : 800);
+    return FMath::Min(MassBoids.Num(), Cap);
+}
+
+void ANurseryPreviewMode::BuildMassBoidsSchools()
+{
+    // #144 ABZU-Style 800-Fish GPU-Instanced Mass Boids (1 draw call, 4 sweeping liquid reef ribbons!).
+    UWorld* World = GetWorld();
+    UStaticMesh* BoidMesh = FindMesh(ChromisMeshPath, CoralHindPath);
+    if (!World || !BoidMesh)
+        return;
+
+    AActor* BoidsActor = World->SpawnActor<AActor>();
+    UInstancedStaticMeshComponent* ISM = NewObject<UInstancedStaticMeshComponent>(BoidsActor);
+    BoidsActor->SetRootComponent(ISM);
+    ISM->RegisterComponent();
+    ISM->SetStaticMesh(BoidMesh);
+    ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    ISM->SetCastShadow(false);
+    ApplyMaterialToComponent(ISM, BoidsMaterialPath);
+
+    constexpr int32 TotalBoids = 800;
+    constexpr int32 NumSchools = 4;
+    const FVector SchoolAnchors[NumSchools] = {
+        FVector(-340.0,  220.0, -290.0),  // Sunlit Lagoon & Karst Arch ribbon
+        FVector( 680.0, -480.0, -340.0),  // Coral Garden sweeping ribbon
+        FVector(-1680.0,  420.0, -300.0), // Distant Sanctuary backdrop ribbon (frames Hub cleanly from behind!)
+        FVector(1420.0,  620.0, -420.0)   // Outer Reef Terrace high-school ribbon
+    };
+
+    FRandomStream Rng(4409);
+    MassBoids.Reset(TotalBoids);
+    MassBoidTransforms.Reset(TotalBoids);
+
+    const float BaseYaw = static_cast<float>(FishYaw(BoidMesh));
+    for (int32 i = 0; i < TotalBoids; ++i)
+    {
+        const int32 School = i % NumSchools;
+        const float LocalFrac = static_cast<float>(i / NumSchools) / static_cast<float>(TotalBoids / NumSchools);
+        const float Ang = LocalFrac * UE_TWO_PI * 2.0f + School * 1.4f;
+        const FVector Offset(
+            FMath::Cos(Ang) * Rng.FRandRange(80.f, 340.f),
+            FMath::Sin(Ang) * Rng.FRandRange(80.f, 340.f),
+            Rng.FRandRange(-95.f, 95.f));
+        FVector Pos = SchoolAnchors[School] + Offset;
+        Pos.Z = FMath::Clamp(Pos.Z, Seabed(Pos.X, Pos.Y) + 85.0, -80.0);
+
+        FMassBoid B;
+        B.Position = Pos;
+        B.Velocity = FVector(FMath::Cos(Ang + 1.57f), FMath::Sin(Ang + 1.57f), 0.f) * 190.f;
+        B.SchoolId = School;
+        B.Scale = static_cast<float>(ScaleToLength(BoidMesh, Rng.FRandRange(22.f, 34.f)));
+        B.Phase = LocalFrac * UE_TWO_PI;
+        MassBoids.Add(B);
+
+        const FQuat Rot = FishWorldQuat(B.Velocity.Rotation(), BaseYaw);
+        const FTransform T(Rot, B.Position, FVector(B.Scale));
+        MassBoidTransforms.Add(T);
+        ISM->AddInstance(T, true);
+    }
+    MassBoidsMesh = ISM;
+}
+
+void ANurseryPreviewMode::AdvanceMassBoidsSchools(float DeltaSeconds, const ANurserySwimmer* Player)
+{
+    UInstancedStaticMeshComponent* ISM = MassBoidsMesh.Get();
+    if (!ISM || MassBoids.Num() == 0)
+        return;
+
+    MassBoidsTime += DeltaSeconds;
+    const int32 ActiveCount = GetActiveMassBoidsCount();
+    const FVector PlayerPos = Player ? Player->GetActorLocation() : FVector(99999.0);
+    // Keep a graceful parting zone around the hero fish on BOTH Title Hub (clean unobstructed portrait!) & Playing!
+    const bool bHasPlayer = Player != nullptr;
+
+    // Collect nearest active open predator positions so the 800-fish ribbons part dynamically from Sharks & Barracudas too!
+    TArray<FVector, TInlineAllocator<6>> Threats;
+    if (bHasPlayer)
+        Threats.Add(PlayerPos);
+    for (const FReefFish& F : ReefFish)
+    {
+        if (F.bRemoved || F.bDead || !F.Actor.IsValid())
+            continue;
+        if (F.Species == ENurserySpecies::ReefShark || F.Species == ENurserySpecies::Barracuda)
+        {
+            Threats.Add(F.Actor->GetActorLocation());
+            if (Threats.Num() >= 6)
+                break;
+        }
+    }
+
+    const FVector SchoolAnchors[4] = {
+        FVector(-320.0,  210.0, -280.0),
+        FVector( 720.0, -450.0, -340.0),
+        FVector(-1680.0, 420.0, -300.0),
+        FVector(1420.0,  600.0, -410.0)
+    };
+    const float BaseYaw = ISM->GetStaticMesh() ? static_cast<float>(FishYaw(ISM->GetStaticMesh())) : -90.f;
+
+    for (int32 i = 0; i < MassBoids.Num(); ++i)
+    {
+        if (i >= ActiveCount)
+        {
+            MassBoidTransforms[i] = FTransform(FQuat::Identity, FVector(0.0, 0.0, -4000.0), FVector(0.001f));
+            continue;
+        }
+
+        FMassBoid& B = MassBoids[i];
+        const int32 S = B.SchoolId;
+        // Flowing liquid figure-8 ABZU ribbon path unique to each school
+        const float RibbonT = MassBoidsTime * (0.26f + 0.04f * S) + B.Phase * 0.42f;
+        const FVector RibbonGoal = SchoolAnchors[S] + FVector(
+            FMath::Sin(RibbonT) * (540.0 + S * 65.0) + FMath::Cos(B.Phase * 5.0f + MassBoidsTime) * 78.0,
+            FMath::Sin(RibbonT * 2.0f) * (360.0 + S * 40.0) + FMath::Sin(B.Phase * 7.0f + MassBoidsTime * 1.2f) * 78.0,
+            FMath::Sin(RibbonT * 1.4f + B.Phase * 3.0f) * 95.0);
+
+        FVector Desired = (RibbonGoal - B.Position).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector) * 230.f;
+
+        // Dynamic ABZU parting swirl around Player & Predators!
+        for (const FVector& ThreatPos : Threats)
+        {
+            const FVector Away = B.Position - ThreatPos;
+            const double DistSq = Away.SizeSquared();
+            if (DistSq < 290.0 * 290.0 && DistSq > 1.0)
+            {
+                const float Dist = static_cast<float>(FMath::Sqrt(DistSq));
+                const float Push = (1.f - Dist / 290.f);
+                const FVector Dir = Away / Dist;
+                const FVector Swirl = FVector::CrossProduct(FVector::UpVector, Dir);
+                Desired += (Dir * 460.f + Swirl * 220.f) * Push;
+            }
+        }
+
+        B.Velocity = FMath::VInterpTo(B.Velocity, Desired, DeltaSeconds, 3.8f);
+        const float Speed = FMath::Clamp(static_cast<float>(B.Velocity.Size()), 120.f, 440.f);
+        const FVector Heading = B.Velocity.GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+        B.Velocity = Heading * Speed;
+        B.Position += B.Velocity * DeltaSeconds;
+
+        // Keep smoothly above seabed and below Snell's Window water surface
+        const double FloorZ = Seabed(B.Position.X, B.Position.Y) + 75.0;
+        if (B.Position.Z < FloorZ)      { B.Position.Z = FloorZ; B.Velocity.Z = FMath::Abs(B.Velocity.Z) + 45.f; }
+        else if (B.Position.Z > -72.0)  { B.Position.Z = -72.0;  B.Velocity.Z = -FMath::Abs(B.Velocity.Z) - 45.f; }
+
+        const FRotator SwimRot = Heading.Rotation();
+        const float Bank = FMath::Clamp(static_cast<float>(FVector::CrossProduct(Heading, Desired.GetSafeNormal()).Z) * 28.f, -26.f, 26.f);
+        const FQuat Rot = FishWorldQuat(FRotator(FMath::Clamp(SwimRot.Pitch, -42.f, 42.f), SwimRot.Yaw, Bank), BaseYaw);
+        MassBoidTransforms[i] = FTransform(Rot, B.Position, FVector(B.Scale));
+    }
+
+    ISM->BatchUpdateInstancesTransforms(0, MassBoidTransforms, true, true, false);
 }
 
 FVector ANurseryPreviewMode::GetHuntStartLocation() const
@@ -2233,37 +2495,78 @@ void ANurseryPreviewMode::UpdateUnderwaterAtmosphere(const ANurserySwimmer* Play
     const float Abyss = FMath::SmoothStep(0.f, 1.f, FMath::GetRangePct(-680.f, -1250.f, Z));
     const float Depth = bAbyssMap ? FMath::Clamp(0.55f + (Twilight + Abyss) * 0.25f, 0.f, 1.f) : (Twilight + Abyss) * .5f;
 
+    const float NightF = GetNightFactor();
+    const float DuskF = GetDuskFactor();
+    const float SunEl = FMath::Clamp(1.0f - NightF * 0.85f - DuskF * 0.55f, 0.1f, 1.0f);
+    const float QualCaust = GraphicsQuality <= 0 ? 0.55f : (GraphicsQuality == 1 ? 0.85f : 1.12f);
+
+    // #143 / #145 Drive Global MPC_NurseryEnvironment for Water, God Rays, Seabed Caustics, Corals, Anemones, Kelp, Snow & Boids!
+    if (!EnvMpc)
+        EnvMpc = LoadObject<UMaterialParameterCollection>(nullptr, EnvMpcPath);
+    if (EnvMpc && GetWorld())
+    {
+        UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("NightFactor"), NightF);
+        UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("SunElevation"), SunEl);
+        UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("CausticBoost"), QualCaust);
+        const float Biolum = FMath::Lerp(0.16f + 0.35f * Depth, 2.45f, NightF) + 0.45f * DuskF;
+        UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("BiolumBoost"), Biolum);
+    }
+
     if (UExponentialHeightFogComponent* Fog = FogComp.Get())
     {
-        // Luminous Subnautica-2 underwater scatter veil: rich turquoise shallows -> cobalt twilight -> deep sapphire abyss.
+        // Luminous Subnautica-2 volumetric scatter veil: Sunlit turquoise -> Golden Coral Dusk -> Deep Midnight Bioluminescent Sapphire!
         const FLinearColor Shallows = bAbyssMap ? FLinearColor(.010f, .062f, .145f) : FLinearColor(.032f, .215f, .275f);
         const FLinearColor Sapphire = bAbyssMap ? FLinearColor(.005f, .026f, .095f) : FLinearColor(.012f, .092f, .165f);
         const FLinearColor Navy(.003f, .012f, .048f);
-        Fog->SetFogInscatteringColor(FMath::Lerp(FMath::Lerp(Shallows, Sapphire, Twilight), Navy, Abyss));
-        Fog->SetFogDensity(FMath::Lerp(bAbyssMap ? .042f : .034f, .064f, Depth));
-        Fog->SetStartDistance(bAbyssMap ? 190.f : 260.f);
-        Fog->SetVolumetricFogExtinctionScale(FMath::Lerp(bAbyssMap ? 1.35f : 1.15f, 1.65f, Depth));
+        const FLinearColor DayFog = FMath::Lerp(FMath::Lerp(Shallows, Sapphire, Twilight), Navy, Abyss);
+        const FLinearColor DuskFog(.052f, .078f, .125f);
+        const FLinearColor NightFog(.002f, .014f, .042f);
+        Fog->SetFogInscatteringColor(FMath::Lerp(FMath::Lerp(DayFog, DuskFog, DuskF * 0.65f), NightFog, NightF));
 
-        const FLinearColor Albedo = bAbyssMap
+        const float BaseDens = FMath::Lerp(bAbyssMap ? .042f : .034f, .064f, Depth);
+        Fog->SetFogDensity(FMath::Lerp(BaseDens, BaseDens * 1.18f, NightF));
+        Fog->SetStartDistance(FMath::Lerp(bAbyssMap ? 190.f : 260.f, 155.f, NightF));
+        Fog->SetVolumetricFogExtinctionScale(FMath::Lerp(bAbyssMap ? 1.35f : 1.15f, 1.65f, FMath::Max(Depth, NightF)));
+
+        const FLinearColor DayAlbedo = bAbyssMap
             ? FMath::Lerp(FLinearColor(.12f, .44f, .78f), FLinearColor(.04f, .14f, .38f), Depth)
             : FMath::Lerp(FLinearColor(.26f, .70f, .78f), FLinearColor(.08f, .26f, .46f), Depth);
-        Fog->SetVolumetricFogAlbedo(Albedo.ToFColor(true));
+        const FLinearColor DuskAlbedo(.62f, .42f, .34f);
+        const FLinearColor NightAlbedo(.04f, .18f, .38f);
+        Fog->SetVolumetricFogAlbedo(FMath::Lerp(FMath::Lerp(DayAlbedo, DuskAlbedo, DuskF * 0.55f), NightAlbedo, NightF).ToFColor(true));
     }
 
     if (UDirectionalLightComponent* Sun = SunLightComp.Get())
     {
-        Sun->SetIntensity(FMath::Lerp(bAbyssMap ? 7.6f : 12.2f, 3.6f, Depth));
-        Sun->SetLightColor(bAbyssMap
+        const float DayInt = FMath::Lerp(bAbyssMap ? 7.6f : 12.2f, 3.6f, Depth);
+        const float DuskInt = DayInt * 0.72f;
+        const float MoonInt = FMath::Lerp(2.4f, 1.1f, Depth);
+        Sun->SetIntensity(FMath::Lerp(FMath::Lerp(DayInt, DuskInt, DuskF), MoonInt, NightF));
+
+        const FLinearColor DayCol = bAbyssMap
             ? FMath::Lerp(FLinearColor(.48f, .82f, 1.f), FLinearColor(.24f, .48f, .96f), Depth)
-            : FMath::Lerp(FLinearColor(1.f, .95f, .84f), FLinearColor(.36f, .64f, .96f), Depth));
-        Sun->SetVolumetricScatteringIntensity(FMath::Lerp(bAbyssMap ? 5.2f : 4.6f, 1.5f, Depth));
+            : FMath::Lerp(FLinearColor(1.f, .95f, .84f), FLinearColor(.36f, .64f, .96f), Depth);
+        const FLinearColor DuskCol(1.0f, 0.56f, 0.30f);
+        const FLinearColor MoonCol(0.28f, 0.58f, 1.0f);
+        Sun->SetLightColor(FMath::Lerp(FMath::Lerp(DayCol, DuskCol, DuskF * 0.80f), MoonCol, NightF));
+        Sun->SetVolumetricScatteringIntensity(FMath::Lerp(bAbyssMap ? 5.2f : 4.6f, 2.2f, FMath::Max(Depth, NightF * 0.75f)));
+
+        if (AActor* SunActor = Sun->GetOwner())
+        {
+            const float PitchDeg = FMath::Lerp(-54.f, -24.f, DuskF) * (1.f - NightF) + (-62.f) * NightF;
+            const float YawDeg = -32.f + (TimeOfDayPhase - 0.22f) * 90.f;
+            SunActor->SetActorRotation(FRotator(PitchDeg, YawDeg, 0.f));
+        }
     }
 
     if (USkyLightComponent* Sky = SkyLightComp.Get())
     {
-        // Generous turquoise ambient scatter so shadows on seabed sand glow naturally instead of turning pitch black!
-        Sky->SetIntensity(FMath::Lerp(bAbyssMap ? .85f : 1.65f, .48f, Depth));
-        Sky->SetLightColor(bAbyssMap ? FLinearColor(.26f, .58f, .96f) : FLinearColor(.42f, .88f, .96f));
+        const float DaySky = FMath::Lerp(bAbyssMap ? .85f : 1.65f, .48f, Depth);
+        Sky->SetIntensity(FMath::Lerp(DaySky, 0.42f, NightF));
+        const FLinearColor DaySkyCol = bAbyssMap ? FLinearColor(.26f, .58f, .96f) : FLinearColor(.42f, .88f, .96f);
+        const FLinearColor DuskSkyCol(.78f, .48f, .52f);
+        const FLinearColor NightSkyCol(.10f, .28f, .64f);
+        Sky->SetLightColor(FMath::Lerp(FMath::Lerp(DaySkyCol, DuskSkyCol, DuskF * 0.65f), NightSkyCol, NightF));
     }
 }
 
@@ -2923,6 +3226,10 @@ void ANurseryPreviewMode::LoadProgress()
             TotalDivesCompleted = FMath::Max(0, Save->TotalDivesCompleted);
             BestComboEver = FMath::Max(0, Save->BestComboEver);
             ContractsCycleSeed = Save->ContractsCycleSeed;
+            TimeOfDayPreset = static_cast<ETimeOfDayPreset>(FMath::Clamp<uint8>(Save->LastTimeOfDay, 0, 3));
+            if (TimeOfDayPreset == ETimeOfDayPreset::GoldenDusk) TimeOfDayPhase = 0.52f;
+            else if (TimeOfDayPreset == ETimeOfDayPreset::BiolumNight) TimeOfDayPhase = 0.74f;
+            else TimeOfDayPhase = 0.22f;
         }
     }
     ApplyAudioSettings();
@@ -2968,6 +3275,7 @@ void ANurseryPreviewMode::SaveProgress()
     Save->TotalDivesCompleted = TotalDivesCompleted;
     Save->BestComboEver = BestComboEver;
     Save->ContractsCycleSeed = ContractsCycleSeed;
+    Save->LastTimeOfDay = static_cast<uint8>(TimeOfDayPreset);
     UGameplayStatics::SaveGameToSlot(Save, TEXT("NurseryProfile"), 0);
 }
 
@@ -2979,6 +3287,7 @@ void ANurseryPreviewMode::StartDive(ANurserySwimmer* Player)
     HubView = ENurseryHubView::Home;
     SessionState = ENurserySessionState::Playing;
     DiveElapsedSeconds = 0.f;
+    DiveNightSeconds = 0.f;
     DiveMaxStage = 1;
     DiveAccumulatedKills = 0;
     DiveNewDiscoveries = 0;
@@ -3531,13 +3840,34 @@ void ANurseryPreviewMode::BeginPlay()
     // Lush open-lagoon seagrass meadow bands & scattered coral rubble so the sandy seabed never looks sterile!
     if (MeadowISM)
     {
-        for (int32 M = 0; M < 130; ++M)
+        for (int32 M = 0; M < 220; ++M)
         {
             const double MX = Random.FRandRange(-2500.f, 2900.f);
             const double MY = Random.FRandRange(-2300.f, 2300.f);
-            const float MS = Random.FRandRange(0.8f, 1.75f);
+            const float MS = Random.FRandRange(0.95f, 1.95f);
             MeadowISM->AddInstance(FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f),
-                FVector(MX, MY, Seabed(MX, MY) - 6.0), FVector(MS, MS, MS * Random.FRandRange(0.75f, 1.25f))));
+                FVector(MX, MY, Seabed(MX, MY) - 6.0), FVector(MS, MS, MS * Random.FRandRange(0.85f, 1.40f))));
+        }
+    }
+
+    // #141 Living Animated Sea Anemones (Heteractis magnifica) adorning Clownfish shelter, reefs & Karst Arches!
+    SpawnedAnemoneCount = 0;
+    if (UStaticMesh* AnemoneMesh = LoadObject<UStaticMesh>(nullptr, AnemoneMeshPath))
+    {
+        const FVector2D AnemoneSites[] = {
+            {-1165.0,  -45.0}, {-1235.0,   55.0}, {-1040.0,  -75.0}, {-1360.0, -460.0}, // Clownfish shelter & nests
+            { -820.0, -355.0}, { -520.0,  220.0}, { -260.0,  110.0}, {  -90.0,  270.0}, // Sunlit lagoon & Hub/Arch focal garden
+            {  760.0, -380.0}, {  860.0, 1140.0}, { -860.0,  640.0}, { -280.0, -730.0}, // Inner coral terraces
+            { 1140.0, -290.0}, {  590.0,  860.0}, { 1640.0, -1680.0}, { 1540.0, 1680.0} // Outer drop-off reefs
+        };
+        for (int32 i = 0; i < UE_ARRAY_COUNT(AnemoneSites); ++i)
+        {
+            const FVector2D& S = AnemoneSites[i];
+            const float Scale = Random.FRandRange(0.75f, 1.35f);
+            ApplyMaterial(PlaceMesh(World, AnemoneMesh, FVector(S.X, S.Y, Seabed(S.X, S.Y) - 6.0),
+                FVector(Scale), FRotator(Random.FRandRange(-6.f, 6.f), Random.FRandRange(0.f, 360.f), Random.FRandRange(-6.f, 6.f)), false),
+                AnemoneMaterialPath);
+            ++SpawnedAnemoneCount;
         }
     }
 
@@ -3639,10 +3969,12 @@ void ANurseryPreviewMode::BeginPlay()
     NestMarker->SetActorHiddenInGame(true);
     NestBeacon = NestMarker;
 
+    EnvMpc = LoadObject<UMaterialParameterCollection>(nullptr, EnvMpcPath);
     PopulateCreatures();
     BuildMarineSnow();
     BuildBubbleVents();
     BuildGodRays();
+    BuildMassBoidsSchools();
     BuildShelterSwimThrough();
     BuildWhaleShark();
     BuildMapLandmarkProps();
@@ -3872,6 +4204,7 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
     UpdateUnderwaterAtmosphere(Player);
     AdvanceBubbleVents(Dt);
     AdvanceWhaleShark(Dt);
+    AdvanceMassBoidsSchools(Dt, Player);
 
     if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHub"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureLoadout"))
@@ -3906,8 +4239,9 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
                 LastDiveReport.ContractPearls = 85;
                 LastDiveReport.DiscoveryPearls = 50;
                 LastDiveReport.TutorialPearls = 40;
-                LastDiveReport.TotalPearls = 359;
-                Pearls = FMath::Max(Pearls, 359);
+                LastDiveReport.NightBonusPearls = 90;
+                LastDiveReport.TotalPearls = 449;
+                Pearls = FMath::Max(Pearls, 449);
                 HubView = ENurseryHubView::DiveReport;
             }
         }
@@ -3923,16 +4257,22 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
         }
         ++CaptureFrameCount;
     }
-    else if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCapture")))
+    else if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCapture"))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureReefDay"))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureReefNight")))
     {
         if (SessionState == ENurserySessionState::Title && Player)
         {
+            bTutorialCompleted = true;
+            if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureReefNight")))
+                SetTimeOfDayPreset(ETimeOfDayPreset::BiolumNight);
+            else
+                SetTimeOfDayPreset(ETimeOfDayPreset::SunlitDay);
             StartDive(Player);
-            // Frame open sunlit lagoon: player fish + hollow Karst Arch + Chromis school + gliding Whale Shark + Snell's Window water!
+            // Frame open reef garden: emerald seagrass, living anemones, hollow Karst Arch, 800-fish Boids ribbon & Snell's Window water!
             Player->SetActorLocation(FVector(-660.0, 290.0, -335.0));
             if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
-                PC->SetControlRotation(FRotator(12.f, -14.f, 0.f));
-            // Guide the Whale Shark gracefully across the sunlit upper-right lagoon for visual verification!
+                PC->SetControlRotation(FRotator(8.f, -14.f, 0.f));
             WhaleSharkPhase = 2.65f;
         }
         if (CaptureFrameCount == 55)
@@ -3953,6 +4293,16 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
         AdvanceBloodPlumes(Dt);
         AdvanceMarineSnow(Dt, Player);
         return;
+    }
+
+    // #145 Advance smooth 4-minute Day -> Golden Dusk -> Bioluminescent Night -> Dawn cycle during DynamicCycle dives!
+    if (TimeOfDayPreset == ETimeOfDayPreset::DynamicCycle)
+    {
+        TimeOfDayPhase = FMath::Fmod(TimeOfDayPhase + Dt / 240.f, 1.0f);
+    }
+    if (IsNightDiveActive())
+    {
+        DiveNightSeconds += Dt;
     }
 
     AdvanceSchool(Dt, Player);
@@ -5473,7 +5823,47 @@ void ANurseryPreviewMode::RunSmokeTest()
         TEXT("NURSERY_AAA_RETENTION (frenzy=%d, upgrades=%d, contracts=%d, report=%d, discovery=%d, tutorial=%d, photo=%d)"),
         bFrenzyOk, bUpgradesOk, bContractsOk, bReportOk, bDiscoveryOk, bTutorialOk, bPhotoOk);
 
-    const bool bReady = bAaaRetentionOk && bLaunchIssuesOk && bHubV2Ok && bAaaPolish && bSubnauticaBiomech && bMap2Apex && bMorayLeviathan && bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
+    // 20. Verify AAA Phase B Visual Overhaul (#140-#145): 181x181 Seabed, Living Anemones, Fixed Foliage, 800-Fish Mass Boids, Day/Night Bioluminescence & MPC Volumetrics!
+    const bool bSeabedAssetOk = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Imported/Materials/M_NurseryReefSand.M_NurseryReefSand")) != nullptr;
+    const bool bAnemoneOk = LoadObject<UStaticMesh>(nullptr, AnemoneMeshPath) != nullptr
+        && LoadObject<UMaterialInterface>(nullptr, AnemoneMaterialPath) != nullptr
+        && SpawnedAnemoneCount >= 12;
+    const bool bFoliageOk = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Imported/Materials/M_NurseryKelp.M_NurseryKelp")) != nullptr;
+
+    SetGraphicsQuality(2);
+    const int32 BoidsHigh = GetActiveMassBoidsCount();
+    SetGraphicsQuality(0);
+    const int32 BoidsLow = GetActiveMassBoidsCount();
+    SetGraphicsQuality(2);
+    const FVector BoidPosBefore = MassBoids.Num() > 0 ? MassBoids[0].Position : FVector::ZeroVector;
+    AdvanceMassBoidsSchools(0.1f, TestPlayer);
+    const bool bBoidsMoved = MassBoids.Num() >= 800 && FVector::DistSquared(BoidPosBefore, MassBoids[0].Position) > 1.0;
+    const bool bBoidsOk = LoadObject<UMaterialInterface>(nullptr, BoidsMaterialPath) != nullptr
+        && BoidsHigh == 800 && BoidsLow == 300 && bBoidsMoved;
+
+    SetTimeOfDayPreset(ETimeOfDayPreset::SunlitDay);
+    UpdateUnderwaterAtmosphere(TestPlayer);
+    const float DaySunInt = SunLightComp.IsValid() ? SunLightComp->Intensity : 0.f;
+    const bool bDayOk = FMath::IsNearlyZero(GetNightFactor());
+    SetTimeOfDayPreset(ETimeOfDayPreset::GoldenDusk);
+    const bool bDuskOk = GetDuskFactor() > 0.8f;
+    SetTimeOfDayPreset(ETimeOfDayPreset::BiolumNight);
+    UpdateUnderwaterAtmosphere(TestPlayer);
+    const float NightSunInt = SunLightComp.IsValid() ? SunLightComp->Intensity : 999.f;
+    bDiveBanked = false;
+    DiveAccumulatedKills = 5;
+    BankAndBuildDiveReport(TestPlayer, false, false);
+    const bool bNightBonusOk = GetLastDiveReport().NightBonusPearls > 0;
+    const bool bDayNightOk = EnvMpc != nullptr && bDayOk && bDuskOk && IsNightDiveActive() && bNightBonusOk;
+    const bool bVolumetricsOk = DaySunInt > NightSunInt && FogComp.IsValid();
+    SetTimeOfDayPreset(ETimeOfDayPreset::DynamicCycle);
+
+    const bool bAaaVisualsOk = bSeabedAssetOk && bAnemoneOk && bFoliageOk && bBoidsOk && bDayNightOk && bVolumetricsOk;
+    UE_LOG(LogTemp, Display,
+        TEXT("NURSERY_AAA_VISUALS (seabed=%d, anemone=%d, foliage=%d, boids=%d, dayNight=%d, volumetrics=%d)"),
+        bSeabedAssetOk, bAnemoneOk, bFoliageOk, bBoidsOk, bDayNightOk, bVolumetricsOk);
+
+    const bool bReady = bAaaVisualsOk && bAaaRetentionOk && bLaunchIssuesOk && bHubV2Ok && bAaaPolish && bSubnauticaBiomech && bMap2Apex && bMorayLeviathan && bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
         && bOpenWaterMiss && bRockBlocksSight && bKilledJuvenile && bSwallowedJuvenile
         && bHit1 && bHit2 && bTear1 && bRivalAlerted && bEat1 && bTear2 && bEat2
         && bFirstMealGutOk && bGrewToStage2 && bGrewToStage3 && bSwallowedLiveChromis

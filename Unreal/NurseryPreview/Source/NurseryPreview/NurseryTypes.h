@@ -92,6 +92,23 @@ enum class EOceanEventKind : uint8
     SharkRaid
 };
 
+enum class ETimeOfDayPreset : uint8
+{
+    DynamicCycle = 0,
+    SunlitDay = 1,
+    GoldenDusk = 2,
+    BiolumNight = 3
+};
+
+struct FMassBoid
+{
+    FVector Position = FVector::ZeroVector;
+    FVector Velocity = FVector::ForwardVector;
+    int32 SchoolId = 0;
+    float Scale = 0.34f;
+    float Phase = 0.f;
+};
+
 enum class ENurserySessionState : uint8
 {
     Title,
@@ -159,6 +176,7 @@ struct FDiveReportSummary
     int32 ContractPearls = 0;
     int32 DiscoveryPearls = 0;
     int32 TutorialPearls = 0;
+    int32 NightBonusPearls = 0;
     int32 TotalPearls = 0;
 };
 

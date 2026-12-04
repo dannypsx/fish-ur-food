@@ -690,6 +690,52 @@ def gen_plankton_cluster():
     write_obj(OUT_DIR / "plankton_cluster.obj", v, uv, t, "PlanktonCluster")
 
 
+def gen_anemone_cluster():
+    """Lush living Magnificent Sea Anemone (Heteractis magnifica) with bulbous oral base & 44 undulating tentacles."""
+    rng = np.random.default_rng(2026)
+    parts = []
+    # Soft fluted fleshy pedal column & oral disk base
+    base_pts = [[0.0, 0.0, 0.0], [0.0, 0.0, 12.0], [0.0, 0.0, 26.0], [0.0, 0.0, 34.0]]
+    parts.append(make_tube(base_pts, [38.0, 44.0, 48.0, 32.0], sides=20,
+                           cap_start=True, cap_end=True, rib_amp=0.08, rib_freq=10.0))
+
+    # 3 concentric rings of 44 curving bulbous-tipped sea anemone tentacles (UV.y = 0 at base -> 1 at glowing tip!)
+    ring_specs = [
+        (10, 10.0, 18.0, 52.0, 68.0, 0.22, 0.48),
+        (16, 20.0, 32.0, 48.0, 66.0, 0.45, 0.78),
+        (18, 30.0, 44.0, 40.0, 58.0, 0.68, 1.05),
+    ]
+    for count, r_min, r_max, h_min, h_max, spread_min, spread_max in ring_specs:
+        for i in range(count):
+            ang = i * (2.0 * np.pi / count) + rng.uniform(-0.18, 0.18)
+            rad = rng.uniform(r_min, r_max)
+            length = rng.uniform(h_min, h_max)
+            spread = rng.uniform(spread_min, spread_max)
+            ox, oy = math.cos(ang) * rad, math.sin(ang) * rad
+            steps = 9
+            pts = []
+            rads = []
+            for s_idx in range(steps):
+                t = s_idx / (steps - 1)
+                arch = (t ** 1.35) * spread * length * 0.62
+                curl = math.sin(t * math.pi * 1.3 + i * 0.9) * 5.5 * t
+                pts.append([
+                    ox + math.cos(ang) * arch - math.sin(ang) * curl,
+                    oy + math.sin(ang) * arch + math.cos(ang) * curl,
+                    24.0 + length * (t - 0.18 * t * t * spread),
+                ])
+                # Iconic bubble-tip anemone slight swell near the luminous tip!
+                tip_bulb = 1.0 + 0.35 * math.exp(-((t - 0.88) / 0.12) ** 2)
+                rads.append((4.2 * (1.0 - 0.42 * t)) * tip_bulb)
+            v_t, uv_t, tr_t = make_tube(pts, rads, sides=8, cap_start=False, cap_end=True)
+            # Normalize UV.y cleanly to 0..1 from root to luminous tip for WPO sway + bioluminescent tips!
+            uv_t[:, 1] = np.clip(uv_t[:, 1] * 0.5, 0.0, 1.0)
+            parts.append((v_t, uv_t, tr_t))
+
+    v, uv, t = combine_parts(parts)
+    write_obj(OUT_DIR / "anemone_cluster.obj", v, uv, t, "AnemoneCluster")
+
+
 def gen_sunbeam_shaft():
     """Tapered volumetric underwater god-ray sunbeam cone descending from Snell's window."""
     nu, nv = 24, 8
@@ -717,6 +763,7 @@ def main():
     gen_kelp_stalk()
     gen_seagrass_tuft()
     gen_pebble_cluster()
+    gen_anemone_cluster()
     gen_plankton_cluster()
     gen_sunbeam_shaft()
     print("ALL SUBNAUTICA-2 NANITE REEF MESHES GENERATED!")

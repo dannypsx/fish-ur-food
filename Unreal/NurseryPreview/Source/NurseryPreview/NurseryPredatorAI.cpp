@@ -80,7 +80,8 @@ bool ANurseryPreviewMode::AdvancePredatorHunt(FReefFish& Predator, float DeltaSe
 
     if (bVisible && bCanHunt)
     {
-        const float DiffSpeed = GetDifficultySpeedMult() * GetSurvivalDangerMult();
+        const float NightAggro = IsNightDiveActive() ? 1.12f : 1.0f;
+        const float DiffSpeed = GetDifficultySpeedMult() * GetSurvivalDangerMult() * NightAggro;
         Predator.LastSeenPlayerPosition = PlayerPos;
         Predator.PursuitMemory = 0.85f;
         Target = PlayerPos;

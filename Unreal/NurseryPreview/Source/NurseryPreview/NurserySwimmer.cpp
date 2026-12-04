@@ -308,14 +308,21 @@ void ANurserySwimmer::UpdateUnderwaterGrade()
     const float Z = static_cast<float>(GetActorLocation().Z);
     const float Depth = FMath::SmoothStep(0.f, 1.f, FMath::GetRangePct(-160.f, -1250.f, Z));
     const float FrenzyBoost = IsFrenzyActive() ? FMath::Clamp(FrenzyTimeRemaining / 1.5f, 0.f, 1.f) : 0.f;
+    const ANurseryPreviewMode* Mode = GetWorld() ? Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()) : nullptr;
+    const float NightF = Mode ? Mode->GetNightFactor() : 0.f;
+    const float DuskF = Mode ? Mode->GetDuskFactor() : 0.f;
+
     FPostProcessSettings& Grade = Camera->PostProcessSettings;
-    Grade.ColorContrast = FVector4(1.12 + 0.08 * FrenzyBoost, 1.12 + 0.05 * FrenzyBoost, 1.12, 1.0);
-    const FVector4 BaseGain = FMath::Lerp(FVector4(1.02, 1.0, .99, 1.), FVector4(.81, .94, 1.07, 1.), Depth);
-    Grade.ColorGain = BaseGain + FVector4(0.14 * FrenzyBoost, 0.06 * FrenzyBoost, -0.05 * FrenzyBoost, 0.0);
-    Grade.ColorGainShadows = FMath::Lerp(FVector4(.77, .89, 1.02, 1.), FVector4(.58, .74, 1.03, 1.), Depth);
+    Grade.ColorContrast = FVector4(1.12 + 0.08 * FrenzyBoost + 0.06 * NightF, 1.12 + 0.05 * FrenzyBoost + 0.05 * NightF, 1.12 + 0.06 * NightF, 1.0);
+    const FVector4 DayGain = FMath::Lerp(FVector4(1.02, 1.0, .99, 1.), FVector4(.81, .94, 1.07, 1.), Depth);
+    const FVector4 DuskGain(1.08, 0.94, 0.88, 1.0);
+    const FVector4 NightGain(0.76, 0.94, 1.14, 1.0);
+    const FVector4 TimeGain = FMath::Lerp(FMath::Lerp(DayGain, DuskGain, DuskF * 0.55f), NightGain, NightF);
+    Grade.ColorGain = TimeGain + FVector4(0.14 * FrenzyBoost, 0.06 * FrenzyBoost, -0.05 * FrenzyBoost, 0.0);
+    Grade.ColorGainShadows = FMath::Lerp(FMath::Lerp(FVector4(.77, .89, 1.02, 1.), FVector4(.58, .74, 1.03, 1.), Depth), FVector4(.42, .64, .98, 1.), NightF);
     Grade.ColorGainHighlights = FMath::Lerp(FVector4(1.08, 1.025, .93, 1.), FVector4(.93, .99, 1.065, 1.), Depth)
-        + FVector4(0.12 * FrenzyBoost, 0.05 * FrenzyBoost, -0.04 * FrenzyBoost, 0.0);
-    Grade.VignetteIntensity = FMath::Lerp(.21f, .35f, Depth) + .08f * ShowcaseBlend + .10f * FrenzyBoost;
-    Grade.BloomIntensity = FMath::Lerp(.32f, .42f, Depth) + .22f * FrenzyBoost;
-    Grade.AutoExposureBias = FMath::Lerp(-.42f, -.25f, Depth);
+        + FVector4(0.12 * FrenzyBoost + 0.08 * DuskF, 0.05 * FrenzyBoost, -0.04 * FrenzyBoost + 0.06 * NightF, 0.0);
+    Grade.VignetteIntensity = FMath::Lerp(.21f, .35f, Depth) + .08f * ShowcaseBlend + .10f * FrenzyBoost + .08f * NightF;
+    Grade.BloomIntensity = FMath::Lerp(.32f, .42f, Depth) + .22f * FrenzyBoost + .34f * NightF;
+    Grade.AutoExposureBias = FMath::Lerp(-.42f, -.25f, Depth) - .10f * NightF;
 }

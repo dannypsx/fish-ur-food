@@ -44,4 +44,5 @@ public:
     UPROPERTY() int32 TotalDivesCompleted = 0;
     UPROPERTY() int32 BestComboEver = 0;
     UPROPERTY() int32 ContractsCycleSeed = 0;
+    UPROPERTY() uint8 LastTimeOfDay = 0;
 };

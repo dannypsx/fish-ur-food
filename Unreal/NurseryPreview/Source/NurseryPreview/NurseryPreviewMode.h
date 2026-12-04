@@ -12,6 +12,7 @@ class UInstancedStaticMeshComponent;
 class UDirectionalLightComponent;
 class USkyLightComponent;
 class UExponentialHeightFogComponent;
+class UMaterialParameterCollection;
 
 UCLASS()
 class NURSERYPREVIEW_API ANurseryPreviewMode : public AGameModeBase
@@ -209,6 +210,20 @@ public:
     void TogglePhotoDof() { bPhotoDofEnabled = !bPhotoDofEnabled; }
     void TriggerPhotoCapture();
 
+    // ========================================================================
+    // AAA Phase B Visual Overhaul (#140-#145): Seabed, Anemones, 800-Boids, Day/Night Bioluminescence
+    // ========================================================================
+    ETimeOfDayPreset GetTimeOfDayPreset() const { return TimeOfDayPreset; }
+    void SetTimeOfDayPreset(ETimeOfDayPreset Preset);
+    void CycleTimeOfDayPreset();
+    float GetTimeOfDayPhase() const { return TimeOfDayPhase; }
+    float GetNightFactor() const;
+    float GetDuskFactor() const;
+    bool IsNightDiveActive() const { return GetNightFactor() >= 0.55f; }
+    FString GetTimeOfDayLabel(bool bThai) const;
+    int32 GetActiveMassBoidsCount() const;
+    int32 GetSpawnedAnemoneCount() const { return SpawnedAnemoneCount; }
+
 protected:
     virtual void BeginPlay() override;
     virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
@@ -251,6 +266,8 @@ private:
     void BuildMarineSnow();
     void BuildBubbleVents();
     void BuildGodRays();
+    void BuildMassBoidsSchools();
+    void AdvanceMassBoidsSchools(float DeltaSeconds, const ANurserySwimmer* Player);
     void BuildShelterSwimThrough();
     void BuildWhaleShark();
     void BuildMapLandmarkProps();
@@ -399,4 +416,15 @@ private:
     bool bPhotoDofEnabled = true;
     float PhotoFlashAlpha = 0.f;
     float PhotoSavedToastTime = 0.f;
+
+    // AAA Phase B Visual Overhaul state (#140-#145)
+    UPROPERTY(Transient) TObjectPtr<UMaterialParameterCollection> EnvMpc = nullptr;
+    TWeakObjectPtr<UInstancedStaticMeshComponent> MassBoidsMesh;
+    TArray<FMassBoid> MassBoids;
+    TArray<FTransform> MassBoidTransforms;
+    float MassBoidsTime = 0.f;
+    int32 SpawnedAnemoneCount = 0;
+    ETimeOfDayPreset TimeOfDayPreset = ETimeOfDayPreset::DynamicCycle;
+    float TimeOfDayPhase = 0.22f;
+    float DiveNightSeconds = 0.f;
 };
