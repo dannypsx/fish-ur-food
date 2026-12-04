@@ -242,19 +242,21 @@ void ANurserySwimmer::UpdateShowcase(float DeltaSeconds, bool bShowcase)
     const EEvolutionMutation ActiveMut = GetActiveMutation();
     if (bShowcase)
     {
-        ShowcaseLight->SetRelativeLocation(FVector(-18.0, -88.0, 87.0));
-        // Per-species & per-mutation cinematic rim tinting!
+        // Classic 3/4 underwater studio key-fill lighting on the camera-facing flank & eye catchlight!
+        ShowcaseLight->SetRelativeLocation(FVector(52.0, -108.0, 44.0));
+        ShowcaseLight->SetAttenuationRadius(340.f);
+        // Per-species & per-mutation cinematic fill tinting!
         FLinearColor RimCol = IsMoray()
-            ? FLinearColor(0.42f, 0.96f, 0.72f)
-            : (IsClownfish() ? FLinearColor(0.76f, 0.92f, 1.00f) : FLinearColor(0.66f, 0.86f, 1.00f));
+            ? FLinearColor(0.54f, 0.98f, 0.78f)
+            : (IsClownfish() ? FLinearColor(0.92f, 0.95f, 1.00f) : FLinearColor(0.90f, 0.95f, 1.00f));
         if (ActiveMut == EEvolutionMutation::BioLuminous)
-            RimCol = FLinearColor(0.16f, 0.96f, 1.00f);
+            RimCol = FLinearColor(0.18f, 0.96f, 1.00f);
         else if (ActiveMut == EEvolutionMutation::ArmoredBone)
-            RimCol = FLinearColor(1.00f, 0.84f, 0.44f);
+            RimCol = FLinearColor(1.00f, 0.86f, 0.48f);
         else if (ActiveMut == EEvolutionMutation::AbyssShadow)
-            RimCol = FLinearColor(0.84f, 0.28f, 1.00f);
+            RimCol = FLinearColor(0.84f, 0.30f, 1.00f);
         ShowcaseLight->SetLightColor(RimCol);
-        ShowcaseLight->SetIntensity(54.f + SpeciesFlareTime * 32.f + (ActiveMut != EEvolutionMutation::None ? 14.f : 0.f));
+        ShowcaseLight->SetIntensity(145.f + SpeciesFlareTime * 68.f + (ActiveMut != EEvolutionMutation::None ? 28.f : 0.f));
     }
 
     // #147 / #148 Bioluminescent Dive Headlamp inside dark Sunken Shipwreck, Night Dives, Abyss, or Bio-Luminous Mutation!
@@ -345,12 +347,12 @@ void ANurserySwimmer::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
     const FQuat Orbit = FQuat::FindBetweenNormals(ToFollowView, ToTitleView);
     const FVector ViewDirection = FQuat::Slerp(FQuat::Identity, Orbit, Blend).RotateVector(ToFollowView);
 
-    // Dynamic zoom framing: closer dramatic hero portrait on Clean Sanctuary Home, spacious zero-clip center frame on Loadout/Photo!
+    // Dynamic zoom framing: dramatic golden-ratio hero portrait on Sanctuary Home, spacious zero-clip center frame on Loadout/Photo!
     const double BaseRadiusMult = bPhotoMode
         ? (IsMoray() ? 2.40 : 2.95)
         : (bLoadoutView
             ? (IsMoray() ? 2.55 : 3.25)
-            : (IsMoray() ? 2.30 : 2.65));
+            : (IsMoray() ? 2.36 : 2.74));
     const double TargetRadius = BodyLength * BaseRadiusMult * static_cast<double>(HubZoomMult);
     const double Radius = FMath::Lerp(FMath::Max(100.0, FollowOffset.Size()), TargetRadius, Blend);
 
@@ -367,12 +369,12 @@ void ANurserySwimmer::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
     ShowcaseFocusDistance = static_cast<float>(FVector::Dist(Location, Focus));
 
     // Framing balance:
-    // - Home (Sanctuary): shift camera target slightly left so fish sits serenely in the wide open center-right ocean!
+    // - Home (Sanctuary): shift camera target slightly left so fish sits in the golden-ratio center-right ocean clear of the menu & title card!
     // - Loadout / Photo Mode: center fish squarely so ZERO panels overlap nose or tail!
     const FVector ViewRight = FVector::CrossProduct(FVector::UpVector, Focus - Location).GetSafeNormal();
-    const double RightShift = bLoadoutView ? 0.0 : -0.24;
+    const double RightShift = bLoadoutView ? 0.0 : -0.30;
     const FVector FramingTarget = Focus + ViewRight * (BodyLength * RightShift * Blend)
-        + FVector(0.0, 0.0, bLoadoutView ? -2.0 : 4.0);
+        + FVector(0.0, 0.0, bLoadoutView ? -2.0 : 6.0);
     const FQuat LookAt = (FramingTarget - Location).Rotation().Quaternion();
     const double LookAtWeight = FMath::SmoothStep(0.0, 0.45, Blend);
     OutResult.Location = Location;

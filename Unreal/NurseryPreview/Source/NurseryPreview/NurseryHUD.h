@@ -102,6 +102,7 @@ private:
 
     int32 GamepadFocusIndex = INDEX_NONE;
     bool bGamepadNavActive = false;
+    bool bHubStyledFocus = false;
     float GamepadNavCooldown = 0.f;
     float CachedTextScale = 1.f;
     int32 CachedColorblindMode = 0;

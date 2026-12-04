@@ -4938,6 +4938,8 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
     {
         if (CaptureFrameCount == 0)
         {
+            if (FParse::Param(FCommandLine::Get(), TEXT("NurseryThai")))
+                Language = ENurseryLanguage::Thai;
             if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureLoadout")))
                 HubView = ENurseryHubView::Loadout;
             else if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureTrophies")))
@@ -4997,12 +4999,12 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
                 HubView = ENurseryHubView::DiveReport;
             }
         }
-        if (CaptureFrameCount == 55)
+        if (CaptureFrameCount == 75)
         {
             if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
                 PC->ConsoleCommand(TEXT("HighResShot 1280x720"));
         }
-        else if (CaptureFrameCount >= 80)
+        else if (CaptureFrameCount >= 95)
         {
             FPlatformMisc::RequestExitWithStatus(false, 0);
             return;
@@ -5052,12 +5054,12 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
                 WhaleSharkPhase = 2.65f;
             }
         }
-        if (CaptureFrameCount == 55)
+        if (CaptureFrameCount == 75)
         {
             if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
                 PC->ConsoleCommand(TEXT("HighResShot 1280x720"));
         }
-        else if (CaptureFrameCount >= 80)
+        else if (CaptureFrameCount >= 95)
         {
             FPlatformMisc::RequestExitWithStatus(false, 0);
             return;
