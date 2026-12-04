@@ -77,7 +77,7 @@
 | AAA-16 | `#147` | **New Biomes: Sunken Shipwreck & Mangrove Nursery** — แมพ 3 ซากเรืออับปาง 15.5ม. ว่ายลอดท้องเรือได้ + ตะเกียงเรือเรืองแสง + ไฟฉายชีวภาพใต้น้ำ และ แมพ 4 ป่าชายเลนอนุบาลรากโกงกางโค้งลอดได้ + ฝูงปลาวัยอ่อนหนาแน่น | ✅ เสร็จแล้ว |
 | AAA-17 | `#148` | **Evolution Mutations (Cosmetic + Perk Sets)** — ชุดกลายพันธุ์ 3 แบบต่อสายพันธุ์ (Bio-Luminous / Armored Bone / Abyss Shadow) เปลี่ยนรูปลักษณ์สดบน GPU Shader พร้อมสกิลติดตัวเฉพาะทาง | ✅ เสร็จแล้ว |
 
-### Phase D · Polish & Platform (ทำเสร็จและทดสอบบน GPU ครบ 21/21 AAA Track แล้ว ✅)
+### Phase D · Polish & Platform (ทำเสร็จและทดสอบบน GPU ครบ 17/17 ชุด — ปิดงาน AAA Track 21/21 สมบูรณ์ ✅ · commit `191be4b`)
 | รหัส | Issue | งาน | สถานะ |
 |---|---|---|---|
 | AAA-18 | `#149` | **3D Spatial Audio + Biome Reverb** — ระบบเสียงสเตอริโอ 3 มิติพร้อมระยะห่าง/ITD ซ้าย-ขวา + เสียงก้อง 4 ไบโอม (Open Lagoon / Abyssal Trench / Shipwreck Cavern / Mangrove Shallows) + เสียงคำรามบอส | ✅ เสร็จแล้ว |
@@ -91,9 +91,9 @@
 
 ```mermaid
 flowchart LR
-    A["Phase A · Retention Core (รอบนี้)"] --> B["Phase B · Visual Overhaul"]
-    B --> C["Phase C · Content and Bosses"]
-    C --> D["Phase D · Polish and Platform"]
+    A["Phase A · Retention Core ✅"] --> B["Phase B · Visual Overhaul ✅"]
+    B --> C["Phase C · Content and Bosses ✅"]
+    C --> D["Phase D · Polish and Platform ✅"]
     D --> R["Playtest / Closed Beta (#40 #72 #95)"]
 ```
 
