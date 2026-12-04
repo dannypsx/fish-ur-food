@@ -21,7 +21,22 @@ namespace
     TWeakObjectPtr<UAudioComponent> HubMusicComponent;
     TWeakObjectPtr<USoundWaveProcedural> HubMusicWave;
     TArray<int16> HubMusicLoopPcm;
-    float CurrentMusicGain = 0.f;
+    float CurrentHubGain = 0.f;
+
+    TWeakObjectPtr<UAudioComponent> ExploreMusicComponent;
+    TWeakObjectPtr<USoundWaveProcedural> ExploreMusicWave;
+    TArray<int16> ExploreMusicLoopPcm;
+    float CurrentExploreGain = 0.f;
+
+    TWeakObjectPtr<UAudioComponent> DangerMusicComponent;
+    TWeakObjectPtr<USoundWaveProcedural> DangerMusicWave;
+    TArray<int16> DangerMusicLoopPcm;
+    float CurrentDangerGain = 0.f;
+
+    TWeakObjectPtr<UAudioComponent> FrenzyMusicComponent;
+    TWeakObjectPtr<USoundWaveProcedural> FrenzyMusicWave;
+    TArray<int16> FrenzyMusicLoopPcm;
+    float CurrentFrenzyGain = 0.f;
 
     double LastDangerPulseTime = -10.0;
     double LastHoverSfxTime = -10.0;
@@ -205,6 +220,240 @@ namespace
             const float Seam = FMath::Min(1.f, FMath::Min(T * 16.f, (1.f - T) * 16.f));
             const float Sample = (Pad + Harp) * Seam;
             Out[i] = static_cast<int16>(FMath::Clamp(Sample, -1.f, 1.f) * 24000.f);
+        }
+        return Out;
+    }
+
+    TArray<int16> MakeExploreMusicLoop()
+    {
+        // Track 2 (#61 / #137): 12s lush sunlit ABZU-inspired reef exploration (warm ocean cello + pentatonic marimba).
+        constexpr float Duration = 12.0f;
+        const int32 Count = FMath::RoundToInt(SampleRate * Duration);
+        TArray<int16> Out;
+        Out.SetNumUninitialized(Count);
+
+        const float BassRoots[4] = { 130.81f, 146.83f, 110.00f, 98.00f }; // C3 -> D3 -> A2 -> G2
+        const float Fifths[4]    = { 196.00f, 220.00f, 164.81f, 146.83f };
+        const float MarimbaNotes[16] = {
+            523.25f, 659.25f, 783.99f, 587.33f,
+            587.33f, 783.99f, 880.00f, 659.25f,
+            440.00f, 523.25f, 659.25f, 783.99f,
+            392.00f, 523.25f, 587.33f, 659.25f
+        };
+        float P1 = 0.f, P2 = 0.f, MP = 0.f;
+        float CurRoot = BassRoots[0], CurFifth = Fifths[0];
+        int32 PrevNote = -1;
+
+        for (int32 i = 0; i < Count; ++i)
+        {
+            const float Sec = static_cast<float>(i) / static_cast<float>(SampleRate);
+            const float T = Sec / Duration;
+            const int32 Bar = FMath::Clamp(FMath::FloorToInt(Sec / 3.0f), 0, 3);
+            CurRoot = FMath::Lerp(CurRoot, BassRoots[Bar], 0.0005f);
+            CurFifth = FMath::Lerp(CurFifth, Fifths[Bar], 0.0005f);
+            P1 += UE_TWO_PI * CurRoot / SampleRate;
+            P2 += UE_TWO_PI * CurFifth / SampleRate;
+            const float Swell = 0.65f + 0.35f * FMath::Sin(UE_TWO_PI * T * 3.0f);
+            const float WarmPad = (FMath::Sin(P1) * 0.55f + FMath::Sin(P2) * 0.35f + FMath::Sin(P1 * 2.f) * 0.10f) * 0.18f * Swell;
+
+            const int32 NoteIdx = FMath::Clamp(FMath::FloorToInt(Sec / 0.75f), 0, 15);
+            const float Local = Sec - NoteIdx * 0.75f;
+            if (NoteIdx != PrevNote) { MP = 0.f; PrevNote = NoteIdx; }
+            MP += UE_TWO_PI * MarimbaNotes[NoteIdx] / SampleRate;
+            const float MEnv = FMath::SmoothStep(0.f, 1.f, Local * 32.f) * FMath::Exp(-5.2f * Local);
+            const float Marimba = (FMath::Sin(MP) * 0.82f + FMath::Sin(MP * 2.f) * 0.14f) * MEnv * 0.11f;
+
+            const float Seam = FMath::Min(1.f, FMath::Min(T * 16.f, (1.f - T) * 16.f));
+            Out[i] = static_cast<int16>(FMath::Clamp((WarmPad + Marimba) * Seam, -1.f, 1.f) * 24000.f);
+        }
+        return Out;
+    }
+
+    TArray<int16> MakeDangerMusicLoop()
+    {
+        // Track 3 (#61 / #92 / #137): 8s tense Jaws/Subnautica predator ostinato (low pulsing D minor + heartbeat thrum).
+        constexpr float Duration = 8.0f;
+        const int32 Count = FMath::RoundToInt(SampleRate * Duration);
+        TArray<int16> Out;
+        Out.SetNumUninitialized(Count);
+
+        const float Ostinato[8] = { 73.42f, 77.78f, 73.42f, 87.31f, 73.42f, 77.78f, 65.41f, 69.30f }; // D2 Eb2 D2 F2 D2 Eb2 C2 C#2
+        float SubP = 0.f, StrP = 0.f, HighP = 0.f;
+        float CurHz = Ostinato[0];
+
+        for (int32 i = 0; i < Count; ++i)
+        {
+            const float Sec = static_cast<float>(i) / static_cast<float>(SampleRate);
+            const float T = Sec / Duration;
+            const int32 Step = FMath::Clamp(FMath::FloorToInt(Sec / 1.0f), 0, 7);
+            const float BeatT = FMath::Fmod(Sec, 0.5f) / 0.5f;
+            CurHz = FMath::Lerp(CurHz, Ostinato[Step], 0.002f);
+
+            SubP += UE_TWO_PI * CurHz / SampleRate;
+            StrP += UE_TWO_PI * (CurHz * 2.f) / SampleRate;
+            HighP += UE_TWO_PI * (CurHz * 4.5f) / SampleRate; // dissonant tritone shimmer
+
+            const float Pulse = FMath::SmoothStep(0.f, 1.f, BeatT * 14.f) * FMath::Exp(-4.2f * BeatT);
+            const float Bass = (FMath::Sin(SubP) * 0.72f + FMath::Sin(StrP) * 0.28f) * (0.14f + 0.28f * Pulse);
+            const float Tension = FMath::Sin(HighP) * (0.04f + 0.03f * FMath::Sin(UE_TWO_PI * T * 4.f));
+
+            const float Seam = FMath::Min(1.f, FMath::Min(T * 16.f, (1.f - T) * 16.f));
+            Out[i] = static_cast<int16>(FMath::Clamp((Bass + Tension) * Seam, -1.f, 1.f) * 25000.f);
+        }
+        return Out;
+    }
+
+    TArray<int16> MakeFrenzyMusicLoop()
+    {
+        // Track 4 (#61 / #137): 8s high-energy Feeding Frenzy synth pulse + uplifting heroic reef arpeggio!
+        constexpr float Duration = 8.0f;
+        const int32 Count = FMath::RoundToInt(SampleRate * Duration);
+        TArray<int16> Out;
+        Out.SetNumUninitialized(Count);
+
+        const float BassLine[4] = { 146.83f, 174.61f, 196.00f, 220.00f }; // D3 F3 G3 A3
+        const float Arp[16] = {
+            587.33f, 739.99f, 880.00f, 1174.66f,
+            698.46f, 880.00f, 1046.50f, 1396.91f,
+            783.99f, 987.77f, 1174.66f, 1567.98f,
+            880.00f, 1108.73f, 1318.51f, 1760.00f
+        };
+        float BassP = 0.f, ArpP = 0.f;
+        int32 PrevArp = -1;
+
+        for (int32 i = 0; i < Count; ++i)
+        {
+            const float Sec = static_cast<float>(i) / static_cast<float>(SampleRate);
+            const float T = Sec / Duration;
+            const int32 Bar = FMath::Clamp(FMath::FloorToInt(Sec / 2.0f), 0, 3);
+            const float BeatT = FMath::Fmod(Sec, 0.25f) / 0.25f;
+            BassP += UE_TWO_PI * BassLine[Bar] / SampleRate;
+            const float KickEnv = FMath::Exp(-5.5f * BeatT);
+            const float Bass = (FMath::Sin(BassP) * 0.65f + FMath::Sin(BassP * 0.5f) * 0.35f) * (0.12f + 0.22f * KickEnv);
+
+            const int32 ArpIdx = FMath::Clamp(FMath::FloorToInt(Sec / 0.25f), 0, 31) % 16;
+            const float Local = FMath::Fmod(Sec, 0.25f);
+            if (ArpIdx != PrevArp) { ArpP = 0.f; PrevArp = ArpIdx; }
+            ArpP += UE_TWO_PI * Arp[ArpIdx] / SampleRate;
+            const float ArpEnv = FMath::SmoothStep(0.f, 1.f, Local * 55.f) * FMath::Exp(-9.5f * Local);
+            const float Lead = (FMath::Sin(ArpP) * 0.72f + FMath::Sin(ArpP * 2.f) * 0.22f) * ArpEnv * 0.16f;
+
+            const float Seam = FMath::Min(1.f, FMath::Min(T * 16.f, (1.f - T) * 16.f));
+            Out[i] = static_cast<int16>(FMath::Clamp((Bass + Lead) * Seam, -1.f, 1.f) * 25000.f);
+        }
+        return Out;
+    }
+
+    TArray<int16> MakeFrenzyStartSound()
+    {
+        // Explosive golden oceanic power surge + rising heroic triad!
+        const int32 Count = FMath::RoundToInt(SampleRate * 0.65f);
+        TArray<int16> Out;
+        Out.SetNumUninitialized(Count);
+        const float Hz[3] = { 293.66f, 440.00f, 587.33f };
+        float P[3] = { 0.f, 0.f, 0.f };
+        float SweepP = 0.f;
+        for (int32 i = 0; i < Count; ++i)
+        {
+            const float T = static_cast<float>(i) / static_cast<float>(Count);
+            SweepP += UE_TWO_PI * FMath::Lerp(95.f, 340.f, T) / SampleRate;
+            float Sum = FMath::Sin(SweepP) * FMath::Exp(-3.2f * T) * 0.34f;
+            for (int32 n = 0; n < 3; ++n)
+            {
+                P[n] += UE_TWO_PI * Hz[n] * (1.f + 0.08f * T) / SampleRate;
+                const float Env = FMath::SmoothStep(0.f, 1.f, T * 20.f) * FMath::Exp(-2.6f * T);
+                Sum += (FMath::Sin(P[n]) * 0.75f + FMath::Sin(P[n] * 2.f) * 0.20f) * Env * 0.18f;
+            }
+            Out[i] = static_cast<int16>(FMath::Clamp(Sum, -1.f, 1.f) * 29000.f);
+        }
+        return Out;
+    }
+
+    TArray<int16> MakeDiscoveryChimeSound()
+    {
+        // Subnautica-inspired sonar scan ping + sparkling major-7th discovery flourish!
+        const int32 Count = FMath::RoundToInt(SampleRate * 0.76f);
+        TArray<int16> Out;
+        Out.SetNumUninitialized(Count);
+        const float Notes[4] = { 523.25f, 659.25f, 783.99f, 987.77f }; // Cmaj7
+        float P[4] = { 0.f, 0.f, 0.f, 0.f };
+        for (int32 i = 0; i < Count; ++i)
+        {
+            const float Sec = static_cast<float>(i) / static_cast<float>(SampleRate);
+            float Sum = 0.f;
+            for (int32 n = 0; n < 4; ++n)
+            {
+                const float Start = n * 0.075f;
+                if (Sec < Start) continue;
+                const float Local = Sec - Start;
+                P[n] += UE_TWO_PI * Notes[n] / SampleRate;
+                const float Env = FMath::SmoothStep(0.f, 1.f, Local * 45.f) * FMath::Exp(-4.2f * Local);
+                Sum += (FMath::Sin(P[n]) * 0.80f + FMath::Sin(P[n] * 3.f) * 0.12f) * Env * 0.20f;
+            }
+            Out[i] = static_cast<int16>(FMath::Clamp(Sum, -1.f, 1.f) * 28000.f);
+        }
+        return Out;
+    }
+
+    TArray<int16> MakeContractFanfareSound()
+    {
+        // Crisp joyful 3-step golden reward fanfare!
+        const int32 Count = FMath::RoundToInt(SampleRate * 0.58f);
+        TArray<int16> Out;
+        Out.SetNumUninitialized(Count);
+        const float Notes[3] = { 587.33f, 739.99f, 880.00f }; // D5 F#5 A5
+        float P[3] = { 0.f, 0.f, 0.f };
+        for (int32 i = 0; i < Count; ++i)
+        {
+            const float Sec = static_cast<float>(i) / static_cast<float>(SampleRate);
+            float Sum = 0.f;
+            for (int32 n = 0; n < 3; ++n)
+            {
+                const float Start = n * 0.095f;
+                if (Sec < Start) continue;
+                const float Local = Sec - Start;
+                P[n] += UE_TWO_PI * Notes[n] / SampleRate;
+                const float Env = FMath::SmoothStep(0.f, 1.f, Local * 38.f) * FMath::Exp(-4.8f * Local);
+                Sum += (FMath::Sin(P[n]) * 0.78f + FMath::Sin(P[n] * 2.f) * 0.18f) * Env * 0.24f;
+            }
+            Out[i] = static_cast<int16>(FMath::Clamp(Sum, -1.f, 1.f) * 28500.f);
+        }
+        return Out;
+    }
+
+    TArray<int16> MakeUpgradeEvolveSound()
+    {
+        // Bio-harmonic ascending evolution shimmer + warm pearl chime!
+        const int32 Count = FMath::RoundToInt(SampleRate * 0.52f);
+        TArray<int16> Out;
+        Out.SetNumUninitialized(Count);
+        float P1 = 0.f, P2 = 0.f;
+        for (int32 i = 0; i < Count; ++i)
+        {
+            const float T = static_cast<float>(i) / static_cast<float>(Count);
+            P1 += UE_TWO_PI * FMath::Lerp(329.63f, 659.25f, T) / SampleRate;
+            P2 += UE_TWO_PI * FMath::Lerp(493.88f, 987.77f, T) / SampleRate;
+            const float Env = FMath::SmoothStep(0.f, 1.f, T * 22.f) * FMath::Exp(-3.4f * T);
+            const float Sample = (FMath::Sin(P1) * 0.55f + FMath::Sin(P2) * 0.40f) * Env * 0.42f;
+            Out[i] = static_cast<int16>(FMath::Clamp(Sample, -1.f, 1.f) * 28500.f);
+        }
+        return Out;
+    }
+
+    TArray<int16> MakePhotoShutterSound()
+    {
+        // Crisp mechanical waterproof camera shutter double-click!
+        const int32 Count = FMath::RoundToInt(SampleRate * 0.14f);
+        TArray<int16> Out;
+        Out.SetNumUninitialized(Count);
+        FRandomStream Rng(7741);
+        for (int32 i = 0; i < Count; ++i)
+        {
+            const float T = static_cast<float>(i) / static_cast<float>(Count);
+            const float Click1 = FMath::Exp(-55.f * T);
+            const float Click2 = T > 0.36f ? FMath::Exp(-65.f * (T - 0.36f)) * 0.72f : 0.f;
+            const float Sample = Rng.FRandRange(-1.f, 1.f) * (Click1 + Click2) * 0.65f;
+            Out[i] = static_cast<int16>(FMath::Clamp(Sample, -1.f, 1.f) * 28000.f);
         }
         return Out;
     }
@@ -450,82 +699,108 @@ namespace NurseryAudio
         PlayPCM(World, MakeTone(82.f, 48.f, 0.24f, 0.46f), 0.62f);
     }
 
-    void UpdateUnderwaterAmbience(UWorld* World, float DepthMeters, bool bPaused, bool bInHub)
+    void PlayFrenzyStart(UWorld* World)      { PlayPCM(World, MakeFrenzyStartSound(), 0.78f); }
+    void PlayContractComplete(UWorld* World) { PlayPCM(World, MakeContractFanfareSound(), 0.70f); }
+    void PlayDiscoveryChime(UWorld* World)   { PlayPCM(World, MakeDiscoveryChimeSound(), 0.72f); }
+    void PlayUpgradeEvolve(UWorld* World)    { PlayPCM(World, MakeUpgradeEvolveSound(), 0.72f); }
+    void PlayPhotoShutter(UWorld* World)     { PlayPCM(World, MakePhotoShutterSound(), 0.65f); }
+
+    void UpdateUnderwaterAmbience(UWorld* World, float DepthMeters, bool bPaused, bool bInHub, bool bThreatened, bool bFrenzy)
     {
         if (!World || IsRunningCommandlet())
             return;
 
-        if (AmbienceLoopPcm.Num() == 0)
-            AmbienceLoopPcm = MakeUnderwaterAmbienceLoop();
-        if (HubMusicLoopPcm.Num() == 0)
-            HubMusicLoopPcm = MakeChillHubMusicLoop();
+        if (AmbienceLoopPcm.Num() == 0)     AmbienceLoopPcm = MakeUnderwaterAmbienceLoop();
+        if (HubMusicLoopPcm.Num() == 0)     HubMusicLoopPcm = MakeChillHubMusicLoop();
+        if (ExploreMusicLoopPcm.Num() == 0) ExploreMusicLoopPcm = MakeExploreMusicLoop();
+        if (DangerMusicLoopPcm.Num() == 0)  DangerMusicLoopPcm = MakeDangerMusicLoop();
+        if (FrenzyMusicLoopPcm.Num() == 0)  FrenzyMusicLoopPcm = MakeFrenzyMusicLoop();
+
+        auto SpawnLoopStream = [&](const TArray<int16>& Pcm, ESoundGroup Group, float InitVol,
+            TWeakObjectPtr<USoundWaveProcedural>& OutWave, TWeakObjectPtr<UAudioComponent>& OutComp)
+        {
+            USoundWaveProcedural* W = NewObject<USoundWaveProcedural>();
+            if (!W) return;
+            W->SetSampleRate(SampleRate);
+            W->NumChannels = 1;
+            W->Duration = INDEFINITELY_LOOPING_DURATION;
+            W->SoundGroup = Group;
+            W->bLooping = false;
+            W->QueueAudio(reinterpret_cast<const uint8*>(Pcm.GetData()), Pcm.Num() * sizeof(int16));
+            OutWave = W;
+            OutComp = UGameplayStatics::SpawnSound2D(World, W, InitVol, 1.f, 0.f, nullptr, false, false);
+        };
 
         if (AmbienceWorld.Get() != World || !AmbienceComponent.IsValid() || !AmbienceWave.IsValid())
         {
             AmbienceWorld = World;
-            CurrentMusicGain = 0.f;
+            CurrentHubGain = 0.f;
+            CurrentExploreGain = 0.f;
+            CurrentDangerGain = 0.f;
+            CurrentFrenzyGain = 0.f;
 
-            USoundWaveProcedural* LoopWave = NewObject<USoundWaveProcedural>();
-            if (LoopWave)
-            {
-                LoopWave->SetSampleRate(SampleRate);
-                LoopWave->NumChannels = 1;
-                LoopWave->Duration = INDEFINITELY_LOOPING_DURATION;
-                LoopWave->SoundGroup = SOUNDGROUP_Default;
-                LoopWave->bLooping = false;
-                LoopWave->QueueAudio(reinterpret_cast<const uint8*>(AmbienceLoopPcm.GetData()),
-                    AmbienceLoopPcm.Num() * sizeof(int16));
-                AmbienceWave = LoopWave;
-                AmbienceComponent = UGameplayStatics::SpawnSound2D(World, LoopWave, 0.24f, 1.f, 0.f, nullptr, false, false);
-            }
-
-            USoundWaveProcedural* MusicWave = NewObject<USoundWaveProcedural>();
-            if (MusicWave)
-            {
-                MusicWave->SetSampleRate(SampleRate);
-                MusicWave->NumChannels = 1;
-                MusicWave->Duration = INDEFINITELY_LOOPING_DURATION;
-                MusicWave->SoundGroup = SOUNDGROUP_Music;
-                MusicWave->bLooping = false;
-                MusicWave->QueueAudio(reinterpret_cast<const uint8*>(HubMusicLoopPcm.GetData()),
-                    HubMusicLoopPcm.Num() * sizeof(int16));
-                HubMusicWave = MusicWave;
-                HubMusicComponent = UGameplayStatics::SpawnSound2D(World, MusicWave, 0.01f, 1.f, 0.f, nullptr, false, false);
-            }
+            SpawnLoopStream(AmbienceLoopPcm, SOUNDGROUP_Default, 0.24f, AmbienceWave, AmbienceComponent);
+            SpawnLoopStream(HubMusicLoopPcm, SOUNDGROUP_Music, 0.005f, HubMusicWave, HubMusicComponent);
+            SpawnLoopStream(ExploreMusicLoopPcm, SOUNDGROUP_Music, 0.005f, ExploreMusicWave, ExploreMusicComponent);
+            SpawnLoopStream(DangerMusicLoopPcm, SOUNDGROUP_Music, 0.005f, DangerMusicWave, DangerMusicComponent);
+            SpawnLoopStream(FrenzyMusicLoopPcm, SOUNDGROUP_Music, 0.005f, FrenzyMusicWave, FrenzyMusicComponent);
         }
 
-        if (USoundWaveProcedural* Wave = AmbienceWave.Get())
+        auto KeepLoopFed = [](TWeakObjectPtr<USoundWaveProcedural>& WavePtr, const TArray<int16>& Pcm)
         {
-            const int32 LoopBytes = AmbienceLoopPcm.Num() * static_cast<int32>(sizeof(int16));
-            if (Wave->GetAvailableAudioByteCount() < LoopBytes)
-                Wave->QueueAudio(reinterpret_cast<const uint8*>(AmbienceLoopPcm.GetData()), LoopBytes);
-        }
-
-        if (USoundWaveProcedural* MusicWave = HubMusicWave.Get())
-        {
-            const int32 MusicBytes = HubMusicLoopPcm.Num() * static_cast<int32>(sizeof(int16));
-            if (MusicWave->GetAvailableAudioByteCount() < MusicBytes)
-                MusicWave->QueueAudio(reinterpret_cast<const uint8*>(HubMusicLoopPcm.GetData()), MusicBytes);
-        }
+            if (USoundWaveProcedural* Wave = WavePtr.Get())
+            {
+                const int32 Bytes = Pcm.Num() * static_cast<int32>(sizeof(int16));
+                if (Wave->GetAvailableAudioByteCount() < Bytes)
+                    Wave->QueueAudio(reinterpret_cast<const uint8*>(Pcm.GetData()), Bytes);
+            }
+        };
+        KeepLoopFed(AmbienceWave, AmbienceLoopPcm);
+        KeepLoopFed(HubMusicWave, HubMusicLoopPcm);
+        KeepLoopFed(ExploreMusicWave, ExploreMusicLoopPcm);
+        KeepLoopFed(DangerMusicWave, DangerMusicLoopPcm);
+        KeepLoopFed(FrenzyMusicWave, FrenzyMusicLoopPcm);
 
         const float AmbScale = GMasterVolume * GAmbienceVolume;
         if (UAudioComponent* Comp = AmbienceComponent.Get())
         {
             const float DepthFrac = FMath::Clamp(DepthMeters / 22.f, 0.f, 1.f);
-            // Warm, breathing ocean swell on Hub (0.26); softly muffled only while Paused (0.11).
             const float BaseVol = bInHub ? 0.26f : (bPaused ? 0.11f : FMath::Lerp(0.24f, 0.36f, DepthFrac));
             const float TargetPitch = bPaused ? 0.84f : FMath::Lerp(1.06f, 0.78f, DepthFrac);
             Comp->SetVolumeMultiplier(FMath::Max(0.001f, BaseVol * AmbScale));
             Comp->SetPitchMultiplier(TargetPitch);
         }
 
-        if (UAudioComponent* MusicComp = HubMusicComponent.Get())
+        // Adaptive 4-Track Dynamic Soundtrack (#61 + #92 Danger Ducking + #137 Adaptive Layers)!
+        const bool bActivePlay = !bInHub && !bPaused;
+        const float TargetHub     = bInHub ? 0.25f : (bPaused ? 0.06f : 0.0f);
+        // Explore ducks cleanly to 0.03 (~14% of normal) when Threatened or Frenzy so predator/combat cues cut through!
+        const float TargetExplore = bActivePlay ? (bFrenzy ? 0.02f : (bThreatened ? 0.03f : 0.21f)) : 0.0f;
+        const float TargetDanger  = (bActivePlay && bThreatened && !bFrenzy) ? 0.27f : 0.0f;
+        const float TargetFrenzy  = (bActivePlay && bFrenzy) ? 0.29f : 0.0f;
+
+        CurrentHubGain     = FMath::Lerp(CurrentHubGain,     TargetHub,     0.055f);
+        CurrentExploreGain = FMath::Lerp(CurrentExploreGain, TargetExplore, 0.055f);
+        CurrentDangerGain  = FMath::Lerp(CurrentDangerGain,  TargetDanger,  0.085f);
+        CurrentFrenzyGain  = FMath::Lerp(CurrentFrenzyGain,  TargetFrenzy,  0.095f);
+
+        if (UAudioComponent* C = HubMusicComponent.Get())
         {
-            // Smooth cold-boot musical swell on Hub, whisper on Pause, fade silently during active diving!
-            const float TargetMusic = bInHub ? 0.25f : (bPaused ? 0.06f : 0.0f);
-            CurrentMusicGain = FMath::Lerp(CurrentMusicGain, TargetMusic, 0.045f);
-            MusicComp->SetVolumeMultiplier(FMath::Max(0.0005f, CurrentMusicGain * AmbScale));
-            MusicComp->SetPitchMultiplier(bPaused ? 0.94f : 1.0f);
+            C->SetVolumeMultiplier(FMath::Max(0.0005f, CurrentHubGain * AmbScale));
+            C->SetPitchMultiplier(bPaused ? 0.94f : 1.0f);
+        }
+        if (UAudioComponent* C = ExploreMusicComponent.Get())
+        {
+            C->SetVolumeMultiplier(FMath::Max(0.0005f, CurrentExploreGain * AmbScale));
+            C->SetPitchMultiplier(FMath::Lerp(1.02f, 0.96f, FMath::Clamp(DepthMeters / 22.f, 0.f, 1.f)));
+        }
+        if (UAudioComponent* C = DangerMusicComponent.Get())
+        {
+            C->SetVolumeMultiplier(FMath::Max(0.0005f, CurrentDangerGain * AmbScale));
+        }
+        if (UAudioComponent* C = FrenzyMusicComponent.Get())
+        {
+            C->SetVolumeMultiplier(FMath::Max(0.0005f, CurrentFrenzyGain * AmbScale));
         }
     }
 }

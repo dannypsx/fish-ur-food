@@ -36,15 +36,67 @@ float ANurserySwimmer::GetSuctionTime() const
     return (HasAmbushLunge() || HasCoilStrike()) ? FMath::Max(SuctionTimer, AbilityTime) : SuctionTimer;
 }
 
+int32 ANurserySwimmer::GetBiteDamage() const
+{
+    const float Base = static_cast<float>(NurseryRules::BiteDamageForStage(Stage, Species));
+    const ANurseryPreviewMode* Mode = GetWorld() ? Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()) : nullptr;
+    const float JawMult = Mode ? Mode->GetEvolutionJawMult(Species) : 1.0f;
+    const float FrenzyMult = IsFrenzyActive() ? 1.50f : 1.0f;
+    return FMath::Max(1, FMath::RoundToInt(Base * JawMult * FrenzyMult));
+}
+
+void ANurserySwimmer::RegisterComboHit(bool bKill)
+{
+    const int32 Points = bKill ? 2 : 1;
+    ComboStreak += Points;
+    ComboTimer = NurseryRules::ComboWindowSeconds;
+    MaxComboThisDive = FMath::Max(MaxComboThisDive, ComboStreak);
+
+    ANurseryPreviewMode* Mode = GetWorld() ? Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()) : nullptr;
+    if (Mode)
+        Mode->AdvanceContract(EContractKind::ComboStreak, ComboStreak, true);
+
+    if (!IsFrenzyActive())
+    {
+        FrenzyCharge = FMath::Min(NurseryRules::FrenzyChargeTarget, FrenzyCharge + Points);
+        if (FrenzyCharge >= NurseryRules::FrenzyChargeTarget)
+        {
+            FrenzyTimeRemaining = NurseryRules::FrenzyDurationSeconds;
+            FrenzyCharge = 0;
+            ++FrenzyCountThisDive;
+            Stamina = 100.f;
+            TriggerImpactShake(1.25f);
+            NurseryAudio::PlayFrenzyStart(GetWorld());
+            if (Mode)
+                Mode->AdvanceContract(EContractKind::TriggerFrenzy, 1, false);
+        }
+    }
+    else if (bKill)
+    {
+        // Reward aggressive kills during Frenzy with +0.75s flow extension (capped at 8s)!
+        FrenzyTimeRemaining = FMath::Min(NurseryRules::FrenzyDurationSeconds, FrenzyTimeRemaining + 0.75f);
+    }
+}
+
+void ANurserySwimmer::RefreshEvolutionStats()
+{
+    const ANurseryPreviewMode* Mode = GetWorld() ? Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()) : nullptr;
+    const float VitMult = Mode ? Mode->GetEvolutionVitalityMult(Species) : 1.0f;
+    const float NewMax = NurseryRules::MaxHealthForSpecies(Species) * VitMult;
+    const float Ratio = MaxHealth > 1.f ? (Health / MaxHealth) : 1.f;
+    MaxHealth = NewMax;
+    Health = FMath::Clamp(NewMax * Ratio, 1.f, NewMax);
+}
+
 bool ANurserySwimmer::ExecuteAbility()
 {
-    const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
+    ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
     if (!Mode || !Mode->IsPlaying() || IsAbilityActive() || AbilityCooldownRemaining > 0.f)
         return false;
 
     const bool bDart = IsClownfish();
     const bool bCoil = IsMoray();
-    const float Cost = bDart ? 0.f : (bCoil ? CoilStamina : AmbushStamina);
+    const float Cost = (bDart || IsFrenzyActive()) ? 0.f : (bCoil ? CoilStamina : AmbushStamina);
     if (Cost > 0.f && Stamina < Cost)
         return false;
 
@@ -58,6 +110,7 @@ bool ANurserySwimmer::ExecuteAbility()
         NurseryAudio::PlayCoilStrike(GetWorld());
     else
         NurseryAudio::PlayAbilityCue(GetWorld(), !bDart);
+    Mode->NotifyTutorialAbility();
     return true;
 }
 
@@ -148,18 +201,20 @@ void ANurserySwimmer::UpdateShowcase(float DeltaSeconds, bool bShowcase)
         ShowcaseLight->SetIntensity(54.f + SpeciesFlareTime * 32.f);
     }
 
-    // Cinematic BBC Blue Planet shallow Depth-of-Field Bokeh during Hub showcase (100% sharp during active diving!).
+    // Cinematic BBC Blue Planet shallow Depth-of-Field Bokeh during Hub showcase or Photo Mode (100% sharp during active diving!).
+    const ANurseryPreviewMode* ModeForDof = GetWorld() ? Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()) : nullptr;
+    const bool bPhotoDof = ModeForDof && ModeForDof->IsPhotoModeActive() && ModeForDof->IsPhotoDofEnabled();
     if (Camera)
     {
         FPostProcessSettings& PP = Camera->PostProcessSettings;
-        const bool bEnableDof = ShowcaseBlend > 0.05f;
+        const bool bEnableDof = ShowcaseBlend > 0.05f || bPhotoDof;
         PP.bOverride_DepthOfFieldFstop = bEnableDof;
         PP.bOverride_DepthOfFieldFocalDistance = bEnableDof;
         PP.bOverride_DepthOfFieldSensorWidth = bEnableDof;
         if (bEnableDof)
         {
             PP.DepthOfFieldFocalDistance = FMath::Max(45.f, ShowcaseFocusDistance);
-            PP.DepthOfFieldFstop = FMath::Lerp(14.f, 2.8f, ShowcaseBlend);
+            PP.DepthOfFieldFstop = bPhotoDof ? 2.4f : FMath::Lerp(14.f, 2.8f, ShowcaseBlend);
             PP.DepthOfFieldSensorWidth = 36.f;
         }
     }
@@ -168,7 +223,10 @@ void ANurserySwimmer::UpdateShowcase(float DeltaSeconds, bool bShowcase)
 void ANurserySwimmer::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {
     Super::CalcCamera(DeltaTime, OutResult);
-    if (ShowcaseBlend <= UE_KINDA_SMALL_NUMBER)
+    const ANurseryPreviewMode* Mode = GetWorld() ? Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()) : nullptr;
+    const bool bPhotoMode = Mode && Mode->IsPhotoModeActive();
+
+    if (ShowcaseBlend <= UE_KINDA_SMALL_NUMBER && !bPhotoMode)
     {
         if (ImpactShakeTime > 0.f)
         {
@@ -181,37 +239,41 @@ void ANurserySwimmer::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
         return;
     }
 
-    const ANurseryPreviewMode* Mode = GetWorld() ? Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()) : nullptr;
     const ENurseryHubView HubView = Mode ? Mode->GetHubView() : ENurseryHubView::Home;
-    const bool bLoadoutView = HubView == ENurseryHubView::Loadout;
+    const bool bLoadoutView = HubView == ENurseryHubView::Loadout || bPhotoMode;
+    const float EffectiveBlend = bPhotoMode ? 1.f : ShowcaseBlend;
 
     const double Time = GetWorld()->GetTimeSeconds();
-    // Use ActorLocation so Skeletal Coral Hind (which hides static Fish mesh) stays dead-center in the Hub spotlight!
+    // Use ActorLocation so Skeletal Coral Hind (which hides static Fish mesh) stays dead-center in the Hub/Photo spotlight!
     const FVector Focus = GetActorLocation();
     const float BodyLength = IsMoray() ? 116.f
         : NurseryRules::GetProfile(IsClownfish() ? ENurserySpecies::Clownfish : ENurserySpecies::CoralHind).BodyLengthCm;
 
     // Base hero 3/4 portrait vector + interactive user 360-degree turntable yaw/pitch orbit!
-    const FVector BaseLocalView = FVector(
-        0.64 + 0.05 * FMath::Sin(Time * .39),
-        -0.78,
-        -0.14 + 0.025 * FMath::Sin(Time * .51)).GetSafeNormal();
+    const FVector BaseLocalView = bPhotoMode
+        ? FVector(-0.78, -0.58, 0.22).GetSafeNormal()
+        : FVector(
+            0.64 + 0.05 * FMath::Sin(Time * .39),
+            -0.78,
+            -0.14 + 0.025 * FMath::Sin(Time * .51)).GetSafeNormal();
     const FRotator UserOrbit(HubPitchOffset, HubYawOffset, 0.f);
     const FVector OrbitedLocal = UserOrbit.RotateVector(BaseLocalView).GetSafeNormal();
     const FVector ToTitleView = GetActorRotation().RotateVector(OrbitedLocal).GetSafeNormal();
 
     const FVector FollowOffset = OutResult.Location - Focus;
     const FVector ToFollowView = FollowOffset.GetSafeNormal(UE_SMALL_NUMBER, -GetActorForwardVector());
-    const double Blend = FMath::SmoothStep(0.f, 1.f, ShowcaseBlend);
+    const double Blend = FMath::SmoothStep(0.f, 1.f, EffectiveBlend);
 
     // Orbit the fish when handing off to the follow view, keeping the camera outside the model.
     const FQuat Orbit = FQuat::FindBetweenNormals(ToFollowView, ToTitleView);
     const FVector ViewDirection = FQuat::Slerp(FQuat::Identity, Orbit, Blend).RotateVector(ToFollowView);
 
-    // Dynamic zoom framing: closer dramatic hero portrait on Clean Sanctuary Home, spacious zero-clip center frame on Loadout!
-    const double BaseRadiusMult = bLoadoutView
-        ? (IsMoray() ? 2.55 : 3.25)
-        : (IsMoray() ? 2.30 : 2.65);
+    // Dynamic zoom framing: closer dramatic hero portrait on Clean Sanctuary Home, spacious zero-clip center frame on Loadout/Photo!
+    const double BaseRadiusMult = bPhotoMode
+        ? (IsMoray() ? 2.40 : 2.95)
+        : (bLoadoutView
+            ? (IsMoray() ? 2.55 : 3.25)
+            : (IsMoray() ? 2.30 : 2.65));
     const double TargetRadius = BodyLength * BaseRadiusMult * static_cast<double>(HubZoomMult);
     const double Radius = FMath::Lerp(FMath::Max(100.0, FollowOffset.Size()), TargetRadius, Blend);
 
@@ -229,7 +291,7 @@ void ANurserySwimmer::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 
     // Framing balance:
     // - Home (Sanctuary): shift camera target slightly left so fish sits serenely in the wide open center-right ocean!
-    // - Loadout (Aquarium Prep): center fish squarely (0.04 slight offset) so ZERO panels overlap nose or tail!
+    // - Loadout / Photo Mode: center fish squarely so ZERO panels overlap nose or tail!
     const FVector ViewRight = FVector::CrossProduct(FVector::UpVector, Focus - Location).GetSafeNormal();
     const double RightShift = bLoadoutView ? 0.0 : -0.24;
     const FVector FramingTarget = Focus + ViewRight * (BodyLength * RightShift * Blend)
@@ -238,19 +300,22 @@ void ANurserySwimmer::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
     const double LookAtWeight = FMath::SmoothStep(0.0, 0.45, Blend);
     OutResult.Location = Location;
     OutResult.Rotation = FQuat::Slerp(OutResult.Rotation.Quaternion(), LookAt, LookAtWeight).Rotator();
-    OutResult.FOV = FMath::Lerp(OutResult.FOV, bLoadoutView ? 45.f : 43.f, static_cast<float>(Blend));
+    OutResult.FOV = FMath::Lerp(OutResult.FOV, bPhotoMode ? 48.f : (bLoadoutView ? 45.f : 43.f), static_cast<float>(Blend));
 }
 
 void ANurserySwimmer::UpdateUnderwaterGrade()
 {
     const float Z = static_cast<float>(GetActorLocation().Z);
     const float Depth = FMath::SmoothStep(0.f, 1.f, FMath::GetRangePct(-160.f, -1250.f, Z));
+    const float FrenzyBoost = IsFrenzyActive() ? FMath::Clamp(FrenzyTimeRemaining / 1.5f, 0.f, 1.f) : 0.f;
     FPostProcessSettings& Grade = Camera->PostProcessSettings;
-    Grade.ColorContrast = FVector4(1.12, 1.12, 1.12, 1.0);
-    Grade.ColorGain = FMath::Lerp(FVector4(1.02, 1.0, .99, 1.), FVector4(.81, .94, 1.07, 1.), Depth);
+    Grade.ColorContrast = FVector4(1.12 + 0.08 * FrenzyBoost, 1.12 + 0.05 * FrenzyBoost, 1.12, 1.0);
+    const FVector4 BaseGain = FMath::Lerp(FVector4(1.02, 1.0, .99, 1.), FVector4(.81, .94, 1.07, 1.), Depth);
+    Grade.ColorGain = BaseGain + FVector4(0.14 * FrenzyBoost, 0.06 * FrenzyBoost, -0.05 * FrenzyBoost, 0.0);
     Grade.ColorGainShadows = FMath::Lerp(FVector4(.77, .89, 1.02, 1.), FVector4(.58, .74, 1.03, 1.), Depth);
-    Grade.ColorGainHighlights = FMath::Lerp(FVector4(1.08, 1.025, .93, 1.), FVector4(.93, .99, 1.065, 1.), Depth);
-    Grade.VignetteIntensity = FMath::Lerp(.21f, .35f, Depth) + .08f * ShowcaseBlend;
-    Grade.BloomIntensity = FMath::Lerp(.32f, .42f, Depth);
+    Grade.ColorGainHighlights = FMath::Lerp(FVector4(1.08, 1.025, .93, 1.), FVector4(.93, .99, 1.065, 1.), Depth)
+        + FVector4(0.12 * FrenzyBoost, 0.05 * FrenzyBoost, -0.04 * FrenzyBoost, 0.0);
+    Grade.VignetteIntensity = FMath::Lerp(.21f, .35f, Depth) + .08f * ShowcaseBlend + .10f * FrenzyBoost;
+    Grade.BloomIntensity = FMath::Lerp(.32f, .42f, Depth) + .22f * FrenzyBoost;
     Grade.AutoExposureBias = FMath::Lerp(-.42f, -.25f, Depth);
 }

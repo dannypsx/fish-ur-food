@@ -22,5 +22,11 @@ namespace NurseryAudio
     void PlayCoilStrike(UWorld* World);
     void PlayKillChime(UWorld* World);
     void PlayDangerPulse(UWorld* World);
-    void UpdateUnderwaterAmbience(UWorld* World, float DepthMeters, bool bPaused, bool bInHub = false);
+    void PlayFrenzyStart(UWorld* World);
+    void PlayContractComplete(UWorld* World);
+    void PlayDiscoveryChime(UWorld* World);
+    void PlayUpgradeEvolve(UWorld* World);
+    void PlayPhotoShutter(UWorld* World);
+    void UpdateUnderwaterAmbience(UWorld* World, float DepthMeters, bool bPaused, bool bInHub = false,
+        bool bThreatened = false, bool bFrenzy = false);
 }

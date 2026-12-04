@@ -34,4 +34,14 @@ public:
     UPROPERTY() bool bScreenShake = true;
     UPROPERTY() bool bHitStop = true;
     UPROPERTY() int32 GraphicsQuality = 2;
+
+    // AAA Phase A Retention Core (Pearls, Evolution Lab, Codex Discovery, First-Dive Tutorial, Lifetime Stats)
+    UPROPERTY() bool bRetentionInitialized = false;
+    UPROPERTY() int32 Pearls = 0;
+    UPROPERTY() TArray<int32> EvolutionLevels;
+    UPROPERTY() uint8 DiscoveredSpeciesMask = 1;
+    UPROPERTY() bool bTutorialCompleted = false;
+    UPROPERTY() int32 TotalDivesCompleted = 0;
+    UPROPERTY() int32 BestComboEver = 0;
+    UPROPERTY() int32 ContractsCycleSeed = 0;
 };

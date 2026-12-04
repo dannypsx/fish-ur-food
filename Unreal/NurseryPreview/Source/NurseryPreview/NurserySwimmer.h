@@ -32,8 +32,19 @@ public:
     EPlayerSpecies GetPlayerSpecies() const { return Species; }
     bool IsClownfish() const { return Species == EPlayerSpecies::Clownfish; }
     bool IsMoray() const { return Species == EPlayerSpecies::MorayEel; }
-    int32 GetBiteDamage() const { return NurseryRules::BiteDamageForStage(Stage, Species); }
+    int32 GetBiteDamage() const;
     int32 GetBiomassScore() const { return BiomassScore; }
+
+    // #132 Feeding Frenzy Combo System
+    void RegisterComboHit(bool bKill);
+    bool IsFrenzyActive() const { return FrenzyTimeRemaining > 0.f; }
+    float GetFrenzyTimeRemaining() const { return FrenzyTimeRemaining; }
+    int32 GetComboStreak() const { return ComboStreak; }
+    float GetComboTimer() const { return ComboTimer; }
+    int32 GetFrenzyCharge() const { return FrenzyCharge; }
+    int32 GetMaxComboThisDive() const { return MaxComboThisDive; }
+    int32 GetFrenzyCountThisDive() const { return FrenzyCountThisDive; }
+    void RefreshEvolutionStats();
     void AddBiomass(int32 Points) { BiomassScore = FMath::Max(0, BiomassScore + Points); }
     void RestoreStamina(float Amount) { Stamina = FMath::Clamp(Stamina + Amount, 0.f, 100.f); }
     float GetCurrentScale() const { return CurrentScale; }
@@ -198,4 +209,12 @@ private:
     float ImpactShakeTime = 0.f;
     float GrowthBannerTime = 0.f;
     double NextSwallowTime = 0.0;
+
+    // #132 Feeding Frenzy Combo
+    int32 ComboStreak = 0;
+    float ComboTimer = 0.f;
+    int32 FrenzyCharge = 0;
+    float FrenzyTimeRemaining = 0.f;
+    int32 MaxComboThisDive = 0;
+    int32 FrenzyCountThisDive = 0;
 };

@@ -146,6 +146,69 @@ public:
     void ApplyCursorModeForSession();
     void QuitToDesktop();
 
+    // ========================================================================
+    // AAA Phase A Retention Core (#132-#139 + #49, #61, #92)
+    // ========================================================================
+    // #133 Pearls Currency & Evolution Lab (4 stats x 5 tiers per species)
+    int32 GetPearls() const { return Pearls; }
+    void AddPearls(int32 Amount);
+    int32 GetEvolutionLevel(EPlayerSpecies Species, EEvolutionStat Stat) const;
+    bool CanPurchaseEvolution(EPlayerSpecies Species, EEvolutionStat Stat) const;
+    bool PurchaseEvolution(EPlayerSpecies Species, EEvolutionStat Stat, ANurserySwimmer* Player = nullptr);
+    float GetEvolutionVitalityMult(EPlayerSpecies Species) const;
+    float GetEvolutionJawMult(EPlayerSpecies Species) const;
+    float GetEvolutionFinsMult(EPlayerSpecies Species) const;
+    float GetEvolutionGillsMult(EPlayerSpecies Species) const;
+    int32 GetEvolutionSpeciesTab() const { return EvolutionSpeciesTab; }
+    void SetEvolutionSpeciesTab(int32 Tab) { EvolutionSpeciesTab = FMath::Clamp(Tab, 0, 2); }
+
+    // #134 Dive Contracts (3 goals per dive)
+    const TArray<FDiveContract>& GetActiveContracts() const { return ActiveContracts; }
+    void GenerateDiveContracts(EPlayerSpecies Species, ENurseryDiveMode Mode);
+    void AdvanceContract(EContractKind Kind, int32 Value, bool bSetAbsolute = false);
+    static FString GetContractDescription(const FDiveContract& C, bool bThai);
+    FString GetContractToastText() const { return ContractToastText; }
+    float GetContractToastTime() const { return ContractToastTime; }
+
+    // #135 Dive Report Summary
+    const FDiveReportSummary& GetLastDiveReport() const { return LastDiveReport; }
+    void BankAndBuildDiveReport(ANurserySwimmer* Player, bool bVictory, bool bDied);
+    void EndDiveToReport(ANurserySwimmer* Player, bool bVictory, bool bDied);
+    int32 GetTotalDivesCompleted() const { return TotalDivesCompleted; }
+    int32 GetBestComboEver() const { return BestComboEver; }
+
+    // #136 Codex Discovery (Subnautica-style live scanning)
+    bool IsCodexSpeciesDiscovered(int32 CodexIdx) const;
+    int32 GetDiscoveredSpeciesCount() const;
+    bool DiscoverCodexSpecies(int32 CodexIdx, bool bGrantReward = true);
+    FString GetDiscoveryBannerText() const { return DiscoveryBannerText; }
+    float GetDiscoveryBannerTime() const { return DiscoveryBannerTime; }
+
+    // #138 / #49 Interactive First-Dive Tutorial (6 steps)
+    bool IsTutorialCompleted() const { return bTutorialCompleted; }
+    bool IsTutorialActive() const { return !bTutorialCompleted && TutorialStep < 5; }
+    int32 GetTutorialStep() const { return TutorialStep; }
+    float GetTutorialStepFrac() const;
+    float GetTutorialDoneBannerTime() const { return TutorialDoneBannerTime; }
+    void NotifyTutorialSwim(float DistCm);
+    void NotifyTutorialSprint(float Dt);
+    void NotifyTutorialBite();
+    void NotifyTutorialSwallow();
+    void NotifyTutorialAbility();
+    void SkipTutorial();
+    void ResetTutorial();
+
+    // #139 Photo Mode (freeze, 360 orbit, DOF, hide HUD, HighResShot)
+    bool IsPhotoModeActive() const { return bPhotoMode; }
+    bool IsPhotoToolbarHidden() const { return bPhotoHideToolbar; }
+    bool IsPhotoDofEnabled() const { return bPhotoDofEnabled; }
+    float GetPhotoFlashAlpha() const { return PhotoFlashAlpha; }
+    float GetPhotoSavedToastTime() const { return PhotoSavedToastTime; }
+    void TogglePhotoMode(ANurserySwimmer* Player);
+    void TogglePhotoToolbar() { bPhotoHideToolbar = !bPhotoHideToolbar; }
+    void TogglePhotoDof() { bPhotoDofEnabled = !bPhotoDofEnabled; }
+    void TriggerPhotoCapture();
+
 protected:
     virtual void BeginPlay() override;
     virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
@@ -184,6 +247,7 @@ private:
     void AdvancePopups(float DeltaSeconds);
     void AdvanceTimedClock(float DeltaSeconds, ANurserySwimmer* Player);
     void AdvanceOceanEvents(float DeltaSeconds, const ANurserySwimmer* Player);
+    void AdvanceSpeciesDiscovery(const ANurserySwimmer* Player);
     void BuildMarineSnow();
     void BuildBubbleVents();
     void BuildGodRays();
@@ -300,4 +364,39 @@ private:
     TWeakObjectPtr<UDirectionalLightComponent> SunLightComp;
     TWeakObjectPtr<USkyLightComponent> SkyLightComp;
     TWeakObjectPtr<UExponentialHeightFogComponent> FogComp;
+
+    // AAA Phase A Retention Core state
+    int32 Pearls = 0;
+    int32 EvolutionLevels[12] = { 0,0,0,0, 0,0,0,0, 0,0,0,0 };
+    int32 EvolutionSpeciesTab = 0;
+    uint8 DiscoveredSpeciesMask = 1;
+    bool bTutorialCompleted = false;
+    int32 TutorialStep = 0;
+    float TutorialStepAccum = 0.f;
+    float TutorialDoneBannerTime = 0.f;
+    int32 TotalDivesCompleted = 0;
+    int32 BestComboEver = 0;
+    int32 ContractsCycleSeed = 0;
+
+    TArray<FDiveContract> ActiveContracts;
+    FString ContractToastText;
+    float ContractToastTime = 0.f;
+    FString DiscoveryBannerText;
+    float DiscoveryBannerTime = 0.f;
+
+    float DiveElapsedSeconds = 0.f;
+    int32 DiveMaxStage = 1;
+    int32 DiveAccumulatedKills = 0;
+    int32 DiveNewDiscoveries = 0;
+    int32 DiveContractPearls = 0;
+    int32 DiveDiscoveryPearls = 0;
+    int32 DiveTutorialPearls = 0;
+    bool bDiveBanked = false;
+    FDiveReportSummary LastDiveReport;
+
+    bool bPhotoMode = false;
+    bool bPhotoHideToolbar = false;
+    bool bPhotoDofEnabled = true;
+    float PhotoFlashAlpha = 0.f;
+    float PhotoSavedToastTime = 0.f;
 };

@@ -51,6 +51,7 @@ enum class ENurseryKeyAction : uint8
     Pause,
     Help,
     PerfFps,
+    PhotoMode,
     Count
 };
 
@@ -102,7 +103,63 @@ enum class ENurseryHubView : uint8
 {
     Home,
     Loadout,
-    Codex
+    Codex,
+    Evolution,
+    DiveReport
+};
+
+enum class EEvolutionStat : uint8
+{
+    Vitality = 0,
+    Jaw = 1,
+    Fins = 2,
+    Gills = 3,
+    Count = 4
+};
+
+enum class EContractKind : uint8
+{
+    HuntPrey,
+    ReachStage,
+    ComboStreak,
+    TriggerFrenzy,
+    DiscoverSpecies,
+    HuntPredator,
+    ForagePlankton
+};
+
+struct FDiveContract
+{
+    EContractKind Kind = EContractKind::HuntPrey;
+    int32 Progress = 0;
+    int32 Target = 3;
+    int32 RewardPearls = 35;
+    bool bCompleted = false;
+    bool bRewardGranted = false;
+};
+
+struct FDiveReportSummary
+{
+    bool bValid = false;
+    bool bVictory = false;
+    bool bDied = false;
+    EPlayerSpecies Species = EPlayerSpecies::CoralHind;
+    ENurseryDiveMode Mode = ENurseryDiveMode::FreeSwim;
+    ENurseryMap Map = ENurseryMap::AndamanLagoon;
+    float DurationSeconds = 0.f;
+    int32 Kills = 0;
+    int32 MaxStage = 1;
+    int32 MaxCombo = 0;
+    int32 FrenzyCount = 0;
+    int32 NewDiscoveries = 0;
+    int32 ContractsCompleted = 0;
+    int32 HuntPearls = 0;
+    int32 GrowthPearls = 0;
+    int32 ComboPearls = 0;
+    int32 ContractPearls = 0;
+    int32 DiscoveryPearls = 0;
+    int32 TutorialPearls = 0;
+    int32 TotalPearls = 0;
 };
 
 enum class EFirstMealGoal : uint8
@@ -222,6 +279,48 @@ namespace NurseryRules
     constexpr float NestExposureLimitSeconds = 5.f;
     constexpr float NestThreatRadiusCm = 420.f;
     constexpr float TimedRoundDurationSeconds = 600.f;
+    constexpr int32 MaxEvolutionTier = 5;
+    constexpr int32 FrenzyChargeTarget = 6;
+    constexpr float ComboWindowSeconds = 3.5f;
+    constexpr float FrenzyDurationSeconds = 8.0f;
+    constexpr int32 CodexSpeciesCount = 7;
+
+    inline int32 EvolutionCostForTier(int32 CurrentTier)
+    {
+        static const int32 Costs[MaxEvolutionTier] = { 30, 65, 110, 170, 250 };
+        return (CurrentTier >= 0 && CurrentTier < MaxEvolutionTier) ? Costs[CurrentTier] : 0;
+    }
+
+    inline float VitalityMultForTier(int32 Tier) { return 1.0f + 0.08f * FMath::Clamp(Tier, 0, MaxEvolutionTier); }
+    inline float JawMultForTier(int32 Tier)      { return 1.0f + 0.07f * FMath::Clamp(Tier, 0, MaxEvolutionTier); }
+    inline float FinsMultForTier(int32 Tier)     { return 1.0f + 0.04f * FMath::Clamp(Tier, 0, MaxEvolutionTier); }
+    inline float GillsMultForTier(int32 Tier)    { return 1.0f + 0.12f * FMath::Clamp(Tier, 0, MaxEvolutionTier); }
+
+    inline int32 CodexIndexForSpecies(ENurserySpecies Species)
+    {
+        switch (Species)
+        {
+        case ENurserySpecies::CoralHind:
+        case ENurserySpecies::RivalPredator:   return 0;
+        case ENurserySpecies::Clownfish:       return 1;
+        case ENurserySpecies::Moray:           return 2;
+        case ENurserySpecies::JuvenileChromis:
+        case ENurserySpecies::Chromis:         return 3;
+        case ENurserySpecies::Barracuda:       return 4;
+        case ENurserySpecies::ReefShark:       return 5;
+        default:                               return 3;
+        }
+    }
+
+    inline int32 CodexIndexForPlayer(EPlayerSpecies Species)
+    {
+        switch (Species)
+        {
+        case EPlayerSpecies::Clownfish: return 1;
+        case EPlayerSpecies::MorayEel:  return 2;
+        default:                        return 0;
+        }
+    }
 
     inline const FSpeciesProfile& GetProfile(ENurserySpecies Species)
     {

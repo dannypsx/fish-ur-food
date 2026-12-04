@@ -521,9 +521,9 @@ void ANurserySwimmer::ZoomCamera(float Value)
     if (FMath::IsNearlyZero(Value))
         return;
     const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
-    if (Mode && Mode->GetSessionState() == ENurserySessionState::Title)
+    if (Mode && (Mode->GetSessionState() == ENurserySessionState::Title || Mode->IsPhotoModeActive()))
     {
-        if (!Mode->IsKeybindsModalOpen() && Mode->GetHubView() != ENurseryHubView::Codex)
+        if (Mode->IsPhotoModeActive() || (!Mode->IsKeybindsModalOpen() && Mode->GetHubView() != ENurseryHubView::Codex && Mode->GetHubView() != ENurseryHubView::Evolution && Mode->GetHubView() != ENurseryHubView::DiveReport))
             AddHubZoomInput(Value);
         return;
     }
@@ -709,6 +709,8 @@ void ANurserySwimmer::AdvanceDigestion(float DeltaSeconds, bool bSprintPenalty)
         ++Stage;
         GrowthBannerTime = 3.2f;
         NurseryAudio::PlayGrowth(GetWorld());
+        if (ANurseryPreviewMode* MutableMode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
+            MutableMode->AdvanceContract(EContractKind::ReachStage, Stage, true);
     }
 }
 
@@ -721,6 +723,8 @@ void ANurserySwimmer::PromoteToStage(int32 NewStage)
     ApplyGrowthScale();
     GrowthBannerTime = 4.0f;
     NurseryAudio::PlayGrowth(GetWorld());
+    if (ANurseryPreviewMode* MutableMode = GetWorld() ? Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()) : nullptr)
+        MutableMode->AdvanceContract(EContractKind::ReachStage, Stage, true);
 }
 
 void ANurserySwimmer::ApplyPredatorDamage(float Amount)
@@ -756,13 +760,21 @@ void ANurserySwimmer::ResetToStart(const FVector& StartLocation, EPlayerSpecies 
 {
     Species = NewSpecies;
     SetActorLocation(StartLocation, false, nullptr, ETeleportType::TeleportPhysics);
-    MaxHealth = NurseryRules::MaxHealthForSpecies(Species);
+    const ANurseryPreviewMode* ModeForStats = GetWorld() ? Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()) : nullptr;
+    const float VitMult = ModeForStats ? ModeForStats->GetEvolutionVitalityMult(Species) : 1.0f;
+    MaxHealth = NurseryRules::MaxHealthForSpecies(Species) * VitMult;
     Health = MaxHealth;
     Stamina = 100.f;
     bCreviceAmbush = false;
     bInWhaleSlipstream = false;
     LeviathanDeflectTime = 0.f;
     BiomassScore = 0;
+    ComboStreak = 0;
+    ComboTimer = 0.f;
+    FrenzyCharge = 0;
+    FrenzyTimeRemaining = 0.f;
+    MaxComboThisDive = 0;
+    FrenzyCountThisDive = 0;
     AbilityTime = 0.f;
     AbilityCooldownRemaining = 0.f;
     SuctionTimer = 0.f;
@@ -799,13 +811,25 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
     APlayerController* PC = Cast<APlayerController>(GetController());
 
-    // Always handle Pause/ESC cleanly across Playing, Paused, Settings modal & Hub sub-views (never while capturing a new key!).
+    // Always handle Pause/ESC & Photo Mode cleanly across Playing, Paused, Settings modal & Hub sub-views (never while capturing a new key!).
     if (Mode && PC && Mode->GetRebindingActionIndex() == INDEX_NONE)
     {
+        const FKey PhotoKey = Mode->GetKeybind(ENurseryKeyAction::PhotoMode);
+        if (Mode->GetSessionState() == ENurserySessionState::Playing && PC->WasInputKeyJustPressed(PhotoKey))
+        {
+            Mode->TogglePhotoMode(this);
+            NurseryAudio::PlayUiClick(GetWorld());
+        }
+
         const FKey PauseKey = Mode->GetKeybind(ENurseryKeyAction::Pause);
         if (PC->WasInputKeyJustPressed(PauseKey) || (PauseKey != EKeys::Escape && PC->WasInputKeyJustPressed(EKeys::Escape)))
         {
-            if (Mode->IsKeybindsModalOpen())
+            if (Mode->IsPhotoModeActive())
+            {
+                Mode->TogglePhotoMode(this);
+                NurseryAudio::PlayUiClick(GetWorld());
+            }
+            else if (Mode->IsKeybindsModalOpen())
             {
                 Mode->SetKeybindsModalOpen(false);
                 NurseryAudio::PlayUiClick(GetWorld());
@@ -827,6 +851,20 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     {
         const bool bTitle = Mode->GetSessionState() == ENurserySessionState::Title;
         UpdateShowcase(DeltaSeconds, bTitle);
+        if (Mode->IsPhotoModeActive())
+        {
+            if (PC)
+            {
+                if (PC->WasInputKeyJustPressed(EKeys::H))
+                    Mode->TogglePhotoToolbar();
+                if (PC->WasInputKeyJustPressed(EKeys::D))
+                    Mode->TogglePhotoDof();
+                if (PC->WasInputKeyJustPressed(EKeys::SpaceBar) || PC->WasInputKeyJustPressed(EKeys::F12))
+                    Mode->TriggerPhotoCapture();
+            }
+            UpdateUnderwaterGrade();
+            return;
+        }
         if (bTitle)
         {
             const float FlareFrac = FMath::Clamp(SpeciesFlareTime / 0.68f, 0.f, 1.f);
@@ -886,8 +924,25 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
                 TogglePerf();
             if ((Mode->IsRoundWon() || Mode->IsRoundLost()) && PC->WasInputKeyJustPressed(EKeys::R))
                 Mode->RestartRound(this);
+            if (Mode->IsTutorialActive() && PC->WasInputKeyJustPressed(EKeys::Tab))
+                Mode->SkipTutorial();
         }
     }
+
+    // #132 Advance Feeding Frenzy Combo & Active Frenzy Timers
+    if (ComboTimer > 0.f)
+    {
+        ComboTimer = FMath::Max(0.f, ComboTimer - DeltaSeconds);
+        if (ComboTimer <= 0.f)
+        {
+            ComboStreak = 0;
+            if (!IsFrenzyActive())
+                FrenzyCharge = 0;
+        }
+    }
+    if (FrenzyTimeRemaining > 0.f)
+        FrenzyTimeRemaining = FMath::Max(0.f, FrenzyTimeRemaining - DeltaSeconds);
+
     constexpr float SprintDrainPerSecond = 20.f;
     constexpr float StaminaRecoveryPerSecond = 25.f;
     constexpr float SprintResumeStamina = 20.f;
@@ -900,18 +955,22 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     else if (Stamina >= SprintResumeStamina)
         bSprintExhausted = false;
 
-    bActiveSprint = bSprinting && SwimInput.X > 0.f && !bSprintExhausted;
+    bActiveSprint = bSprinting && SwimInput.X > 0.f && (!bSprintExhausted || IsFrenzyActive());
     const FVector NowPos = GetActorLocation();
     bCreviceAmbush = IsMoray() && NowPos.Z <= Seabed(NowPos.X, NowPos.Y) + 145.0;
-    const float RecoveryMult = (bCreviceAmbush ? 2.0f : 1.0f) * (bInWhaleSlipstream ? 2.2f : 1.0f);
-    const float StaminaRate = bActiveSprint ? -SprintDrainPerSecond : (bInBite ? 0.f : StaminaRecoveryPerSecond * RecoveryMult);
+    const float GillsMult = Mode ? Mode->GetEvolutionGillsMult(Species) : 1.0f;
+    const float RecoveryMult = GillsMult * (bCreviceAmbush ? 2.0f : 1.0f) * (bInWhaleSlipstream ? 2.2f : 1.0f);
+    const float StaminaRate = IsFrenzyActive()
+        ? (StaminaRecoveryPerSecond * 2.5f)
+        : (bActiveSprint ? -SprintDrainPerSecond : (bInBite ? 0.f : StaminaRecoveryPerSecond * RecoveryMult));
     Stamina = FMath::Clamp(Stamina + StaminaRate * DeltaSeconds, 0.f, 100.f);
     BitePunch = FMath::Max(0.f, BitePunch - DeltaSeconds * 5.f);
     OuchTime = FMath::Max(0.f, OuchTime - DeltaSeconds);
     ImpactShakeTime = FMath::Max(0.f, ImpactShakeTime - DeltaSeconds);
     LeviathanDeflectTime = FMath::Max(0.f, LeviathanDeflectTime - DeltaSeconds);
     GrowthBannerTime = FMath::Max(0.f, GrowthBannerTime - DeltaSeconds);
-    Camera->FieldOfView = 76.f - BitePunch * 3.4f + (HasCoilStrike() ? 5.5f : 0.f) + (bInWhaleSlipstream ? 3.5f : 0.f);
+    Camera->FieldOfView = 76.f - BitePunch * 3.4f + (HasCoilStrike() ? 5.5f : 0.f)
+        + (bInWhaleSlipstream ? 3.5f : 0.f) + (IsFrenzyActive() ? 6.5f : 0.f);
 
     // Advance Unity-matching BiteResolver cycle (Windup 0.14s, Contact 0.14..0.25s, Finish 0.49s, Recovery 0.32s).
     float LungeSpeed = 0.f;
@@ -982,9 +1041,11 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     const float ClampedPitch = FMath::Clamp(FRotator::NormalizeAxis(Aim.Pitch), -56.f, 56.f);
     const FVector SwimForward = FRotator(ClampedPitch, SmoothedBodyRot.Yaw, 0.f).Vector();
     const float SlipstreamMult = bInWhaleSlipstream ? 1.28f : 1.0f;
+    const float FinsMult = Mode ? Mode->GetEvolutionFinsMult(Species) : 1.0f;
+    const float FrenzySpeedMult = IsFrenzyActive() ? 1.30f : 1.0f;
     const float TargetPace = SwimInput.X > 0.f
-        ? SwimInput.X * (bActiveSprint ? 700.f : 370.f) * SlipstreamMult
-        : SwimInput.X * 135.f;
+        ? SwimInput.X * (bActiveSprint ? 700.f : 370.f) * SlipstreamMult * FinsMult * FrenzySpeedMult
+        : SwimInput.X * 135.f * FinsMult;
     // Accelerating into water uses tail thrust; releasing W glides smoothly under hydrodynamic drag!
     const float AccelRate = FMath::Abs(TargetPace) > FMath::Abs(SwimPace) ? 6.2f : 2.85f;
     SwimPace = FMath::FInterpTo(SwimPace, TargetPace, DeltaSeconds, AccelRate);
@@ -993,7 +1054,7 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
         ? (1.0f + (IsClownfish() ? 0.13f : 0.09f) * FMath::Sin(SwimPhase * 2.0f))
         : 1.0f;
     const FVector AbilityMove = AdvanceAbility(DeltaSeconds);
-    const FVector VerticalMove(0.0, 0.0, VerticalInput * (bActiveSprint ? 260.f : 185.f));
+    const FVector VerticalMove(0.0, 0.0, VerticalInput * (bActiveSprint ? 260.f : 185.f) * FinsMult);
     const FVector Velocity = SwimForward * (SwimPace * KickPulse + LungeSpeed) + VerticalMove;
 
     FVector Move = Velocity * DeltaSeconds + AbilityMove;
@@ -1002,6 +1063,13 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     Move.Y = FMath::Clamp(Position.Y + Move.Y, -3900., 3900.) - Position.Y;
     Move.Z = FMath::Clamp(Position.Z + Move.Z, Seabed(Position.X + Move.X, Position.Y + Move.Y) + 52., -55.) - Position.Z;
     AddActorWorldOffset(Move, true);
+    if (Mode && Mode->IsTutorialActive())
+    {
+        if (Move.Size() > 1.f)
+            Mode->NotifyTutorialSwim(static_cast<float>(Move.Size()));
+        if (bActiveSprint)
+            Mode->NotifyTutorialSprint(DeltaSeconds);
+    }
 
     // Natural buoyancy hover bob + auto-leveling pitch when stationary (fish NEVER nose-dives awkwardly while hovering!).
     SuctionTimer = FMath::Max(0.f, SuctionTimer - DeltaSeconds);
@@ -1069,13 +1137,16 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
 
 bool ANurserySwimmer::ExecuteBite()
 {
-    if (BiteElapsed >= 0.f || BiteRecovery > 0.f || Stamina < NurseryRules::BiteStaminaCost)
+    const float Cost = IsFrenzyActive() ? 0.f : NurseryRules::BiteStaminaCost;
+    if (BiteElapsed >= 0.f || BiteRecovery > 0.f || Stamina < Cost)
         return false;
 
-    Stamina -= NurseryRules::BiteStaminaCost;
+    Stamina -= Cost;
     BiteElapsed = 0.f;
     BiteOpening = 0.f;
     bBiteResolved = false;
+    if (ANurseryPreviewMode* Mode = GetWorld() ? Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()) : nullptr)
+        Mode->NotifyTutorialBite();
     return true;
 }
 
@@ -1092,6 +1163,7 @@ bool ANurserySwimmer::ExecuteSwallow()
         {
             NextSwallowTime = Now + NurseryRules::SwallowCooldownSeconds;
             NurseryAudio::PlaySwallow(GetWorld());
+            Mode->NotifyTutorialSwallow();
             return true;
         }
     }
@@ -1127,6 +1199,7 @@ void ANurseryPreviewMode::ResetDefaultKeybinds()
     Keybinds[static_cast<int32>(ENurseryKeyAction::Pause)]        = EKeys::Escape;
     Keybinds[static_cast<int32>(ENurseryKeyAction::Help)]         = EKeys::H;
     Keybinds[static_cast<int32>(ENurseryKeyAction::PerfFps)]      = EKeys::F3;
+    Keybinds[static_cast<int32>(ENurseryKeyAction::PhotoMode)]    = EKeys::P;
 }
 
 FKey ANurseryPreviewMode::GetKeybind(ENurseryKeyAction Action) const
@@ -1285,7 +1358,7 @@ void ANurseryPreviewMode::HandleSurvivalDeath(ANurserySwimmer* Player)
 {
     bRoundLost = true;
     BestSurvivalSeconds = FMath::Max(BestSurvivalSeconds, SurvivalElapsed);
-    SaveProgress();
+    BankAndBuildDiveReport(Player, false, true);
 }
 
 void ANurseryPreviewMode::SetScreenShakeEnabled(bool bEnabled)
@@ -1416,6 +1489,7 @@ FString ANurseryPreviewMode::GetActionDisplayName(ENurseryKeyAction Action, bool
     case ENurseryKeyAction::Pause:        return bThai ? TEXT("พักเกม / เมนู") : TEXT("Pause / Menu");
     case ENurseryKeyAction::Help:         return bThai ? TEXT("แสดงคู่มือปุ่ม") : TEXT("Toggle Controls HUD");
     case ENurseryKeyAction::PerfFps:      return bThai ? TEXT("แสดง FPS") : TEXT("Toggle FPS Counter");
+    case ENurseryKeyAction::PhotoMode:    return bThai ? TEXT("โหมดถ่ายภาพ (หยุดเวลา)") : TEXT("Photo Mode (Freeze)");
     default:                              return TEXT("");
     }
 }
@@ -1427,7 +1501,7 @@ void ANurseryPreviewMode::ApplyCursorModeForSession()
     APlayerController* PC = GetWorld()->GetFirstPlayerController();
     if (!PC)
         return;
-    const bool bMenuMode = SessionState != ENurserySessionState::Playing;
+    const bool bMenuMode = SessionState != ENurserySessionState::Playing || bPhotoMode;
     PC->bShowMouseCursor = bMenuMode;
     PC->bEnableClickEvents = bMenuMode;
     PC->bEnableMouseOverEvents = bMenuMode;
@@ -1452,6 +1526,423 @@ void ANurseryPreviewMode::QuitToDesktop()
         UKismetSystemLibrary::QuitGame(GetWorld(), PC, EQuitPreference::Quit, false);
     else
         FPlatformMisc::RequestExit(false);
+}
+
+// ============================================================================
+// AAA Phase A Retention Core (#132-#139 + #49, #61, #92)
+// ============================================================================
+
+void ANurseryPreviewMode::AddPearls(int32 Amount)
+{
+    if (Amount == 0)
+        return;
+    Pearls = FMath::Max(0, Pearls + Amount);
+    SaveProgress();
+}
+
+int32 ANurseryPreviewMode::GetEvolutionLevel(EPlayerSpecies Species, EEvolutionStat Stat) const
+{
+    const int32 S = FMath::Clamp(static_cast<int32>(Species), 0, 2);
+    const int32 T = FMath::Clamp(static_cast<int32>(Stat), 0, 3);
+    return FMath::Clamp(EvolutionLevels[S * 4 + T], 0, NurseryRules::MaxEvolutionTier);
+}
+
+bool ANurseryPreviewMode::CanPurchaseEvolution(EPlayerSpecies Species, EEvolutionStat Stat) const
+{
+    const int32 Cur = GetEvolutionLevel(Species, Stat);
+    if (Cur >= NurseryRules::MaxEvolutionTier)
+        return false;
+    const int32 Cost = NurseryRules::EvolutionCostForTier(Cur);
+    return Cost > 0 && Pearls >= Cost;
+}
+
+bool ANurseryPreviewMode::PurchaseEvolution(EPlayerSpecies Species, EEvolutionStat Stat, ANurserySwimmer* Player)
+{
+    if (!CanPurchaseEvolution(Species, Stat))
+        return false;
+    const int32 S = FMath::Clamp(static_cast<int32>(Species), 0, 2);
+    const int32 T = FMath::Clamp(static_cast<int32>(Stat), 0, 3);
+    const int32 Cost = NurseryRules::EvolutionCostForTier(EvolutionLevels[S * 4 + T]);
+    Pearls -= Cost;
+    EvolutionLevels[S * 4 + T] = FMath::Min(NurseryRules::MaxEvolutionTier, EvolutionLevels[S * 4 + T] + 1);
+    SaveProgress();
+    NurseryAudio::PlayUpgradeEvolve(GetWorld());
+    if (Player && Player->GetPlayerSpecies() == Species)
+    {
+        Player->RefreshEvolutionStats();
+        if (SessionState == ENurserySessionState::Title)
+            Player->TriggerSpeciesShowcaseFlare();
+    }
+    return true;
+}
+
+float ANurseryPreviewMode::GetEvolutionVitalityMult(EPlayerSpecies Species) const
+{
+    return NurseryRules::VitalityMultForTier(GetEvolutionLevel(Species, EEvolutionStat::Vitality));
+}
+
+float ANurseryPreviewMode::GetEvolutionJawMult(EPlayerSpecies Species) const
+{
+    return NurseryRules::JawMultForTier(GetEvolutionLevel(Species, EEvolutionStat::Jaw));
+}
+
+float ANurseryPreviewMode::GetEvolutionFinsMult(EPlayerSpecies Species) const
+{
+    return NurseryRules::FinsMultForTier(GetEvolutionLevel(Species, EEvolutionStat::Fins));
+}
+
+float ANurseryPreviewMode::GetEvolutionGillsMult(EPlayerSpecies Species) const
+{
+    return NurseryRules::GillsMultForTier(GetEvolutionLevel(Species, EEvolutionStat::Gills));
+}
+
+void ANurseryPreviewMode::GenerateDiveContracts(EPlayerSpecies Species, ENurseryDiveMode Mode)
+{
+    ActiveContracts.Reset(3);
+    const int32 DaySeed = FDateTime::Now().GetDayOfYear();
+    const int32 Seed = DaySeed * 97 + static_cast<int32>(Species) * 31 + static_cast<int32>(Mode) * 13 + ContractsCycleSeed * 7 + 17;
+    FRandomStream Rng(Seed);
+
+    TArray<FDiveContract> Pool;
+    if (Species == EPlayerSpecies::Clownfish)
+    {
+        Pool.Add({ EContractKind::ForagePlankton, 0, 5, 35, false, false });
+        Pool.Add({ EContractKind::ReachStage, 1, 2, 40, false, false });
+        Pool.Add({ EContractKind::DiscoverSpecies, 0, 1, 45, false, false });
+        Pool.Add({ EContractKind::ComboStreak, 0, 4, 40, false, false });
+        Pool.Add({ EContractKind::HuntPrey, 0, 2, 35, false, false });
+    }
+    else
+    {
+        Pool.Add({ EContractKind::HuntPrey, 0, 4, 35, false, false });
+        Pool.Add({ EContractKind::ReachStage, 1, 3, 45, false, false });
+        Pool.Add({ EContractKind::ComboStreak, 0, 4, 35, false, false });
+        Pool.Add({ EContractKind::TriggerFrenzy, 0, 1, 50, false, false });
+        Pool.Add({ EContractKind::DiscoverSpecies, 0, 1, 40, false, false });
+        Pool.Add({ EContractKind::HuntPredator, 0, 1, 60, false, false });
+    }
+
+    // If all 7 species are already discovered, drop DiscoverSpecies so every contract stays achievable!
+    if (GetDiscoveredSpeciesCount() >= NurseryRules::CodexSpeciesCount)
+    {
+        Pool.RemoveAll([](const FDiveContract& C) { return C.Kind == EContractKind::DiscoverSpecies; });
+    }
+
+    for (int32 i = 0; i < 3 && Pool.Num() > 0; ++i)
+    {
+        const int32 Pick = Rng.RandRange(0, Pool.Num() - 1);
+        ActiveContracts.Add(Pool[Pick]);
+        Pool.RemoveAt(Pick);
+    }
+}
+
+void ANurseryPreviewMode::AdvanceContract(EContractKind Kind, int32 Value, bool bSetAbsolute)
+{
+    for (FDiveContract& C : ActiveContracts)
+    {
+        if (C.Kind != Kind || C.bCompleted)
+            continue;
+        C.Progress = bSetAbsolute ? FMath::Max(C.Progress, Value) : (C.Progress + Value);
+        if (C.Progress >= C.Target)
+        {
+            C.Progress = C.Target;
+            C.bCompleted = true;
+            if (!C.bRewardGranted)
+            {
+                C.bRewardGranted = true;
+                DiveContractPearls += C.RewardPearls;
+                const bool bThai = IsThai();
+                ContractToastText = FString::Printf(TEXT("%s: %s (+%d %s)"),
+                    bThai ? TEXT("ภารกิจสำเร็จ") : TEXT("CONTRACT COMPLETE"),
+                    *GetContractDescription(C, bThai),
+                    C.RewardPearls,
+                    bThai ? TEXT("ไข่มุก") : TEXT("PEARLS"));
+                ContractToastTime = 4.2f;
+                NurseryAudio::PlayContractComplete(GetWorld());
+            }
+        }
+    }
+}
+
+FString ANurseryPreviewMode::GetContractDescription(const FDiveContract& C, bool bThai)
+{
+    switch (C.Kind)
+    {
+    case EContractKind::HuntPrey:
+        return bThai ? FString::Printf(TEXT("ล่าเหยื่อ %d ตัว"), C.Target) : FString::Printf(TEXT("Hunt %d Prey"), C.Target);
+    case EContractKind::ReachStage:
+        return bThai ? FString::Printf(TEXT("เติบโตถึง Stage %d"), C.Target) : FString::Printf(TEXT("Grow to Stage %d"), C.Target);
+    case EContractKind::ComboStreak:
+        return bThai ? FString::Printf(TEXT("ทำคอมโบต่อเนื่อง x%d"), C.Target) : FString::Printf(TEXT("Reach x%d Bite Combo"), C.Target);
+    case EContractKind::TriggerFrenzy:
+        return bThai ? TEXT("เข้าโหมดคลั่ง Feeding Frenzy") : TEXT("Trigger Feeding Frenzy");
+    case EContractKind::DiscoverSpecies:
+        return bThai ? TEXT("สแกนค้นพบสัตว์ทะเลใหม่") : TEXT("Discover a New Species");
+    case EContractKind::HuntPredator:
+        return bThai ? TEXT("โค่นนักล่าแนวปะการัง 1 ตัว") : TEXT("Defeat a Reef Predator");
+    case EContractKind::ForagePlankton:
+        return bThai ? FString::Printf(TEXT("เก็บแพลงก์ตอน %d ชิ้น"), C.Target) : FString::Printf(TEXT("Forage %d Plankton"), C.Target);
+    default:
+        return TEXT("");
+    }
+}
+
+void ANurseryPreviewMode::BankAndBuildDiveReport(ANurserySwimmer* Player, bool bVictory, bool bDied)
+{
+    if (bDiveBanked)
+        return;
+    bDiveBanked = true;
+
+    const int32 KillsTotal = FMath::Max(DiveAccumulatedKills, Player ? Player->GetKills() : 0);
+    const int32 MaxStage = FMath::Max(DiveMaxStage, Player ? Player->GetStage() : 1);
+    const int32 MaxCombo = Player ? Player->GetMaxComboThisDive() : 0;
+    const int32 Frenzies = Player ? Player->GetFrenzyCountThisDive() : 0;
+
+    int32 DoneContracts = 0;
+    for (const FDiveContract& C : ActiveContracts)
+        if (C.bCompleted)
+            ++DoneContracts;
+
+    FDiveReportSummary Report;
+    Report.bValid = true;
+    Report.bVictory = bVictory;
+    Report.bDied = bDied;
+    Report.Species = ActiveSpecies;
+    Report.Mode = DiveMode;
+    Report.Map = ActiveMap;
+    Report.DurationSeconds = DiveElapsedSeconds;
+    Report.Kills = KillsTotal;
+    Report.MaxStage = MaxStage;
+    Report.MaxCombo = MaxCombo;
+    Report.FrenzyCount = Frenzies;
+    Report.NewDiscoveries = DiveNewDiscoveries;
+    Report.ContractsCompleted = DoneContracts;
+
+    Report.HuntPearls = KillsTotal * 5;
+    Report.GrowthPearls = FMath::Max(0, MaxStage - 1) * 15 + (bVictory ? 40 : 0);
+    Report.ComboPearls = MaxCombo * 3 + Frenzies * 15;
+    Report.ContractPearls = DiveContractPearls;
+    Report.DiscoveryPearls = DiveDiscoveryPearls;
+    Report.TutorialPearls = DiveTutorialPearls;
+    Report.TotalPearls = Report.HuntPearls + Report.GrowthPearls + Report.ComboPearls
+        + Report.ContractPearls + Report.DiscoveryPearls + Report.TutorialPearls;
+    // Guarantee minimum 10 Pearls on any real dive (>=10s) so even tough early deaths always progress!
+    if (Report.TotalPearls < 10 && DiveElapsedSeconds >= 10.f)
+    {
+        Report.HuntPearls += (10 - Report.TotalPearls);
+        Report.TotalPearls = 10;
+    }
+
+    LastDiveReport = Report;
+    Pearls += Report.TotalPearls;
+    ++TotalDivesCompleted;
+    BestComboEver = FMath::Max(BestComboEver, MaxCombo);
+    if (DoneContracts > 0)
+        ++ContractsCycleSeed;
+    SaveProgress();
+}
+
+void ANurseryPreviewMode::EndDiveToReport(ANurserySwimmer* Player, bool bVictory, bool bDied)
+{
+    bPhotoMode = false;
+    bShowKeybinds = false;
+    RebindingActionIndex = INDEX_NONE;
+    BankAndBuildDiveReport(Player, bVictory, bDied);
+    SessionState = ENurserySessionState::Title;
+    HubView = ENurseryHubView::DiveReport;
+    RestartRound(Player);
+    if (Player)
+        Player->ResetHubOrbit();
+    ApplyCursorModeForSession();
+}
+
+bool ANurseryPreviewMode::IsCodexSpeciesDiscovered(int32 CodexIdx) const
+{
+    if (CodexIdx < 0 || CodexIdx >= NurseryRules::CodexSpeciesCount)
+        return false;
+    return (DiscoveredSpeciesMask & (1u << CodexIdx)) != 0;
+}
+
+int32 ANurseryPreviewMode::GetDiscoveredSpeciesCount() const
+{
+    int32 Count = 0;
+    for (int32 i = 0; i < NurseryRules::CodexSpeciesCount; ++i)
+        if (IsCodexSpeciesDiscovered(i))
+            ++Count;
+    return Count;
+}
+
+bool ANurseryPreviewMode::DiscoverCodexSpecies(int32 CodexIdx, bool bGrantReward)
+{
+    if (CodexIdx < 0 || CodexIdx >= NurseryRules::CodexSpeciesCount)
+        return false;
+    if (IsCodexSpeciesDiscovered(CodexIdx))
+        return false;
+
+    DiscoveredSpeciesMask |= static_cast<uint8>(1u << CodexIdx);
+    SaveProgress();
+
+    if (bGrantReward)
+    {
+        static const TCHAR* NamesEn[7] = {
+            TEXT("CORAL HIND GROUPER"), TEXT("OCELLARIS CLOWNFISH"), TEXT("GIANT MORAY EEL"),
+            TEXT("BLUE-GREEN CHROMIS"), TEXT("GREAT BARRACUDA"), TEXT("BLACKTIP REEF SHARK"),
+            TEXT("ANDAMAN WHALE SHARK")
+        };
+        static const TCHAR* NamesTh[7] = {
+            TEXT("ปลากะรังแดงจุดฟ้า"), TEXT("ปลาการ์ตูนส้มขาว"), TEXT("ปลาไหลมอเรย์ยักษ์"),
+            TEXT("ปลาเดมเซลเขียวฟ้า"), TEXT("ปลาสากยักษ์"), TEXT("ฉลามครีบดำ"), TEXT("ฉลามวาฬยักษ์")
+        };
+        const bool bThai = IsThai();
+        ++DiveNewDiscoveries;
+        DiveDiscoveryPearls += 25;
+        DiscoveryBannerText = FString::Printf(TEXT("%s: %s (+25 %s)"),
+            bThai ? TEXT("ค้นพบสายพันธุ์ใหม่") : TEXT("NEW SPECIES DISCOVERED"),
+            bThai ? NamesTh[CodexIdx] : NamesEn[CodexIdx],
+            bThai ? TEXT("ไข่มุก") : TEXT("PEARLS"));
+        DiscoveryBannerTime = 4.6f;
+        NurseryAudio::PlayDiscoveryChime(GetWorld());
+        AdvanceContract(EContractKind::DiscoverSpecies, 1, false);
+    }
+    return true;
+}
+
+void ANurseryPreviewMode::AdvanceSpeciesDiscovery(const ANurserySwimmer* Player)
+{
+    if (!Player || GetDiscoveredSpeciesCount() >= NurseryRules::CodexSpeciesCount)
+        return;
+
+    const FVector PPos = Player->GetActorLocation();
+    constexpr double ScanRangeSq = 780.0 * 780.0;
+    for (const FReefFish& Fish : ReefFish)
+    {
+        if (Fish.bRemoved || Fish.bDead || !Fish.Actor.IsValid())
+            continue;
+        const int32 CodexIdx = NurseryRules::CodexIndexForSpecies(Fish.Species);
+        if (IsCodexSpeciesDiscovered(CodexIdx))
+            continue;
+        if (FVector::DistSquared(PPos, Fish.Actor->GetActorLocation()) <= ScanRangeSq)
+        {
+            DiscoverCodexSpecies(CodexIdx, true);
+            return; // Reveal 1 at a time cleanly so banners don't clobber each other!
+        }
+    }
+
+    if (!IsCodexSpeciesDiscovered(6))
+    {
+        if (const AStaticMeshActor* Shark = WhaleSharkActor.Get())
+        {
+            if (FVector::DistSquared(PPos, Shark->GetActorLocation()) <= 1550.0 * 1550.0)
+                DiscoverCodexSpecies(6, true);
+        }
+    }
+}
+
+float ANurseryPreviewMode::GetTutorialStepFrac() const
+{
+    if (TutorialStep == 0) return FMath::Clamp(TutorialStepAccum / 240.f, 0.f, 1.f);
+    if (TutorialStep == 1) return FMath::Clamp(TutorialStepAccum / 0.45f, 0.f, 1.f);
+    return 0.f;
+}
+
+void ANurseryPreviewMode::NotifyTutorialSwim(float DistCm)
+{
+    if (bTutorialCompleted || TutorialStep != 0)
+        return;
+    TutorialStepAccum += DistCm;
+    if (TutorialStepAccum >= 240.f)
+    {
+        TutorialStep = 1;
+        TutorialStepAccum = 0.f;
+        NurseryAudio::PlayUiClick(GetWorld());
+    }
+}
+
+void ANurseryPreviewMode::NotifyTutorialSprint(float Dt)
+{
+    if (bTutorialCompleted || TutorialStep != 1)
+        return;
+    TutorialStepAccum += Dt;
+    if (TutorialStepAccum >= 0.45f)
+    {
+        TutorialStep = 2;
+        TutorialStepAccum = 0.f;
+        NurseryAudio::PlayUiClick(GetWorld());
+    }
+}
+
+void ANurseryPreviewMode::NotifyTutorialBite()
+{
+    if (bTutorialCompleted || TutorialStep != 2)
+        return;
+    TutorialStep = 3;
+    TutorialStepAccum = 0.f;
+    NurseryAudio::PlayUiClick(GetWorld());
+}
+
+void ANurseryPreviewMode::NotifyTutorialSwallow()
+{
+    if (bTutorialCompleted || TutorialStep != 3)
+        return;
+    TutorialStep = 4;
+    TutorialStepAccum = 0.f;
+    NurseryAudio::PlayUiClick(GetWorld());
+}
+
+void ANurseryPreviewMode::NotifyTutorialAbility()
+{
+    if (bTutorialCompleted || TutorialStep != 4)
+        return;
+    bTutorialCompleted = true;
+    TutorialStep = 5;
+    TutorialStepAccum = 0.f;
+    TutorialDoneBannerTime = 5.0f;
+    DiveTutorialPearls += 40;
+    NurseryAudio::PlayContractComplete(GetWorld());
+    SaveProgress();
+}
+
+void ANurseryPreviewMode::SkipTutorial()
+{
+    if (bTutorialCompleted)
+        return;
+    bTutorialCompleted = true;
+    TutorialStep = 5;
+    TutorialStepAccum = 0.f;
+    SaveProgress();
+}
+
+void ANurseryPreviewMode::ResetTutorial()
+{
+    bTutorialCompleted = false;
+    TutorialStep = 0;
+    TutorialStepAccum = 0.f;
+    SaveProgress();
+}
+
+void ANurseryPreviewMode::TogglePhotoMode(ANurserySwimmer* Player)
+{
+    if (SessionState != ENurserySessionState::Playing && !bPhotoMode)
+        return;
+    bPhotoMode = !bPhotoMode;
+    bPhotoHideToolbar = false;
+    if (bPhotoMode && Player)
+        Player->ResetHubOrbit();
+    ApplyCursorModeForSession();
+}
+
+void ANurseryPreviewMode::TriggerPhotoCapture()
+{
+    if (!bPhotoMode || !GetWorld())
+        return;
+    PhotoFlashAlpha = 0.85f;
+    PhotoSavedToastTime = 3.2f;
+    NurseryAudio::PlayPhotoShutter(GetWorld());
+    if (!FParse::Param(FCommandLine::Get(), TEXT("NurserySmoke")))
+    {
+        if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
+            PC->ConsoleCommand(TEXT("HighResShot 1920x1080"));
+    }
 }
 
 FVector ANurseryPreviewMode::GetHuntStartLocation() const
@@ -1895,6 +2386,7 @@ bool ANurseryPreviewMode::ResolvePlayerBite(ANurserySwimmer* Player, const FVect
     SpawnBloodPlume(BestContact);
     Player->TriggerImpactShake(Target.Health <= 0 ? 1.15f : 0.72f);
     TriggerHitStop(Target.Health <= 0 ? 0.052f : 0.038f);
+    Player->RegisterComboHit(Target.Health <= 0);
 
     if (Target.Species == ENurserySpecies::Chromis || Target.Species == ENurserySpecies::JuvenileChromis)
     {
@@ -1910,6 +2402,13 @@ bool ANurseryPreviewMode::ResolvePlayerBite(ANurserySwimmer* Player, const FVect
         if (AStaticMeshActor* DeadActor = Target.Actor.Get())
             DeadActor->GetStaticMeshComponent()->SetScalarParameterValueOnMaterials(TEXT("SwimRate"), 0.f);
         Player->RegisterKill();
+        ++DiveAccumulatedKills;
+        AdvanceContract(EContractKind::HuntPrey, 1, false);
+        if (Target.Species == ENurserySpecies::RivalPredator || Target.Species == ENurserySpecies::Barracuda
+            || Target.Species == ENurserySpecies::ReefShark || Target.Species == ENurserySpecies::Moray)
+        {
+            AdvanceContract(EContractKind::HuntPredator, 1, false);
+        }
         const int32 KillReward = Target.Species == ENurserySpecies::ReefShark ? 250
             : (Target.Species == ENurserySpecies::RivalPredator || Target.Species == ENurserySpecies::Moray) ? 120
             : (Target.Species == ENurserySpecies::Barracuda ? 95
@@ -2088,7 +2587,12 @@ bool ANurseryPreviewMode::TryPlayerSwallow(ANurserySwimmer* Player)
         if (bCanSwallowHeld && Player->AddToGut(Profile.WholePreyNutrition))
         {
             if (!Held.bDead)
+            {
                 Player->RegisterKill();
+                ++DiveAccumulatedKills;
+                Player->RegisterComboHit(true);
+                AdvanceContract(EContractKind::HuntPrey, 1, false);
+            }
             Player->AddBiomass(25);
             RemoveFish(HeldFishIndex);
             return true;
@@ -2119,6 +2623,7 @@ bool ANurseryPreviewMode::TryPlayerSwallow(ANurserySwimmer* Player)
 
         if (Player->IsClownfish() && Kind == EFoodKind::Plankton)
         {
+            AdvanceContract(EContractKind::ForagePlankton, 1, false);
             if (Player->GetStage() >= 2 && NestState != ENestState::Complete)
                 Provisions = FMath::Min(3, Provisions + 1);
             return true;
@@ -2141,7 +2646,12 @@ bool ANurseryPreviewMode::TryPlayerSwallow(ANurserySwimmer* Player)
         if (!Player->AddToGut(Profile.WholePreyNutrition))
             return false;
         if (!ReefFish[PreyIdx].bDead)
+        {
             Player->RegisterKill();
+            ++DiveAccumulatedKills;
+            Player->RegisterComboHit(true);
+            AdvanceContract(EContractKind::HuntPrey, 1, false);
+        }
         RemoveFish(PreyIdx);
         return true;
     }
@@ -2244,9 +2754,13 @@ bool ANurseryPreviewMode::TryTendNest(ANurserySwimmer* Player)
             {
                 bRoundWon = true;
                 bClownfishCleared = true;
-                SaveProgress();
+                Player->PromoteToStage(4);
+                BankAndBuildDiveReport(Player, true, false);
             }
-            Player->PromoteToStage(4);
+            else
+            {
+                Player->PromoteToStage(4);
+            }
             UpdateBeacons(Player);
         }
         return true;
@@ -2398,6 +2912,18 @@ void ANurseryPreviewMode::LoadProgress()
             bHitStop = Save->bHitStop;
             GraphicsQuality = FMath::Clamp(Save->GraphicsQuality, 0, 2);
         }
+        if (Save->bRetentionInitialized)
+        {
+            Pearls = FMath::Max(0, Save->Pearls);
+            for (int32 i = 0; i < 12 && i < Save->EvolutionLevels.Num(); ++i)
+                EvolutionLevels[i] = FMath::Clamp(Save->EvolutionLevels[i], 0, NurseryRules::MaxEvolutionTier);
+            DiscoveredSpeciesMask = Save->DiscoveredSpeciesMask == 0 ? 1 : Save->DiscoveredSpeciesMask;
+            bTutorialCompleted = Save->bTutorialCompleted;
+            TutorialStep = bTutorialCompleted ? 5 : 0;
+            TotalDivesCompleted = FMath::Max(0, Save->TotalDivesCompleted);
+            BestComboEver = FMath::Max(0, Save->BestComboEver);
+            ContractsCycleSeed = Save->ContractsCycleSeed;
+        }
     }
     ApplyAudioSettings();
 }
@@ -2432,15 +2958,36 @@ void ANurseryPreviewMode::SaveProgress()
     Save->bScreenShake = bScreenShake;
     Save->bHitStop = bHitStop;
     Save->GraphicsQuality = GraphicsQuality;
+    Save->bRetentionInitialized = true;
+    Save->Pearls = Pearls;
+    Save->EvolutionLevels.Reset(12);
+    for (int32 i = 0; i < 12; ++i)
+        Save->EvolutionLevels.Add(EvolutionLevels[i]);
+    Save->DiscoveredSpeciesMask = DiscoveredSpeciesMask;
+    Save->bTutorialCompleted = bTutorialCompleted;
+    Save->TotalDivesCompleted = TotalDivesCompleted;
+    Save->BestComboEver = BestComboEver;
+    Save->ContractsCycleSeed = ContractsCycleSeed;
     UGameplayStatics::SaveGameToSlot(Save, TEXT("NurseryProfile"), 0);
 }
 
 void ANurseryPreviewMode::StartDive(ANurserySwimmer* Player)
 {
     bShowKeybinds = false;
+    bPhotoMode = false;
     RebindingActionIndex = INDEX_NONE;
     HubView = ENurseryHubView::Home;
     SessionState = ENurserySessionState::Playing;
+    DiveElapsedSeconds = 0.f;
+    DiveMaxStage = 1;
+    DiveAccumulatedKills = 0;
+    DiveNewDiscoveries = 0;
+    DiveContractPearls = 0;
+    DiveDiscoveryPearls = 0;
+    DiveTutorialPearls = 0;
+    bDiveBanked = false;
+    DiscoverCodexSpecies(NurseryRules::CodexIndexForPlayer(ActiveSpecies), false);
+    GenerateDiveContracts(ActiveSpecies, DiveMode);
     RestartRound(Player);
     ApplyCursorModeForSession();
     NurseryAudio::PlayDivePlunge(GetWorld());
@@ -2471,9 +3018,21 @@ void ANurseryPreviewMode::TogglePauseState()
 
 void ANurseryPreviewMode::ReturnToTitle(ANurserySwimmer* Player)
 {
+    const bool bHadRealDive = (SessionState == ENurserySessionState::Playing || SessionState == ENurserySessionState::Paused)
+        && (DiveElapsedSeconds >= 5.f || DiveAccumulatedKills > 0 || DiveContractPearls > 0
+            || DiveDiscoveryPearls > 0 || DiveTutorialPearls > 0 || bRoundWon || bRoundLost);
+    bPhotoMode = false;
     bShowKeybinds = false;
     RebindingActionIndex = INDEX_NONE;
-    HubView = ENurseryHubView::Home;
+    if (bHadRealDive)
+    {
+        BankAndBuildDiveReport(Player, bRoundWon, bRoundLost);
+        HubView = ENurseryHubView::DiveReport;
+    }
+    else
+    {
+        HubView = ENurseryHubView::Home;
+    }
     SessionState = ENurserySessionState::Title;
     RestartRound(Player);
     if (Player)
@@ -2610,7 +3169,7 @@ void ANurseryPreviewMode::AdvanceTimedClock(float DeltaSeconds, ANurserySwimmer*
     {
         bRoundWon = true;
         BestTimedScore = FMath::Max(BestTimedScore, GetTimedScore(Player));
-        SaveProgress();
+        BankAndBuildDiveReport(Player, true, false);
         return;
     }
 
@@ -2619,7 +3178,7 @@ void ANurseryPreviewMode::AdvanceTimedClock(float DeltaSeconds, ANurserySwimmer*
     {
         bRoundLost = true;
         BestTimedScore = FMath::Max(BestTimedScore, GetTimedScore(Player));
-        SaveProgress();
+        BankAndBuildDiveReport(Player, false, true);
     }
 }
 
@@ -3285,6 +3844,11 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
         WorstFrameMs = FMath::Max(WorstFrameMs, RawFrameMs);
 
     ConflictNoticeTime = FMath::Max(0.f, ConflictNoticeTime - DeltaSeconds);
+    ContractToastTime = FMath::Max(0.f, ContractToastTime - DeltaSeconds);
+    DiscoveryBannerTime = FMath::Max(0.f, DiscoveryBannerTime - DeltaSeconds);
+    TutorialDoneBannerTime = FMath::Max(0.f, TutorialDoneBannerTime - DeltaSeconds);
+    PhotoFlashAlpha = FMath::Max(0.f, PhotoFlashAlpha - DeltaSeconds * 3.2f);
+    PhotoSavedToastTime = FMath::Max(0.f, PhotoSavedToastTime - DeltaSeconds);
     if (HitStopRemaining > 0.f && GetWorld())
     {
         HitStopRemaining -= static_cast<float>(FApp::GetDeltaTime());
@@ -3294,7 +3858,7 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
             UGameplayStatics::SetGlobalTimeDilation(GetWorld(), 1.0f);
         }
     }
-    if (SessionState == ENurserySessionState::Paused)
+    if (SessionState == ENurserySessionState::Paused || bPhotoMode)
         return;
 
     const float Dt = FMath::Min(.05f, DeltaSeconds);
@@ -3310,11 +3874,42 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
     AdvanceWhaleShark(Dt);
 
     if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHub"))
-        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureLoadout")))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureLoadout"))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureEvolution"))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureReport")))
     {
-        if (CaptureFrameCount == 0 && FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureLoadout")))
+        if (CaptureFrameCount == 0)
         {
-            HubView = ENurseryHubView::Loadout;
+            if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureLoadout")))
+                HubView = ENurseryHubView::Loadout;
+            else if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureEvolution")))
+            {
+                Pearls = FMath::Max(Pearls, 165);
+                EvolutionLevels[0] = 2;
+                EvolutionLevels[1] = 1;
+                HubView = ENurseryHubView::Evolution;
+            }
+            else if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureReport")))
+            {
+                LastDiveReport.bValid = true;
+                LastDiveReport.bVictory = true;
+                LastDiveReport.DurationSeconds = 214.f;
+                LastDiveReport.Kills = 9;
+                LastDiveReport.MaxStage = 4;
+                LastDiveReport.MaxCombo = 8;
+                LastDiveReport.FrenzyCount = 2;
+                LastDiveReport.NewDiscoveries = 2;
+                LastDiveReport.ContractsCompleted = 2;
+                LastDiveReport.HuntPearls = 45;
+                LastDiveReport.GrowthPearls = 85;
+                LastDiveReport.ComboPearls = 54;
+                LastDiveReport.ContractPearls = 85;
+                LastDiveReport.DiscoveryPearls = 50;
+                LastDiveReport.TutorialPearls = 40;
+                LastDiveReport.TotalPearls = 359;
+                Pearls = FMath::Max(Pearls, 359);
+                HubView = ENurseryHubView::DiveReport;
+            }
         }
         if (CaptureFrameCount == 55)
         {
@@ -3381,6 +3976,12 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
     AdvanceBrood(Dt, Player);
     AdvanceTimedClock(Dt, Player);
     AdvanceOceanEvents(Dt, Player);
+    if (Player)
+    {
+        DiveElapsedSeconds += Dt;
+        DiveMaxStage = FMath::Max(DiveMaxStage, Player->GetStage());
+        AdvanceSpeciesDiscovery(Player);
+    }
     AdvanceMarineSnow(Dt, Player);
     UpdateBeacons(Player);
 
@@ -3504,8 +4105,8 @@ void ANurseryPreviewMode::AdvanceDen(float DeltaSeconds, ANurserySwimmer* Player
     {
         bRoundWon = true;
         bCoralHindCleared = true;
-        SaveProgress();
         Player->PromoteToStage(4);
+        BankAndBuildDiveReport(Player, true, false);
         UpdateBeacons(Player);
     }
 }
@@ -4803,7 +5404,76 @@ void ANurseryPreviewMode::RunSmokeTest()
         TEXT("NURSERY_LAUNCH_ISSUES (diff=%d, shakeHitStop=%d, survival=%d, events=%d, quality=%d)"),
         bDiffOk, bFeedbackOk, bSurvivalOk, bEventsOk, bQualityOk);
 
-    const bool bReady = bLaunchIssuesOk && bHubV2Ok && bAaaPolish && bSubnauticaBiomech && bMap2Apex && bMorayLeviathan && bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
+    // 19. Verify AAA Phase A Retention Core (#132-#139 + #49, #61, #92): Frenzy, Evolution Lab, Contracts, Dive Report, Codex Discovery, Tutorial & Photo Mode!
+    SwitchPlayerSpecies(TestPlayer, EPlayerSpecies::CoralHind);
+    SetDiveMode(TestPlayer, ENurseryDiveMode::FreeSwim);
+    StartDive(TestPlayer);
+    const int32 BaseDmg = TestPlayer->GetBiteDamage();
+    TestPlayer->RegisterComboHit(true);
+    TestPlayer->RegisterComboHit(true);
+    TestPlayer->RegisterComboHit(true);
+    const bool bFrenzyOk = TestPlayer->IsFrenzyActive()
+        && TestPlayer->GetBiteDamage() > BaseDmg
+        && TestPlayer->GetMaxComboThisDive() >= 6
+        && TestPlayer->GetFrenzyCountThisDive() >= 1;
+
+    FMemory::Memzero(EvolutionLevels, sizeof(EvolutionLevels));
+    Pearls = 120;
+    const bool bBuyVit = PurchaseEvolution(EPlayerSpecies::CoralHind, EEvolutionStat::Vitality, TestPlayer);
+    const bool bBuyJaw = PurchaseEvolution(EPlayerSpecies::CoralHind, EEvolutionStat::Jaw, TestPlayer);
+    const bool bUpgradesOk = bBuyVit && bBuyJaw && Pearls == 60
+        && GetEvolutionVitalityMult(EPlayerSpecies::CoralHind) > 1.07f
+        && GetEvolutionJawMult(EPlayerSpecies::CoralHind) > 1.06f
+        && TestPlayer->GetMaxHealth() > 107.f;
+
+    GenerateDiveContracts(EPlayerSpecies::CoralHind, ENurseryDiveMode::FreeSwim);
+    const bool bHas3Contracts = ActiveContracts.Num() == 3;
+    if (bHas3Contracts)
+        AdvanceContract(ActiveContracts[0].Kind, ActiveContracts[0].Target, true);
+    const bool bContractsOk = bHas3Contracts && ActiveContracts[0].bCompleted && DiveContractPearls > 0;
+
+    DiscoveredSpeciesMask = 1;
+    const bool bDiscNew = DiscoverCodexSpecies(5, true);
+    const bool bDiscDup = !DiscoverCodexSpecies(5, true);
+    const bool bDiscoveryOk = bDiscNew && bDiscDup && IsCodexSpeciesDiscovered(5)
+        && GetDiscoveredSpeciesCount() == 2 && DiveDiscoveryPearls >= 25 && DiscoveryBannerTime > 0.f;
+
+    ResetTutorial();
+    NotifyTutorialSwim(300.f);
+    NotifyTutorialSprint(0.6f);
+    NotifyTutorialBite();
+    NotifyTutorialSwallow();
+    NotifyTutorialAbility();
+    const bool bTutorialOk = IsTutorialCompleted() && DiveTutorialPearls >= 40;
+
+    SessionState = ENurserySessionState::Playing;
+    TogglePhotoMode(TestPlayer);
+    const bool bPhotoEntered = IsPhotoModeActive();
+    TogglePhotoDof();
+    const bool bPhotoDofToggled = !IsPhotoDofEnabled();
+    TogglePhotoDof();
+    TriggerPhotoCapture();
+    const bool bPhotoShot = GetPhotoFlashAlpha() > 0.f && GetPhotoSavedToastTime() > 0.f;
+    TogglePhotoMode(TestPlayer);
+    const bool bPhotoOk = bPhotoEntered && bPhotoDofToggled && bPhotoShot && !IsPhotoModeActive();
+
+    const int32 PearlsBeforeReport = Pearls;
+    bDiveBanked = false;
+    DiveElapsedSeconds = 65.f;
+    DiveAccumulatedKills = 4;
+    EndDiveToReport(TestPlayer, true, false);
+    const bool bReportOk = GetHubView() == ENurseryHubView::DiveReport
+        && GetLastDiveReport().bValid
+        && GetLastDiveReport().TotalPearls > 0
+        && Pearls == PearlsBeforeReport + GetLastDiveReport().TotalPearls;
+    SetHubView(ENurseryHubView::Home);
+
+    const bool bAaaRetentionOk = bFrenzyOk && bUpgradesOk && bContractsOk && bReportOk && bDiscoveryOk && bTutorialOk && bPhotoOk;
+    UE_LOG(LogTemp, Display,
+        TEXT("NURSERY_AAA_RETENTION (frenzy=%d, upgrades=%d, contracts=%d, report=%d, discovery=%d, tutorial=%d, photo=%d)"),
+        bFrenzyOk, bUpgradesOk, bContractsOk, bReportOk, bDiscoveryOk, bTutorialOk, bPhotoOk);
+
+    const bool bReady = bAaaRetentionOk && bLaunchIssuesOk && bHubV2Ok && bAaaPolish && bSubnauticaBiomech && bMap2Apex && bMorayLeviathan && bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
         && bOpenWaterMiss && bRockBlocksSight && bKilledJuvenile && bSwallowedJuvenile
         && bHit1 && bHit2 && bTear1 && bRivalAlerted && bEat1 && bTear2 && bEat2
         && bFirstMealGutOk && bGrewToStage2 && bGrewToStage3 && bSwallowedLiveChromis

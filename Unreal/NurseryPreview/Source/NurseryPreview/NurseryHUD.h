@@ -91,6 +91,9 @@ private:
     void DrawTitleSanctuary(const ANurserySwimmer* Player, ANurseryPreviewMode* Mode, UFont* FallbackFont, float UiAlpha);
     void DrawLoadoutPrep(const ANurserySwimmer* Player, ANurseryPreviewMode* Mode, UFont* FallbackFont, float UiAlpha);
     void DrawCodexModal(ANurseryPreviewMode* Mode, UFont* FallbackFont);
+    void DrawEvolutionModal(ANurserySwimmer* Player, ANurseryPreviewMode* Mode, UFont* FallbackFont);
+    void DrawDiveReportModal(ANurseryPreviewMode* Mode, UFont* FallbackFont);
+    void DrawPhotoModeOverlay(ANurserySwimmer* Player, ANurseryPreviewMode* Mode, UFont* FallbackFont);
     void DrawSettingsModal(ANurseryPreviewMode* Mode, UFont* FallbackFont);
     void DrawPauseModal(ANurseryPreviewMode* Mode, UFont* FallbackFont);
 
