@@ -224,6 +224,34 @@ public:
     int32 GetActiveMassBoidsCount() const;
     int32 GetSpawnedAnemoneCount() const { return SpawnedAnemoneCount; }
 
+    // ========================================================================
+    // AAA Phase C Content & Depth (#146 Apex Bounties, #147 Shipwreck & Mangrove, #148 Mutations)
+    // ========================================================================
+    // #148 Evolution Mutations (Cosmetic Shader + Perk Sets per species)
+    bool IsMutationUnlocked(EPlayerSpecies Species, EEvolutionMutation Mut) const;
+    EEvolutionMutation GetEquippedMutation(EPlayerSpecies Species) const;
+    int32 GetMutationCost(EEvolutionMutation Mut) const;
+    bool CanPurchaseMutation(EPlayerSpecies Species, EEvolutionMutation Mut) const;
+    bool PurchaseOrEquipMutation(EPlayerSpecies Species, EEvolutionMutation Mut, ANurserySwimmer* Player = nullptr);
+    void UnequipMutation(EPlayerSpecies Species, ANurserySwimmer* Player = nullptr);
+    float GetMutationDamageTakenMult(EPlayerSpecies Species) const;
+    float GetMutationCooldownMult(EPlayerSpecies Species) const;
+    float GetMutationStealthDetectMult(EPlayerSpecies Species) const;
+
+    // #146 Named Apex Bounties (4 Biome Bosses with unique attack patterns & HP bar)
+    bool HasActiveBossNearby(const ANurserySwimmer* Player, FString& OutName, FString& OutTitle,
+        int32& OutHP, int32& OutMaxHP, bool& OutEnraged, EApexBossId& OutBossId) const;
+    bool IsBossDefeatedEver(EApexBossId Id) const;
+    int32 GetDefeatedBossCount() const;
+    bool IsActiveBossAlive() const;
+    FVector GetActiveBossLocation() const;
+    FString GetBossBannerText() const { return BossBannerText; }
+    float GetBossBannerTime() const { return BossBannerTime; }
+    static FString GetBossName(EApexBossId Id, bool bThai);
+    static FString GetBossTitle(EApexBossId Id, bool bThai);
+    static FString GetMapDisplayName(ENurseryMap Map, bool bThai);
+    int32 GetLandmarkPropCount() const { return AbyssPropActors.Num(); }
+
 protected:
     virtual void BeginPlay() override;
     virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
@@ -254,6 +282,8 @@ private:
         const AActor* AttackTarget = nullptr);
     void AdvanceMoray(FReefFish& Eel, float DeltaSeconds, ANurserySwimmer* Player);
     void AdvanceOpenPredator(FReefFish& Hunter, float DeltaSeconds, ANurserySwimmer* Player);
+    void AdvanceApexBoss(FReefFish& Boss, float DeltaSeconds, ANurserySwimmer* Player);
+    void SpawnBiomeApexBoss();
     void AdvanceDenGuard(FReefFish& Guard, float DeltaSeconds, ANurserySwimmer* Player);
     void AdvanceDen(float DeltaSeconds, ANurserySwimmer* Player);
     void AdvanceBrood(float DeltaSeconds, ANurserySwimmer* Player);
@@ -427,4 +457,14 @@ private:
     ETimeOfDayPreset TimeOfDayPreset = ETimeOfDayPreset::DynamicCycle;
     float TimeOfDayPhase = 0.22f;
     float DiveNightSeconds = 0.f;
+
+    // AAA Phase C Content state (#146 Apex Bounties, #147 4 Biomes, #148 Evolution Mutations)
+    uint8 UnlockedMutationsMask[3] = { 0, 0, 0 };
+    uint8 EquippedMutations[3] = { 0, 0, 0 };
+    uint8 DefeatedBossesMask = 0;
+    int32 ActiveBossIndex = INDEX_NONE;
+    int32 DiveBossesSlain = 0;
+    int32 DiveBountyPearls = 0;
+    FString BossBannerText;
+    float BossBannerTime = 0.f;
 };

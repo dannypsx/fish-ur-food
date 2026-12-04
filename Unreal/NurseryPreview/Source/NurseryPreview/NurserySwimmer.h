@@ -45,6 +45,9 @@ public:
     int32 GetMaxComboThisDive() const { return MaxComboThisDive; }
     int32 GetFrenzyCountThisDive() const { return FrenzyCountThisDive; }
     void RefreshEvolutionStats();
+    void ApplyMutationVisuals();
+    EEvolutionMutation GetActiveMutation() const;
+    void HealPercent(float Frac);
     void AddBiomass(int32 Points) { BiomassScore = FMath::Max(0, BiomassScore + Points); }
     void RestoreStamina(float Amount) { Stamina = FMath::Clamp(Stamina + Amount, 0.f, 100.f); }
     float GetCurrentScale() const { return CurrentScale; }
@@ -151,6 +154,7 @@ private:
     UPROPERTY(VisibleAnywhere) TObjectPtr<USpringArmComponent> Boom;
     UPROPERTY(VisibleAnywhere) TObjectPtr<UCameraComponent> Camera;
     UPROPERTY(VisibleAnywhere) TObjectPtr<UPointLightComponent> ShowcaseLight;
+    UPROPERTY(VisibleAnywhere) TObjectPtr<UPointLightComponent> BioDiveLight;
     UPROPERTY(Transient) TObjectPtr<UAnimSequence> AnimIdleHover;
     UPROPERTY(Transient) TObjectPtr<UAnimSequence> AnimSwimSlow;
     UPROPERTY(Transient) TObjectPtr<UAnimSequence> AnimSwimFast;

@@ -45,4 +45,9 @@ public:
     UPROPERTY() int32 BestComboEver = 0;
     UPROPERTY() int32 ContractsCycleSeed = 0;
     UPROPERTY() uint8 LastTimeOfDay = 0;
+
+    // AAA Phase C Content & Depth (#146 Apex Bounties, #147 4 Biomes, #148 Evolution Mutations)
+    UPROPERTY() TArray<uint8> UnlockedMutationsMask;
+    UPROPERTY() TArray<uint8> EquippedMutations;
+    UPROPERTY() uint8 DefeatedBossesMask = 0;
 };

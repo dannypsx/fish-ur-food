@@ -752,6 +752,187 @@ def gen_sunbeam_shaft():
     write_obj(OUT_DIR / "sunbeam_shaft.obj", verts, uvs, tris, "SunbeamShaft")
 
 
+def make_box_beam(p0, p1, half_w, half_h, up_hint=np.array([0.0, 0.0, 1.0])):
+    """Builds a solid weathered timber/iron beam between p0 and p1 for sunken shipwreck architecture."""
+    p0 = np.asarray(p0, dtype=np.float64)
+    p1 = np.asarray(p1, dtype=np.float64)
+    fwd = p1 - p0
+    length = max(np.linalg.norm(fwd), 1e-4)
+    fwd /= length
+    ref = up_hint if abs(np.dot(fwd, up_hint)) < 0.92 else np.array([1.0, 0.0, 0.0])
+    right = np.cross(fwd, ref)
+    right /= max(np.linalg.norm(right), 1e-6)
+    up = np.cross(right, fwd)
+
+    corners = [(-half_w, -half_h), (half_w, -half_h), (half_w, half_h), (-half_w, half_h)]
+    verts = []
+    uvs = []
+    for end_idx, base in enumerate((p0, p1)):
+        v_coord = 0.0 if end_idx == 0 else length / 120.0
+        for c_idx, (cw, ch) in enumerate(corners):
+            verts.append(base + right * cw + up * ch)
+            uvs.append([c_idx * 0.25, v_coord])
+    verts = np.array(verts, dtype=np.float64)
+    uvs = np.array(uvs, dtype=np.float64)
+    tris = []
+    # 4 longitudinal sides (outward winding)
+    for j in range(4):
+        jn = (j + 1) % 4
+        a, b, c, d = j, jn, 4 + jn, 4 + j
+        tris.append([a, c, b])
+        tris.append([a, d, c])
+    # End caps
+    tris.extend([[0, 1, 2], [0, 2, 3], [4, 6, 5], [4, 7, 6]])
+    return verts, uvs, np.array(tris, dtype=np.int32)
+
+
+def gen_shipwreck_hull():
+    """Sunken cargo vessel hull (#147) with open swim-through cavernous ribcage, broken stern deck, and fallen mast."""
+    parts = []
+
+    # 1. Heavy central keel timber running 1300cm long (X = -650 .. +650), seated solidly at Z = 0
+    parts.append(make_box_beam([-640.0, 0.0, 18.0], [660.0, 0.0, 22.0], 34.0, 24.0))
+
+    # 2. 11 curved hull ribs forming a dramatic 460cm-wide x 340cm-tall SWIM-THROUGH cavernous cargo hold!
+    # Bow tapers gracefully forward (+X), stern widens and splits open (-X) so fish & sharks swim right inside!
+    num_ribs = 11
+    for i in range(num_ribs):
+        t = i / (num_ribs - 1)  # 0 = stern (-600), 1 = bow (+600)
+        x = -580.0 + t * 1160.0
+        beam_half = 235.0 * (0.42 + 0.58 * math.sin(min(1.0, t * 0.92 + 0.08) * math.pi))
+        height = 315.0 * (0.78 + 0.28 * math.sin(t * math.pi))
+        # Leave large dramatic hull breaches on ribs 3, 4, 7 for wide side swim-through entrances!
+        for side in (-1.0, 1.0):
+            if (i in (3, 4) and side > 0) or (i == 7 and side < 0):
+                top_frac = 0.42  # shattered stub rib -> wide side breach entrance!
+            else:
+                top_frac = 1.0
+            steps = 9
+            pts = []
+            rads = []
+            for s in range(steps):
+                u = (s / (steps - 1)) * top_frac
+                ang = u * math.pi * 0.72
+                py = side * beam_half * math.sin(ang) * (1.0 - 0.14 * u * u)
+                pz = 22.0 + height * (1.0 - math.cos(ang)) * 0.72 + (u ** 1.8) * 62.0
+                pts.append([x, py, pz])
+                rads.append(16.5 * (1.0 - 0.30 * u))
+            parts.append(make_tube(pts, rads, sides=8, cap_start=True, cap_end=True, rib_amp=0.06, rib_freq=4.0))
+
+    # 3. Longitudinal hull strakes (planks) along lower/mid port & starboard hulls, leaving dramatic open breaches!
+    for side in (-1.0, 1.0):
+        for band, z_frac, y_scale in ((0, 0.24, 0.72), (1, 0.50, 0.96), (2, 0.76, 0.98)):
+            for seg in range(num_ribs - 1):
+                # Open breach gaps so light shafts & players flow cleanly in/out of the wreck!
+                if side > 0 and seg in (2, 3, 4) and band >= 1:
+                    continue
+                if side < 0 and seg in (6, 7) and band >= 1:
+                    continue
+                if band == 2 and seg in (1, 5, 8):
+                    continue
+                t0 = seg / (num_ribs - 1)
+                t1 = (seg + 1) / (num_ribs - 1)
+                x0, x1 = -580.0 + t0 * 1160.0, -580.0 + t1 * 1160.0
+                w0 = 235.0 * (0.42 + 0.58 * math.sin(min(1.0, t0 * 0.92 + 0.08) * math.pi)) * y_scale
+                w1 = 235.0 * (0.42 + 0.58 * math.sin(min(1.0, t1 * 0.92 + 0.08) * math.pi)) * y_scale
+                z0 = 40.0 + z_frac * 275.0
+                z1 = 40.0 + z_frac * 275.0
+                parts.append(make_box_beam([x0, side * w0, z0], [x1, side * w1, z1], 11.0, 26.0))
+
+    # 4. Partial collapsed upper deck beams (overhead cavern roof with gaps for eerie light rays!)
+    for idx in (0, 1, 5, 6, 9):
+        t = idx / (num_ribs - 1)
+        x = -580.0 + t * 1160.0
+        w = 210.0 * (0.42 + 0.58 * math.sin(min(1.0, t * 0.92 + 0.08) * math.pi))
+        z_top = 310.0 + (22.0 if idx in (0, 1) else 0.0)
+        parts.append(make_box_beam([x, -w, z_top], [x, w, z_top], 18.0, 14.0))
+
+    # 5. Iconic tilted broken bowsprit + snapped mainmast & cross-yard leaning dramatically into the current!
+    parts.append(make_tube([[580.0, 0.0, 180.0], [740.0, 14.0, 265.0], [890.0, 28.0, 340.0]], [20.0, 14.0, 8.0], sides=10))
+    parts.append(make_tube([[60.0, 0.0, 28.0], [95.0, 32.0, 280.0], [148.0, 74.0, 560.0]], [24.0, 19.0, 11.0], sides=12))
+    parts.append(make_tube([[115.0, -185.0, 415.0], [128.0, 55.0, 445.0], [142.0, 260.0, 468.0]], [10.0, 14.0, 9.0], sides=10))
+
+    v, uv, t = combine_parts(parts)
+    write_obj(OUT_DIR / "shipwreck_hull.obj", v, uv, t, "ShipwreckHull")
+
+
+def gen_shipwreck_ribs():
+    """Scattered broken sunken ship ribcage & cargo timber frame for shipwreck graveyard outer zone (#147)."""
+    parts = []
+    parts.append(make_box_beam([-240.0, 0.0, 14.0], [240.0, 0.0, 16.0], 22.0, 16.0))
+    for i in range(5):
+        x = -200.0 + i * 100.0
+        for side in (-1.0, 1.0):
+            h = 190.0 if (i + (1 if side > 0 else 0)) % 2 == 0 else 135.0
+            pts = [
+                [x, side * 12.0, 18.0],
+                [x, side * 95.0, 52.0],
+                [x + side * 8.0, side * 145.0, h * 0.65],
+                [x + side * 16.0, side * 130.0, h],
+            ]
+            parts.append(make_tube(pts, [13.0, 12.0, 10.5, 8.0], sides=8))
+    # Broken cargo beams resting diagonally across the ribs
+    parts.append(make_box_beam([-180.0, -110.0, 95.0], [170.0, -125.0, 115.0], 10.0, 18.0))
+    parts.append(make_box_beam([-120.0, 125.0, 82.0], [190.0, 108.0, 130.0], 10.0, 18.0))
+
+    v, uv, t = combine_parts(parts)
+    write_obj(OUT_DIR / "shipwreck_ribs.obj", v, uv, t, "ShipwreckRibs")
+
+
+def gen_mangrove_root_cluster():
+    """Overarching tropical Rhizophora mangrove prop-root cathedral (#147) with wide swim-through root arches."""
+    rng = np.random.default_rng(147)
+    parts = []
+
+    # Central elevated mangrove trunk emerging near the sunlit surface (Z = 340..620)
+    trunk_pts = [[0.0, 0.0, 320.0], [8.0, -6.0, 420.0], [-10.0, 12.0, 540.0], [14.0, -8.0, 660.0]]
+    parts.append(make_tube(trunk_pts, [48.0, 42.0, 36.0, 32.0], sides=14, rib_amp=0.10, rib_freq=6.0))
+
+    # 10 sweeping primary prop-roots arching wide outward and plunging into the sandy nursery floor (Z = -20)
+    # Creates wide ~140-220cm open arches underneath so juvenile fish & players dart gracefully through!
+    num_roots = 10
+    for i in range(num_roots):
+        ang = i * (2.0 * np.pi / num_roots) + rng.uniform(-0.18, 0.18)
+        start_z = rng.uniform(310.0, 430.0)
+        reach = rng.uniform(210.0, 330.0)
+        mid_bulge = rng.uniform(0.55, 0.78)
+        steps = 12
+        pts = []
+        rads = []
+        for s in range(steps):
+            t = s / (steps - 1)
+            r = reach * (t ** 0.78)
+            swirl = math.sin(t * math.pi * 1.4 + i) * 24.0 * math.sin(t * math.pi)
+            px = math.cos(ang) * r - math.sin(ang) * swirl
+            py = math.sin(ang) * r + math.cos(ang) * swirl
+            # High sweeping arch above seabed -> plunges cleanly vertically into sand!
+            pz = start_z * (1.0 - (t ** 1.45)) + math.sin(t * math.pi) * 65.0 * mid_bulge - 24.0 * t
+            pts.append([px, py, pz])
+            rads.append(16.5 * (1.0 - 0.42 * t))
+        parts.append(make_tube(pts, rads, sides=9, cap_start=True, cap_end=True, rib_amp=0.08, rib_freq=5.0))
+
+        # Secondary branching stilt-root splitting halfway down each main prop-root
+        branch_idx = 5
+        b_start = np.array(pts[branch_idx])
+        b_ang = ang + rng.choice([-1.0, 1.0]) * rng.uniform(0.32, 0.62)
+        b_reach = rng.uniform(95.0, 165.0)
+        b_pts = []
+        b_rads = []
+        for s in range(8):
+            t = s / 7.0
+            br = b_reach * t
+            b_pts.append([
+                b_start[0] + math.cos(b_ang) * br,
+                b_start[1] + math.sin(b_ang) * br,
+                b_start[2] * (1.0 - t ** 1.25) - 22.0 * t,
+            ])
+            b_rads.append(10.5 * (1.0 - 0.45 * t))
+        parts.append(make_tube(b_pts, b_rads, sides=7, cap_start=True, cap_end=True))
+
+    v, uv, t = combine_parts(parts)
+    write_obj(OUT_DIR / "mangrove_root_cluster.obj", v, uv, t, "MangroveRootCluster")
+
+
 def main():
     gen_craggy_boulder()
     gen_limestone_shelf()
@@ -766,7 +947,10 @@ def main():
     gen_anemone_cluster()
     gen_plankton_cluster()
     gen_sunbeam_shaft()
-    print("ALL SUBNAUTICA-2 NANITE REEF MESHES GENERATED!")
+    gen_shipwreck_hull()
+    gen_shipwreck_ribs()
+    gen_mangrove_root_cluster()
+    print("ALL SUBNAUTICA-2 NANITE REEF, SHIPWRECK & MANGROVE MESHES GENERATED!")
 
 
 if __name__ == "__main__":

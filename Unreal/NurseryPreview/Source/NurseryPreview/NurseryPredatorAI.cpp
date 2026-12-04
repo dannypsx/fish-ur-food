@@ -43,7 +43,8 @@ bool ANurseryPreviewMode::AdvancePredatorHunt(FReefFish& Predator, float DeltaSe
     const double DistanceSq = FVector::DistSquared(Position, PlayerPos);
     const bool bWhaleRefuge = Player && Player->IsInWhaleSlipstream();
     const bool bSheltered = bWhaleRefuge || (Player && Player->IsClownfish() && IsPlayerInShelter(PlayerPos));
-    const bool bVisible = Player && !bSheltered && DistanceSq <= FMath::Square(DetectionRange)
+    const double EffectiveDetect = DetectionRange * (Player ? static_cast<double>(GetMutationStealthDetectMult(Player->GetPlayerSpecies())) : 1.0);
+    const bool bVisible = Player && !bSheltered && DistanceSq <= FMath::Square(EffectiveDetect)
         && !BlocksSight(Position, PlayerPos);
     const float Length = Player ? PlayerLength(*Player) : 0.f;
     const bool bDefending = Predator.bDenGuard || Predator.bContesting;
@@ -279,6 +280,140 @@ void ANurseryPreviewMode::AdvanceOpenPredator(FReefFish& Hunter, float DeltaSeco
         Hunter.StrikeTime > 0.f ? Player : nullptr);
 }
 
+void ANurseryPreviewMode::AdvanceApexBoss(FReefFish& Boss, float DeltaSeconds, ANurserySwimmer* Player)
+{
+    // #146 Named Apex Boss AI: Enrage Phase (<50% HP) + Unique Biome Signature Patterns (Never flees Stage 4!).
+    AStaticMeshActor* Actor = Boss.Actor.Get();
+    if (!Actor)
+        return;
+
+    const FSpeciesProfile& Profile = NurseryRules::GetProfile(Boss.Species);
+    const FVector Position = Actor->GetActorLocation();
+    const double Time = GetWorld()->GetTimeSeconds();
+
+    // Check Enrage Phase (<50% HP) -> ignite custom GPU BossEnraged scars/veins + roar cue!
+    const bool bShouldEnrage = Boss.Health <= FMath::Max(1, Boss.MaxHealth / 2);
+    if (bShouldEnrage && !Boss.bBossEnraged)
+    {
+        Boss.bBossEnraged = true;
+        Actor->GetStaticMeshComponent()->SetScalarParameterValueOnMaterials(TEXT("BossEnraged"), 1.0f);
+        NurseryAudio::PlayRivalCue(GetWorld());
+        if (Player && FVector::DistSquared(Position, Player->GetActorLocation()) < FMath::Square(2400.0))
+            Player->TriggerImpactShake(0.95f);
+    }
+
+    Boss.AttackCooldown = FMath::Max(0.f, Boss.AttackCooldown - DeltaSeconds);
+    Boss.PursuitMemory = FMath::Max(0.f, Boss.PursuitMemory - DeltaSeconds);
+
+    const bool bOldScar = Boss.BossId == EApexBossId::OldScar;
+    const bool bPhantom = Boss.BossId == EApexBossId::Phantom;
+    const bool bIronjaw = Boss.BossId == EApexBossId::Ironjaw;
+    const float RageSpeed = Boss.bBossEnraged ? 1.22f : 1.0f;
+    const float NightAggro = IsNightDiveActive() ? 1.10f : 1.0f;
+    const float DiffSpeed = GetDifficultySpeedMult() * GetSurvivalDangerMult() * RageSpeed * NightAggro;
+
+    const double PatrolR = bOldScar ? 860.0 : (bIronjaw ? 740.0 : (bPhantom ? 620.0 : 520.0));
+    const double OrbitRate = bIronjaw ? 0.34 : (bOldScar ? 0.22 : 0.28);
+    FVector Target = Boss.Home + FVector(
+        PatrolR * FMath::Cos(Time * OrbitRate + Boss.Phase),
+        PatrolR * 0.78 * FMath::Sin(Time * OrbitRate + Boss.Phase),
+        55.0 * FMath::Sin(Time * 0.55 + Boss.Phase));
+    float Speed = Profile.SwimSpeedCm * 1.15f * RageSpeed;
+
+    const FVector PlayerPos = Player ? Player->GetActorLocation() : Position;
+    const double DistSq = FVector::DistSquared(Position, PlayerPos);
+    const bool bSheltered = (Player && Player->IsInWhaleSlipstream())
+        || (Player && Player->IsClownfish() && IsPlayerInShelter(PlayerPos))
+        || (Player && Player->HasReefDartEvasion());
+    const double DetectRange = (bOldScar ? 1280.0 : (bIronjaw ? 1180.0 : 1040.0))
+        * (Player ? static_cast<double>(GetMutationStealthDetectMult(Player->GetPlayerSpecies())) : 1.0);
+    const bool bVisible = Player && !bSheltered && DistSq <= FMath::Square(DetectRange)
+        && !BlocksSight(Position, PlayerPos);
+
+    bPlayerThreatened |= bVisible;
+
+    if (Boss.StrikeTime > 0.f)
+    {
+        const FVector ToPlayer = (PlayerPos - Position).GetSafeNormal();
+        Boss.StrikeTime = FMath::Max(0.f, Boss.StrikeTime - DeltaSeconds);
+        Target = Position + Boss.StrikeDirection * 950.0;
+        const float LungeMult = bIronjaw ? 1.82f : (bPhantom ? 1.88f : 1.72f);
+        Speed = Profile.ChaseSpeedCm * LungeMult * RageSpeed;
+
+        const double BossContactRange = bOldScar ? 175.0 : 152.0;
+        if (bVisible && DistSq <= FMath::Square(BossContactRange)
+            && FVector::DotProduct(Boss.StrikeDirection, ToPlayer) >= 0.52)
+        {
+            Boss.StrikeTime = 0.f;
+            SpawnBloodPlume(PlayerPos);
+            const float BossDmg = Profile.DamageToPlayer * (Boss.bBossEnraged ? 1.32f : 1.18f);
+            Player->ApplyPredatorDamage(BossDmg);
+        }
+
+        // Signature Boss Multi-Dash Chain (Old Scar Double-Charge / Phantom Triple-Coil / Ironjaw Torpedo Pass!)
+        if (Boss.StrikeTime <= 0.f && Boss.BossComboLeft > 0 && bVisible)
+        {
+            --Boss.BossComboLeft;
+            Boss.StrikeWindup = Boss.bBossEnraged ? 0.24f : 0.34f;
+            Boss.StrikeDirection = (PlayerPos - Position).GetSafeNormal();
+            NurseryAudio::PlayRivalCue(GetWorld());
+        }
+    }
+    else if (bVisible)
+    {
+        Boss.LastSeenPlayerPosition = PlayerPos;
+        Boss.PursuitMemory = 1.6f;
+        Target = PlayerPos;
+        Speed = Profile.ChaseSpeedCm * 0.90f * DiffSpeed;
+
+        const double TriggerRange = bIronjaw ? 420.0 : (bOldScar ? 360.0 : 320.0);
+        if (Boss.StrikeWindup > 0.f)
+        {
+            Boss.StrikeWindup = FMath::Max(0.f, Boss.StrikeWindup - DeltaSeconds);
+            Boss.StrikeDirection = (PlayerPos - Position).GetSafeNormal();
+            Speed = bPhantom ? 55.f : (Profile.SwimSpeedCm * 0.85f);
+            if (Boss.StrikeWindup <= 0.f)
+            {
+                Boss.StrikeTime = bIronjaw ? 0.42f : 0.36f;
+                const float BaseCd = Boss.bBossEnraged ? 1.45f : 2.10f;
+                Boss.AttackCooldown = BaseCd;
+            }
+        }
+        else if (Boss.AttackCooldown <= 0.f && DistSq <= FMath::Square(TriggerRange))
+        {
+            Boss.StrikeWindup = Boss.bBossEnraged ? 0.32f : 0.46f;
+            Boss.StrikeDirection = (PlayerPos - Position).GetSafeNormal();
+            // Arm multi-hit signature combo on initial lock!
+            Boss.BossComboLeft = bOldScar ? (Boss.bBossEnraged ? 2 : 1)
+                : (bPhantom ? (Boss.bBossEnraged ? 2 : 1) : (Boss.bBossEnraged ? 1 : 0));
+            NurseryAudio::PlayRivalCue(GetWorld());
+        }
+        else if (Boss.AttackCooldown > 0.f && DistSq < FMath::Square(420.0))
+        {
+            const FVector Radial = (Position - PlayerPos).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+            const FVector Tangent = FVector::CrossProduct(FVector::UpVector, Radial).GetSafeNormal();
+            Target = PlayerPos + (Radial * 460.0 + Tangent * 420.0);
+            Speed = Profile.SwimSpeedCm * 1.25f * RageSpeed;
+        }
+    }
+    else if (Boss.PursuitMemory > 0.f && FVector::DistSquared(Position, Boss.LastSeenPlayerPosition) > FMath::Square(90.0))
+    {
+        Target = Boss.LastSeenPlayerPosition;
+        Speed = Profile.ChaseSpeedCm * 0.78f * RageSpeed;
+    }
+
+    UStaticMeshComponent* MeshComp = Actor->GetStaticMeshComponent();
+    MeshComp->SetScalarParameterValueOnMaterials(TEXT("JawOpen"),
+        Boss.StrikeTime > 0.f ? 1.f : (Boss.StrikeWindup > 0.f ? 0.65f : 0.f));
+    if (bPhantom)
+        MeshComp->SetScalarParameterValueOnMaterials(TEXT("SwimAmp"), Boss.StrikeTime > 0.f ? 1.55f : 0.95f);
+
+    const float TurnRate = bOldScar ? 2.55f : (bIronjaw ? 4.2f : 3.8f);
+    MoveReefFish(Boss, (Target - Position).GetSafeNormal(), FMath::Max(Speed, bPhantom ? 45.f : 190.f),
+        DeltaSeconds, TurnRate, bOldScar ? 44.f : 28.f, bOldScar ? 135.0 : 95.0, -110.0, 4.0f,
+        Boss.StrikeTime > 0.f ? Player : nullptr);
+}
+
 bool ANurseryPreviewMode::RunPredatorSmokeTest(ANurserySwimmer* Player)
 {
     FReefFish& Rival = ReefFish[ScavengerIndex];
@@ -345,7 +480,8 @@ void ANurseryPreviewMode::AdvanceMoray(FReefFish& Eel, float DeltaSeconds, ANurs
     const FSpeciesProfile& Profile = NurseryRules::GetProfile(Eel.Species);
     const FVector Position = Actor->GetActorLocation();
     const FVector PlayerPos = Player ? Player->GetActorLocation() : Position;
-    const bool bInTerritory = Player && FVector::DistSquared(Eel.Home, PlayerPos) <= FMath::Square(AmbushRange);
+    const double EffAmbush = AmbushRange * (Player ? static_cast<double>(GetMutationStealthDetectMult(Player->GetPlayerSpecies())) : 1.0);
+    const bool bInTerritory = Player && FVector::DistSquared(Eel.Home, PlayerPos) <= FMath::Square(EffAmbush);
     const bool bApex = bInTerritory && Player->GetStage() >= 4;
     const bool bCanAmbush = bInTerritory && !bApex && PlayerLength(*Player) < Profile.BodyLengthCm
         && !Player->HasReefDartEvasion() && !(Player->IsClownfish() && IsPlayerInShelter(PlayerPos))

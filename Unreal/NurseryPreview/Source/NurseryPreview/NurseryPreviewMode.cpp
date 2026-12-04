@@ -121,6 +121,17 @@ namespace
     constexpr TCHAR AnemoneMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryAnemone.M_NurseryAnemone");
     constexpr TCHAR BoidsMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryBoidsSchool.M_NurseryBoidsSchool");
     constexpr TCHAR EnvMpcPath[] = TEXT("/Game/Imported/Materials/MPC_NurseryEnvironment.MPC_NurseryEnvironment");
+    // Phase C (#146-#147) Shipwreck, Mangrove & Named Apex Boss Assets
+    constexpr TCHAR ShipwreckHullPath[] = TEXT("/Game/Imported/Reef/shipwreck_hull.shipwreck_hull");
+    constexpr TCHAR ShipwreckRibsPath[] = TEXT("/Game/Imported/Reef/shipwreck_ribs.shipwreck_ribs");
+    constexpr TCHAR MangroveRootPath[] = TEXT("/Game/Imported/Reef/mangrove_root_cluster.mangrove_root_cluster");
+    constexpr TCHAR ShipwreckHullMatPath[] = TEXT("/Game/Imported/Materials/M_NurseryShipwreckHull.M_NurseryShipwreckHull");
+    constexpr TCHAR ShipwreckLanternMatPath[] = TEXT("/Game/Imported/Materials/M_NurseryShipwreckLantern.M_NurseryShipwreckLantern");
+    constexpr TCHAR MangroveBarkMatPath[] = TEXT("/Game/Imported/Materials/M_NurseryMangroveBark.M_NurseryMangroveBark");
+    constexpr TCHAR BossOldScarMatPath[] = TEXT("/Game/Imported/Materials/M_BossOldScar.M_BossOldScar");
+    constexpr TCHAR BossPhantomMatPath[] = TEXT("/Game/Imported/Materials/M_BossPhantom.M_BossPhantom");
+    constexpr TCHAR BossIronjawMatPath[] = TEXT("/Game/Imported/Materials/M_BossIronjaw.M_BossIronjaw");
+    constexpr TCHAR BossMangroveKingMatPath[] = TEXT("/Game/Imported/Materials/M_BossMangroveKing.M_BossMangroveKing");
 
     static const FVector2D ReefFormationSites[] = {
         {-1200,-700},{-900,700},{-300,-800},{0,800},{800,-1300},{900,1200},
@@ -190,9 +201,12 @@ namespace
         Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
         AStaticMeshActor* Actor = World->SpawnActor<AStaticMeshActor>(Location, Rotation, Spawn);
         UStaticMeshComponent* Component = Actor->GetStaticMeshComponent();
-        Component->SetMobility(bSolid ? EComponentMobility::Static : EComponentMobility::Movable);
+        // Set Movable first so SetStaticMesh & SetActorScale3D NEVER get rejected by UE5 after BeginPlay (runtime biome swaps!).
+        Component->SetMobility(EComponentMobility::Movable);
         Component->SetStaticMesh(Mesh);
         Actor->SetActorScale3D(Scale);
+        if (bSolid && !World->HasBegunPlay())
+            Component->SetMobility(EComponentMobility::Static);
         Component->SetCollisionProfileName(bSolid ? TEXT("BlockAll") : TEXT("NoCollision"));
         if (bSolid)
         {
@@ -343,6 +357,18 @@ ANurserySwimmer::ANurserySwimmer()
     ShowcaseLight->SetCastShadows(false);
     ShowcaseLight->SetVolumetricScatteringIntensity(0.f);
     ShowcaseLight->SetVisibility(false);
+
+    BioDiveLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("BioDiveLight"));
+    BioDiveLight->SetupAttachment(Body);
+    BioDiveLight->SetMobility(EComponentMobility::Movable);
+    BioDiveLight->SetRelativeLocation(FVector(55.0, 0.0, 18.0));
+    BioDiveLight->SetIntensityUnits(ELightUnits::Lumens);
+    BioDiveLight->SetLightColor(FLinearColor(0.35f, 0.94f, 0.92f));
+    BioDiveLight->SetIntensity(2400.f);
+    BioDiveLight->SetAttenuationRadius(1150.f);
+    BioDiveLight->SetCastShadows(false);
+    BioDiveLight->SetVolumetricScatteringIntensity(0.85f);
+    BioDiveLight->SetVisibility(false);
 }
 
 void ANurserySwimmer::BeginPlay()
@@ -434,6 +460,7 @@ void ANurserySwimmer::ApplySpeciesAppearance()
     }
     SkeletalFish->SetVisibility(bUsingSkeletalMesh);
     Fish->SetVisibility(!bUsingSkeletalMesh);
+    ApplyMutationVisuals();
 }
 
 void ANurserySwimmer::ApplyGrowthScale()
@@ -629,9 +656,8 @@ bool ANurserySwimmer::TryInputCycleMap()
     ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
     if (!Mode || Mode->GetSessionState() != ENurserySessionState::Title)
         return false;
-    const ENurseryMap Next = Mode->GetActiveMap() == ENurseryMap::AndamanLagoon
-        ? ENurseryMap::AbyssalDropOff : ENurseryMap::AndamanLagoon;
-    Mode->SetActiveMap(this, Next);
+    const uint8 NextIdx = (static_cast<uint8>(Mode->GetActiveMap()) + 1) % 4;
+    Mode->SetActiveMap(this, static_cast<ENurseryMap>(NextIdx));
     return true;
 }
 
@@ -769,7 +795,7 @@ void ANurserySwimmer::ApplyPredatorDamage(float Amount)
 {
     ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
     const float ScaledDmg = Mode
-        ? (Amount * Mode->GetDifficultyDamageMult() * Mode->GetSurvivalDangerMult())
+        ? (Amount * Mode->GetDifficultyDamageMult() * Mode->GetSurvivalDangerMult() * Mode->GetMutationDamageTakenMult(Species))
         : Amount;
     Health = FMath::Max(0.f, Health - ScaledDmg);
     OuchTime = 0.48f;
@@ -1621,22 +1647,203 @@ bool ANurseryPreviewMode::PurchaseEvolution(EPlayerSpecies Species, EEvolutionSt
 
 float ANurseryPreviewMode::GetEvolutionVitalityMult(EPlayerSpecies Species) const
 {
-    return NurseryRules::VitalityMultForTier(GetEvolutionLevel(Species, EEvolutionStat::Vitality));
+    const float Base = NurseryRules::VitalityMultForTier(GetEvolutionLevel(Species, EEvolutionStat::Vitality));
+    return GetEquippedMutation(Species) == EEvolutionMutation::ArmoredBone ? (Base * 1.15f) : Base;
 }
 
 float ANurseryPreviewMode::GetEvolutionJawMult(EPlayerSpecies Species) const
 {
-    return NurseryRules::JawMultForTier(GetEvolutionLevel(Species, EEvolutionStat::Jaw));
+    const float Base = NurseryRules::JawMultForTier(GetEvolutionLevel(Species, EEvolutionStat::Jaw));
+    return GetEquippedMutation(Species) == EEvolutionMutation::BioLuminous ? (Base * 1.12f) : Base;
 }
 
 float ANurseryPreviewMode::GetEvolutionFinsMult(EPlayerSpecies Species) const
 {
-    return NurseryRules::FinsMultForTier(GetEvolutionLevel(Species, EEvolutionStat::Fins));
+    const float Base = NurseryRules::FinsMultForTier(GetEvolutionLevel(Species, EEvolutionStat::Fins));
+    return GetEquippedMutation(Species) == EEvolutionMutation::AbyssShadow ? (Base * 1.14f) : Base;
 }
 
 float ANurseryPreviewMode::GetEvolutionGillsMult(EPlayerSpecies Species) const
 {
     return NurseryRules::GillsMultForTier(GetEvolutionLevel(Species, EEvolutionStat::Gills));
+}
+
+// ============================================================================
+// AAA Phase C Content & Depth (#146 Apex Bounties, #147 4 Biomes, #148 Mutations)
+// ============================================================================
+
+bool ANurseryPreviewMode::IsMutationUnlocked(EPlayerSpecies Species, EEvolutionMutation Mut) const
+{
+    if (Mut == EEvolutionMutation::None)
+        return true;
+    const int32 S = FMath::Clamp(static_cast<int32>(Species), 0, 2);
+    const uint8 Bit = static_cast<uint8>(1u << static_cast<uint8>(Mut));
+    return (UnlockedMutationsMask[S] & Bit) != 0;
+}
+
+EEvolutionMutation ANurseryPreviewMode::GetEquippedMutation(EPlayerSpecies Species) const
+{
+    const int32 S = FMath::Clamp(static_cast<int32>(Species), 0, 2);
+    const uint8 Val = FMath::Clamp<uint8>(EquippedMutations[S], 0, 3);
+    return static_cast<EEvolutionMutation>(Val);
+}
+
+int32 ANurseryPreviewMode::GetMutationCost(EEvolutionMutation Mut) const
+{
+    const int32 Base = NurseryRules::BaseMutationCost(Mut);
+    // Slaying any Named Apex Boss unlocks a permanent -25% Apex Hunter discount on Mutation Sets!
+    return GetDefeatedBossCount() > 0 ? FMath::RoundToInt(Base * 0.75f) : Base;
+}
+
+bool ANurseryPreviewMode::CanPurchaseMutation(EPlayerSpecies Species, EEvolutionMutation Mut) const
+{
+    if (Mut == EEvolutionMutation::None || IsMutationUnlocked(Species, Mut))
+        return false;
+    const int32 Cost = GetMutationCost(Mut);
+    return Cost > 0 && Pearls >= Cost;
+}
+
+bool ANurseryPreviewMode::PurchaseOrEquipMutation(EPlayerSpecies Species, EEvolutionMutation Mut, ANurserySwimmer* Player)
+{
+    const int32 S = FMath::Clamp(static_cast<int32>(Species), 0, 2);
+    if (Mut == EEvolutionMutation::None)
+    {
+        UnequipMutation(Species, Player);
+        return true;
+    }
+
+    if (!IsMutationUnlocked(Species, Mut))
+    {
+        const int32 Cost = GetMutationCost(Mut);
+        if (Cost <= 0 || Pearls < Cost)
+            return false;
+        Pearls -= Cost;
+        UnlockedMutationsMask[S] |= static_cast<uint8>(1u << static_cast<uint8>(Mut));
+        NurseryAudio::PlayUpgradeEvolve(GetWorld());
+    }
+    else
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+    }
+
+    EquippedMutations[S] = static_cast<uint8>(Mut);
+    SaveProgress();
+    if (Player && Player->GetPlayerSpecies() == Species)
+    {
+        Player->RefreshEvolutionStats();
+        if (SessionState == ENurserySessionState::Title)
+            Player->TriggerSpeciesShowcaseFlare();
+    }
+    return true;
+}
+
+void ANurseryPreviewMode::UnequipMutation(EPlayerSpecies Species, ANurserySwimmer* Player)
+{
+    const int32 S = FMath::Clamp(static_cast<int32>(Species), 0, 2);
+    EquippedMutations[S] = 0;
+    SaveProgress();
+    if (Player && Player->GetPlayerSpecies() == Species)
+    {
+        Player->RefreshEvolutionStats();
+    }
+}
+
+float ANurseryPreviewMode::GetMutationDamageTakenMult(EPlayerSpecies Species) const
+{
+    return GetEquippedMutation(Species) == EEvolutionMutation::ArmoredBone ? 0.72f : 1.0f;
+}
+
+float ANurseryPreviewMode::GetMutationCooldownMult(EPlayerSpecies Species) const
+{
+    return GetEquippedMutation(Species) == EEvolutionMutation::BioLuminous ? 0.75f : 1.0f;
+}
+
+float ANurseryPreviewMode::GetMutationStealthDetectMult(EPlayerSpecies Species) const
+{
+    return GetEquippedMutation(Species) == EEvolutionMutation::AbyssShadow ? 0.75f : 1.0f;
+}
+
+bool ANurseryPreviewMode::IsBossDefeatedEver(EApexBossId Id) const
+{
+    const uint8 Bit = NurseryRules::BossBitMask(Id);
+    return Bit != 0 && (DefeatedBossesMask & Bit) != 0;
+}
+
+int32 ANurseryPreviewMode::GetDefeatedBossCount() const
+{
+    int32 Count = 0;
+    for (uint8 i = 1; i <= 4; ++i)
+        if (IsBossDefeatedEver(static_cast<EApexBossId>(i)))
+            ++Count;
+    return Count;
+}
+
+bool ANurseryPreviewMode::IsActiveBossAlive() const
+{
+    return ReefFish.IsValidIndex(ActiveBossIndex)
+        && !ReefFish[ActiveBossIndex].bDead
+        && !ReefFish[ActiveBossIndex].bRemoved
+        && ReefFish[ActiveBossIndex].Actor.IsValid();
+}
+
+FVector ANurseryPreviewMode::GetActiveBossLocation() const
+{
+    return IsActiveBossAlive() ? ReefFish[ActiveBossIndex].Actor->GetActorLocation() : FVector::ZeroVector;
+}
+
+bool ANurseryPreviewMode::HasActiveBossNearby(const ANurserySwimmer* Player, FString& OutName, FString& OutTitle,
+    int32& OutHP, int32& OutMaxHP, bool& OutEnraged, EApexBossId& OutBossId) const
+{
+    if (!Player || !IsActiveBossAlive())
+        return false;
+    const FReefFish& Boss = ReefFish[ActiveBossIndex];
+    const double DistSq = FVector::DistSquared(Player->GetActorLocation(), Boss.Actor->GetActorLocation());
+    const bool bEngaged = Boss.Health < Boss.MaxHealth;
+    if (!bEngaged && DistSq > FMath::Square(2400.0))
+        return false;
+    const bool bThai = IsThai();
+    OutName = GetBossName(Boss.BossId, bThai);
+    OutTitle = GetBossTitle(Boss.BossId, bThai);
+    OutHP = FMath::Max(0, Boss.Health);
+    OutMaxHP = FMath::Max(1, Boss.MaxHealth);
+    OutEnraged = Boss.bBossEnraged;
+    OutBossId = Boss.BossId;
+    return true;
+}
+
+FString ANurseryPreviewMode::GetBossName(EApexBossId Id, bool bThai)
+{
+    switch (Id)
+    {
+    case EApexBossId::OldScar:      return bThai ? TEXT("ไอ้แผลเป็น (OLD SCAR)") : TEXT("OLD SCAR");
+    case EApexBossId::Phantom:      return bThai ? TEXT("อสุรกายเงามรณะ (PHANTOM)") : TEXT("PHANTOM");
+    case EApexBossId::Ironjaw:      return bThai ? TEXT("จอมเขี้ยวเหล็ก (IRONJAW)") : TEXT("IRONJAW");
+    case EApexBossId::MangroveKing: return bThai ? TEXT("ราชันย์ป่าชายเลน (MANGROVE KING)") : TEXT("MANGROVE KING");
+    default:                        return TEXT("APEX BOUNTY");
+    }
+}
+
+FString ANurseryPreviewMode::GetBossTitle(EApexBossId Id, bool bThai)
+{
+    switch (Id)
+    {
+    case EApexBossId::OldScar:      return bThai ? TEXT("ฉลามครีบดำแผลเป็น") : TEXT("Elder Scarred Blacktip");
+    case EApexBossId::Phantom:      return bThai ? TEXT("มอเรย์เรืองแสงหุบเหว") : TEXT("Spectral Abyssal Moray");
+    case EApexBossId::Ironjaw:      return bThai ? TEXT("บาราคูดาเกราะเหล็ก") : TEXT("Dreadnought Barracuda");
+    case EApexBossId::MangroveKing: return bThai ? TEXT("กะรังยักษ์โบราณ") : TEXT("Ancient Goliath Grouper");
+    default:                        return TEXT("");
+    }
+}
+
+FString ANurseryPreviewMode::GetMapDisplayName(ENurseryMap Map, bool bThai)
+{
+    switch (Map)
+    {
+    case ENurseryMap::AbyssalDropOff:  return bThai ? TEXT("ร่องน้ำลึกอันดามัน") : TEXT("Abyssal Drop-Off");
+    case ENurseryMap::SunkenShipwreck: return bThai ? TEXT("ซากเรืออับปาง") : TEXT("Sunken Shipwreck");
+    case ENurseryMap::MangroveNursery: return bThai ? TEXT("ป่าชายเลนอนุบาล") : TEXT("Mangrove Nursery");
+    default:                           return bThai ? TEXT("อ่าวปะการังอันดามัน") : TEXT("Andaman Lagoon");
+    }
 }
 
 void ANurseryPreviewMode::GenerateDiveContracts(EPlayerSpecies Species, ENurseryDiveMode Mode)
@@ -1663,6 +1870,7 @@ void ANurseryPreviewMode::GenerateDiveContracts(EPlayerSpecies Species, ENursery
         Pool.Add({ EContractKind::TriggerFrenzy, 0, 1, 50, false, false });
         Pool.Add({ EContractKind::DiscoverSpecies, 0, 1, 40, false, false });
         Pool.Add({ EContractKind::HuntPredator, 0, 1, 60, false, false });
+        Pool.Add({ EContractKind::SlayApexBoss, 0, 1, 120, false, false });
     }
 
     // If all 7 species are already discovered, drop DiscoverSpecies so every contract stays achievable!
@@ -1725,6 +1933,8 @@ FString ANurseryPreviewMode::GetContractDescription(const FDiveContract& C, bool
         return bThai ? TEXT("โค่นนักล่าแนวปะการัง 1 ตัว") : TEXT("Defeat a Reef Predator");
     case EContractKind::ForagePlankton:
         return bThai ? FString::Printf(TEXT("เก็บแพลงก์ตอน %d ชิ้น"), C.Target) : FString::Printf(TEXT("Forage %d Plankton"), C.Target);
+    case EContractKind::SlayApexBoss:
+        return bThai ? TEXT("สังหารบอสค่าหัว Apex Bounty ประจำโซน") : TEXT("Slay the Biome Apex Bounty Boss");
     default:
         return TEXT("");
     }
@@ -1760,6 +1970,7 @@ void ANurseryPreviewMode::BankAndBuildDiveReport(ANurserySwimmer* Player, bool b
     Report.FrenzyCount = Frenzies;
     Report.NewDiscoveries = DiveNewDiscoveries;
     Report.ContractsCompleted = DoneContracts;
+    Report.BossesSlain = DiveBossesSlain;
 
     Report.HuntPearls = KillsTotal * 5;
     Report.GrowthPearls = FMath::Max(0, MaxStage - 1) * 15 + (bVictory ? 40 : 0);
@@ -1767,8 +1978,9 @@ void ANurseryPreviewMode::BankAndBuildDiveReport(ANurserySwimmer* Player, bool b
     Report.ContractPearls = DiveContractPearls;
     Report.DiscoveryPearls = DiveDiscoveryPearls;
     Report.TutorialPearls = DiveTutorialPearls;
+    Report.BountyPearls = DiveBountyPearls;
     const int32 SubTotal = Report.HuntPearls + Report.GrowthPearls + Report.ComboPearls
-        + Report.ContractPearls + Report.DiscoveryPearls + Report.TutorialPearls;
+        + Report.ContractPearls + Report.DiscoveryPearls + Report.TutorialPearls + Report.BountyPearls;
     // #145 Bioluminescent Night Dive Bonus (+25% Pearls for hunting under nocturnal danger!)
     Report.NightBonusPearls = (DiveNightSeconds >= 10.f || TimeOfDayPreset == ETimeOfDayPreset::BiolumNight)
         ? FMath::RoundToInt(SubTotal * 0.25f)
@@ -2491,16 +2703,21 @@ void ANurseryPreviewMode::UpdateUnderwaterAtmosphere(const ANurserySwimmer* Play
 
     const float Z = static_cast<float>(Player->GetActorLocation().Z);
     const bool bAbyssMap = ActiveMap == ENurseryMap::AbyssalDropOff;
+    const bool bWreckMap = ActiveMap == ENurseryMap::SunkenShipwreck;
+    const bool bMangroveMap = ActiveMap == ENurseryMap::MangroveNursery;
     const float Twilight = FMath::SmoothStep(0.f, 1.f, FMath::GetRangePct(-180.f, -680.f, Z));
     const float Abyss = FMath::SmoothStep(0.f, 1.f, FMath::GetRangePct(-680.f, -1250.f, Z));
-    const float Depth = bAbyssMap ? FMath::Clamp(0.55f + (Twilight + Abyss) * 0.25f, 0.f, 1.f) : (Twilight + Abyss) * .5f;
+    const float Depth = bAbyssMap
+        ? FMath::Clamp(0.55f + (Twilight + Abyss) * 0.25f, 0.f, 1.f)
+        : (bWreckMap ? FMath::Clamp(0.45f + (Twilight + Abyss) * 0.25f, 0.f, 1.f)
+            : (bMangroveMap ? FMath::Clamp((Twilight + Abyss) * 0.30f, 0.f, 0.6f) : (Twilight + Abyss) * .5f));
 
     const float NightF = GetNightFactor();
     const float DuskF = GetDuskFactor();
     const float SunEl = FMath::Clamp(1.0f - NightF * 0.85f - DuskF * 0.55f, 0.1f, 1.0f);
     const float QualCaust = GraphicsQuality <= 0 ? 0.55f : (GraphicsQuality == 1 ? 0.85f : 1.12f);
 
-    // #143 / #145 Drive Global MPC_NurseryEnvironment for Water, God Rays, Seabed Caustics, Corals, Anemones, Kelp, Snow & Boids!
+    // #143 / #145 / #147 Drive Global MPC_NurseryEnvironment for Water, God Rays, Seabed Caustics, Corals, Anemones, Kelp, Snow & Boids!
     if (!EnvMpc)
         EnvMpc = LoadObject<UMaterialParameterCollection>(nullptr, EnvMpcPath);
     if (EnvMpc && GetWorld())
@@ -2508,29 +2725,38 @@ void ANurseryPreviewMode::UpdateUnderwaterAtmosphere(const ANurserySwimmer* Play
         UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("NightFactor"), NightF);
         UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("SunElevation"), SunEl);
         UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("CausticBoost"), QualCaust);
-        const float Biolum = FMath::Lerp(0.16f + 0.35f * Depth, 2.45f, NightF) + 0.45f * DuskF;
+        const float WreckBio = bWreckMap ? 0.85f : 0.f;
+        const float Biolum = FMath::Lerp(0.16f + 0.35f * Depth + WreckBio, 2.45f, NightF) + 0.45f * DuskF;
         UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("BiolumBoost"), Biolum);
     }
 
     if (UExponentialHeightFogComponent* Fog = FogComp.Get())
     {
-        // Luminous Subnautica-2 volumetric scatter veil: Sunlit turquoise -> Golden Coral Dusk -> Deep Midnight Bioluminescent Sapphire!
-        const FLinearColor Shallows = bAbyssMap ? FLinearColor(.010f, .062f, .145f) : FLinearColor(.032f, .215f, .275f);
-        const FLinearColor Sapphire = bAbyssMap ? FLinearColor(.005f, .026f, .095f) : FLinearColor(.012f, .092f, .165f);
+        // Distinct AAA Biome Water Palettes: Andaman Turquoise / Abyssal Sapphire / Shipwreck Moody Teal / Mangrove Sunlit Jade!
+        const FLinearColor Shallows = bAbyssMap ? FLinearColor(.010f, .062f, .145f)
+            : (bWreckMap ? FLinearColor(.006f, .052f, .068f)
+            : (bMangroveMap ? FLinearColor(.042f, .245f, .185f) : FLinearColor(.032f, .215f, .275f)));
+        const FLinearColor Sapphire = bAbyssMap ? FLinearColor(.005f, .026f, .095f)
+            : (bWreckMap ? FLinearColor(.004f, .030f, .048f)
+            : (bMangroveMap ? FLinearColor(.018f, .125f, .098f) : FLinearColor(.012f, .092f, .165f)));
         const FLinearColor Navy(.003f, .012f, .048f);
         const FLinearColor DayFog = FMath::Lerp(FMath::Lerp(Shallows, Sapphire, Twilight), Navy, Abyss);
         const FLinearColor DuskFog(.052f, .078f, .125f);
         const FLinearColor NightFog(.002f, .014f, .042f);
         Fog->SetFogInscatteringColor(FMath::Lerp(FMath::Lerp(DayFog, DuskFog, DuskF * 0.65f), NightFog, NightF));
 
-        const float BaseDens = FMath::Lerp(bAbyssMap ? .042f : .034f, .064f, Depth);
+        const float MapBaseDens = bWreckMap ? .054f : (bAbyssMap ? .042f : (bMangroveMap ? .038f : .034f));
+        const float BaseDens = FMath::Lerp(MapBaseDens, .066f, Depth);
         Fog->SetFogDensity(FMath::Lerp(BaseDens, BaseDens * 1.18f, NightF));
-        Fog->SetStartDistance(FMath::Lerp(bAbyssMap ? 190.f : 260.f, 155.f, NightF));
-        Fog->SetVolumetricFogExtinctionScale(FMath::Lerp(bAbyssMap ? 1.35f : 1.15f, 1.65f, FMath::Max(Depth, NightF)));
+        const float MapStartDist = bWreckMap ? 135.f : (bAbyssMap ? 190.f : (bMangroveMap ? 225.f : 260.f));
+        Fog->SetStartDistance(FMath::Lerp(MapStartDist, 145.f, NightF));
+        Fog->SetVolumetricFogExtinctionScale(FMath::Lerp(bWreckMap ? 1.55f : (bAbyssMap ? 1.35f : 1.15f), 1.72f, FMath::Max(Depth, NightF)));
 
         const FLinearColor DayAlbedo = bAbyssMap
             ? FMath::Lerp(FLinearColor(.12f, .44f, .78f), FLinearColor(.04f, .14f, .38f), Depth)
-            : FMath::Lerp(FLinearColor(.26f, .70f, .78f), FLinearColor(.08f, .26f, .46f), Depth);
+            : (bWreckMap ? FMath::Lerp(FLinearColor(.08f, .34f, .38f), FLinearColor(.03f, .12f, .18f), Depth)
+            : (bMangroveMap ? FMath::Lerp(FLinearColor(.34f, .74f, .48f), FLinearColor(.12f, .38f, .24f), Depth)
+                : FMath::Lerp(FLinearColor(.26f, .70f, .78f), FLinearColor(.08f, .26f, .46f), Depth)));
         const FLinearColor DuskAlbedo(.62f, .42f, .34f);
         const FLinearColor NightAlbedo(.04f, .18f, .38f);
         Fog->SetVolumetricFogAlbedo(FMath::Lerp(FMath::Lerp(DayAlbedo, DuskAlbedo, DuskF * 0.55f), NightAlbedo, NightF).ToFColor(true));
@@ -2538,18 +2764,21 @@ void ANurseryPreviewMode::UpdateUnderwaterAtmosphere(const ANurserySwimmer* Play
 
     if (UDirectionalLightComponent* Sun = SunLightComp.Get())
     {
-        const float DayInt = FMath::Lerp(bAbyssMap ? 7.6f : 12.2f, 3.6f, Depth);
+        const float MapDayInt = bWreckMap ? 5.2f : (bAbyssMap ? 7.6f : (bMangroveMap ? 12.8f : 12.2f));
+        const float DayInt = FMath::Lerp(MapDayInt, 3.4f, Depth);
         const float DuskInt = DayInt * 0.72f;
         const float MoonInt = FMath::Lerp(2.4f, 1.1f, Depth);
         Sun->SetIntensity(FMath::Lerp(FMath::Lerp(DayInt, DuskInt, DuskF), MoonInt, NightF));
 
         const FLinearColor DayCol = bAbyssMap
             ? FMath::Lerp(FLinearColor(.48f, .82f, 1.f), FLinearColor(.24f, .48f, .96f), Depth)
-            : FMath::Lerp(FLinearColor(1.f, .95f, .84f), FLinearColor(.36f, .64f, .96f), Depth);
+            : (bWreckMap ? FLinearColor(.42f, .78f, .76f)
+            : (bMangroveMap ? FLinearColor(1.0f, .96f, .72f)
+                : FMath::Lerp(FLinearColor(1.f, .95f, .84f), FLinearColor(.36f, .64f, .96f), Depth)));
         const FLinearColor DuskCol(1.0f, 0.56f, 0.30f);
         const FLinearColor MoonCol(0.28f, 0.58f, 1.0f);
         Sun->SetLightColor(FMath::Lerp(FMath::Lerp(DayCol, DuskCol, DuskF * 0.80f), MoonCol, NightF));
-        Sun->SetVolumetricScatteringIntensity(FMath::Lerp(bAbyssMap ? 5.2f : 4.6f, 2.2f, FMath::Max(Depth, NightF * 0.75f)));
+        Sun->SetVolumetricScatteringIntensity(FMath::Lerp(bWreckMap ? 5.8f : (bAbyssMap ? 5.2f : 4.6f), 2.2f, FMath::Max(Depth, NightF * 0.75f)));
 
         if (AActor* SunActor = Sun->GetOwner())
         {
@@ -2561,9 +2790,12 @@ void ANurseryPreviewMode::UpdateUnderwaterAtmosphere(const ANurserySwimmer* Play
 
     if (USkyLightComponent* Sky = SkyLightComp.Get())
     {
-        const float DaySky = FMath::Lerp(bAbyssMap ? .85f : 1.65f, .48f, Depth);
+        const float MapSky = bWreckMap ? .56f : (bAbyssMap ? .85f : (bMangroveMap ? 1.72f : 1.65f));
+        const float DaySky = FMath::Lerp(MapSky, .46f, Depth);
         Sky->SetIntensity(FMath::Lerp(DaySky, 0.42f, NightF));
-        const FLinearColor DaySkyCol = bAbyssMap ? FLinearColor(.26f, .58f, .96f) : FLinearColor(.42f, .88f, .96f);
+        const FLinearColor DaySkyCol = bAbyssMap ? FLinearColor(.26f, .58f, .96f)
+            : (bWreckMap ? FLinearColor(.16f, .46f, .48f)
+            : (bMangroveMap ? FLinearColor(.56f, .94f, .62f) : FLinearColor(.42f, .88f, .96f)));
         const FLinearColor DuskSkyCol(.78f, .48f, .52f);
         const FLinearColor NightSkyCol(.10f, .28f, .64f);
         Sky->SetLightColor(FMath::Lerp(FMath::Lerp(DaySkyCol, DuskSkyCol, DuskF * 0.65f), NightSkyCol, NightF));
@@ -2683,12 +2915,17 @@ bool ANurseryPreviewMode::ResolvePlayerBite(ANurserySwimmer* Player, const FVect
     Target.Health -= Damage;
     Target.Fear = 5.0f;
     Target.LastThreatPosition = Player->GetActorLocation();
-    Target.Recoil = Aim * (160.f / FMath::Max(0.65f, Profile.SpawnScale));
+    const float BioRecoilMult = Player->GetActiveMutation() == EEvolutionMutation::BioLuminous ? 1.60f : 1.0f;
+    Target.Recoil = Aim * (160.f * BioRecoilMult / FMath::Max(0.65f, Profile.SpawnScale));
+
+    // #148 Abyssal Shadow Mutation Perk: Lifesteal when striking Apex Bosses!
+    if (Target.bApexBoss && Player->GetActiveMutation() == EEvolutionMutation::AbyssShadow)
+        Player->HealPercent(0.08f);
 
     DamagePopups.Add({BestContact, Damage, 0.58f});
     SpawnBloodPlume(BestContact);
-    Player->TriggerImpactShake(Target.Health <= 0 ? 1.15f : 0.72f);
-    TriggerHitStop(Target.Health <= 0 ? 0.052f : 0.038f);
+    Player->TriggerImpactShake(Target.Health <= 0 ? (Target.bApexBoss ? 1.65f : 1.15f) : 0.72f);
+    TriggerHitStop(Target.Health <= 0 ? (Target.bApexBoss ? 0.082f : 0.052f) : 0.038f);
     Player->RegisterComboHit(Target.Health <= 0);
 
     if (Target.Species == ENurserySpecies::Chromis || Target.Species == ENurserySpecies::JuvenileChromis)
@@ -2706,16 +2943,42 @@ bool ANurseryPreviewMode::ResolvePlayerBite(ANurserySwimmer* Player, const FVect
             DeadActor->GetStaticMeshComponent()->SetScalarParameterValueOnMaterials(TEXT("SwimRate"), 0.f);
         Player->RegisterKill();
         ++DiveAccumulatedKills;
+        // #148 Abyssal Shadow Mutation Perk: Lifesteal +8% Max HP on every kill!
+        if (Player->GetActiveMutation() == EEvolutionMutation::AbyssShadow)
+            Player->HealPercent(0.08f);
+
         AdvanceContract(EContractKind::HuntPrey, 1, false);
         if (Target.Species == ENurserySpecies::RivalPredator || Target.Species == ENurserySpecies::Barracuda
             || Target.Species == ENurserySpecies::ReefShark || Target.Species == ENurserySpecies::Moray)
         {
             AdvanceContract(EContractKind::HuntPredator, 1, false);
         }
-        const int32 KillReward = Target.Species == ENurserySpecies::ReefShark ? 250
+
+        // #146 Named Apex Boss Slain Celebration & Permanent Bounty Unlock!
+        if (Target.bApexBoss && Target.BossId != EApexBossId::None)
+        {
+            const bool bFirstClear = !IsBossDefeatedEver(Target.BossId);
+            const int32 BountyReward = bFirstClear ? 250 : 150;
+            DefeatedBossesMask |= NurseryRules::BossBitMask(Target.BossId);
+            ++DiveBossesSlain;
+            DiveBountyPearls += BountyReward;
+            SaveProgress();
+            AdvanceContract(EContractKind::SlayApexBoss, 1, false);
+            const bool bThai = IsThai();
+            const FString BName = GetBossName(Target.BossId, bThai);
+            BossBannerText = bThai
+                ? FString::Printf(TEXT("พิชิตบอสค่าหัว %s สำเร็จ!  +%d ไข่มุก"), *BName, BountyReward)
+                : FString::Printf(TEXT("APEX BOUNTY SLAIN: %s!  +%d PEARLS"), *BName, BountyReward);
+            BossBannerTime = 5.5f;
+            NurseryAudio::PlayFrenzyStart(GetWorld());
+            NurseryAudio::PlayGrowth(GetWorld());
+        }
+
+        const int32 KillReward = Target.bApexBoss ? 600
+            : (Target.Species == ENurserySpecies::ReefShark ? 250
             : (Target.Species == ENurserySpecies::RivalPredator || Target.Species == ENurserySpecies::Moray) ? 120
             : (Target.Species == ENurserySpecies::Barracuda ? 95
-            : (Target.Species == ENurserySpecies::JuvenileChromis ? 15 : 30));
+            : (Target.Species == ENurserySpecies::JuvenileChromis ? 15 : 30)));
         Player->AddBiomass(KillReward);
         if (Player->IsMoray())
             Player->RestoreStamina(18.f);
@@ -3193,7 +3456,7 @@ void ANurseryPreviewMode::LoadProgress()
         DiveMode = Save->LastMode == 1 ? ENurseryDiveMode::FreeSwim
             : (Save->LastMode == 2 ? ENurseryDiveMode::Timed
             : (Save->LastMode == 3 ? ENurseryDiveMode::Survival : ENurseryDiveMode::Nursery));
-        ActiveMap = Save->LastMap == 1 ? ENurseryMap::AbyssalDropOff : ENurseryMap::AndamanLagoon;
+        ActiveMap = static_cast<ENurseryMap>(FMath::Clamp<uint8>(Save->LastMap, 0, 3));
         Language = Save->LastLanguage == 1 ? ENurseryLanguage::Thai : ENurseryLanguage::English;
         for (int32 i = 0; i < Save->KeybindNames.Num() && i < Keybinds.Num(); ++i)
         {
@@ -3230,6 +3493,14 @@ void ANurseryPreviewMode::LoadProgress()
             if (TimeOfDayPreset == ETimeOfDayPreset::GoldenDusk) TimeOfDayPhase = 0.52f;
             else if (TimeOfDayPreset == ETimeOfDayPreset::BiolumNight) TimeOfDayPhase = 0.74f;
             else TimeOfDayPhase = 0.22f;
+            for (int32 s = 0; s < 3; ++s)
+            {
+                if (s < Save->UnlockedMutationsMask.Num())
+                    UnlockedMutationsMask[s] = Save->UnlockedMutationsMask[s];
+                if (s < Save->EquippedMutations.Num())
+                    EquippedMutations[s] = FMath::Clamp<uint8>(Save->EquippedMutations[s], 0, 3);
+            }
+            DefeatedBossesMask = Save->DefeatedBossesMask;
         }
     }
     ApplyAudioSettings();
@@ -3276,6 +3547,14 @@ void ANurseryPreviewMode::SaveProgress()
     Save->BestComboEver = BestComboEver;
     Save->ContractsCycleSeed = ContractsCycleSeed;
     Save->LastTimeOfDay = static_cast<uint8>(TimeOfDayPreset);
+    Save->UnlockedMutationsMask.Reset(3);
+    Save->EquippedMutations.Reset(3);
+    for (int32 s = 0; s < 3; ++s)
+    {
+        Save->UnlockedMutationsMask.Add(UnlockedMutationsMask[s]);
+        Save->EquippedMutations.Add(EquippedMutations[s]);
+    }
+    Save->DefeatedBossesMask = DefeatedBossesMask;
     UGameplayStatics::SaveGameToSlot(Save, TEXT("NurseryProfile"), 0);
 }
 
@@ -3294,6 +3573,9 @@ void ANurseryPreviewMode::StartDive(ANurserySwimmer* Player)
     DiveContractPearls = 0;
     DiveDiscoveryPearls = 0;
     DiveTutorialPearls = 0;
+    DiveBossesSlain = 0;
+    DiveBountyPearls = 0;
+    BossBannerTime = 0.f;
     bDiveBanked = false;
     DiscoverCodexSpecies(NurseryRules::CodexIndexForPlayer(ActiveSpecies), false);
     GenerateDiveContracts(ActiveSpecies, DiveMode);
@@ -4062,6 +4344,7 @@ void ANurseryPreviewMode::PopulateCreatures()
     ScavengerIndex = INDEX_NONE;
     DenGuardIndex = INDEX_NONE;
     MorayIndex = INDEX_NONE;
+    ActiveBossIndex = INDEX_NONE;
     bPlayerThreatened = false;
     HeldFishIndex = INDEX_NONE;
     HoldClampTimer = 0.f;
@@ -4137,16 +4420,58 @@ void ANurseryPreviewMode::PopulateCreatures()
 
     // Outer Reef Open-Water Apex Hunters: Great Barracuda & Blacktip Reef Shark!
     SpawnFish(ENurserySpecies::Barracuda, FVector(1950.0, 950.0, -340.0), FVector(1950.0, 950.0, -340.0), 103, 0.5f);
-    SpawnFish(ENurserySpecies::ReefShark, FVector(2720.0, -280.0, -490.0), FVector(2720.0, -280.0, -490.0), 104, 1.8f);
+    const int32 LagoonSharkIdx = SpawnFish(ENurserySpecies::ReefShark, FVector(2720.0, -280.0, -490.0), FVector(2720.0, -280.0, -490.0), 104, 1.8f);
 
-    // Map 2 (Abyssal Drop-Off): Extra Apex Sharks, Barracuda Pack, and Deep Trench Moray!
-    if (ActiveMap == ENurseryMap::AbyssalDropOff)
+    // Biome-Specific Wildlife & Named Apex Bounties (#146 & #147)!
+    if (ActiveMap == ENurseryMap::AndamanLagoon)
+    {
+        // Promote Andaman Lagoon's Elder Reef Shark to Named Apex Boss: OLD SCAR!
+        ActiveBossIndex = LagoonSharkIdx;
+        SpawnBiomeApexBoss();
+    }
+    else if (ActiveMap == ENurseryMap::AbyssalDropOff)
     {
         SpawnFish(ENurserySpecies::ReefShark, FVector(920.0, 1420.0, -420.0), FVector(920.0, 1420.0, -420.0), 105, 4.1f);
         SpawnFish(ENurserySpecies::Barracuda, FVector(-120.0, -1280.0, -360.0), FVector(-120.0, -1280.0, -360.0), 106, 2.2f);
         SpawnFish(ENurserySpecies::Barracuda, FVector(1150.0, -1100.0, -390.0), FVector(1150.0, -1100.0, -390.0), 107, 5.0f);
-        SpawnFish(ENurserySpecies::Moray, FVector(650.0, 1180.0, Seabed(650.0, 1180.0) + 140.0),
-            FVector(650.0, 1180.0, Seabed(650.0, 1180.0) + 140.0), 108, 3.7f);
+        ActiveBossIndex = SpawnFish(ENurserySpecies::Moray, FVector(650.0, 1180.0, Seabed(650.0, 1180.0) + 170.0),
+            FVector(650.0, 1180.0, Seabed(650.0, 1180.0) + 170.0), 108, 3.7f);
+        SpawnBiomeApexBoss();
+    }
+    else if (ActiveMap == ENurseryMap::SunkenShipwreck)
+    {
+        // Map 3 (Sunken Shipwreck): Wreck Morays, Hull Shadow Shark, & Named Apex Boss IRONJAW!
+        SpawnFish(ENurserySpecies::Moray, FVector(280.0, -340.0, Seabed(280.0, -340.0) + 125.0),
+            FVector(280.0, -340.0, Seabed(280.0, -340.0) + 125.0), 109, 1.2f);
+        SpawnFish(ENurserySpecies::Moray, FVector(960.0, 420.0, Seabed(960.0, 420.0) + 130.0),
+            FVector(960.0, 420.0, Seabed(960.0, 420.0) + 130.0), 110, 4.4f);
+        ActiveBossIndex = SpawnFish(ENurserySpecies::Barracuda, FVector(620.0, -140.0, -390.0),
+            FVector(620.0, -140.0, -390.0), 111, 2.6f);
+        SpawnBiomeApexBoss();
+        // Extra glowing zooplankton drifting inside the dark sunken cargo hold!
+        SpawnMorsel(FVector(420.0, -40.0, Seabed(420.0, -40.0) + 165.0), EFoodKind::Plankton);
+        SpawnMorsel(FVector(680.0, 65.0, Seabed(680.0, 65.0) + 190.0), EFoodKind::Plankton);
+        SpawnMorsel(FVector(220.0, 90.0, Seabed(220.0, 90.0) + 150.0), EFoodKind::Plankton);
+    }
+    else if (ActiveMap == ENurseryMap::MangroveNursery)
+    {
+        // Map 4 (Mangrove Nursery): Abundant Juvenile Chromis nursery swarms + Named Apex Boss MANGROVE KING!
+        for (int32 Juv = 0; Juv < 14; ++Juv)
+        {
+            const float Ang = Juv * (UE_TWO_PI / 14.f);
+            const FVector JPos(
+                -180.0 + FMath::Cos(Ang) * (320.0 + (Juv % 3) * 185.0),
+                120.0 + FMath::Sin(Ang) * (310.0 + (Juv % 3) * 170.0),
+                -285.0 - (Juv % 4) * 38.0);
+            SpawnFish(ENurserySpecies::JuvenileChromis, JPos, JPos, 112 + (Juv % 3), Juv * 0.45f);
+        }
+        SpawnFish(ENurserySpecies::Barracuda, FVector(1120.0, -680.0, -310.0), FVector(1120.0, -680.0, -310.0), 115, 1.9f);
+        ActiveBossIndex = SpawnFish(ENurserySpecies::RivalPredator, FVector(880.0, 420.0, -365.0),
+            FVector(880.0, 420.0, -365.0), 116, 0.8f);
+        SpawnBiomeApexBoss();
+        // Rich plankton nursery blooms between mangrove roots!
+        for (int32 P = 0; P < 4; ++P)
+            DropPlanktonForage();
     }
 
     // Initial zooplankton patches near clownfish shelter (matches Unity ResetDive).
@@ -4155,6 +4480,62 @@ void ANurseryPreviewMode::PopulateCreatures()
         DropPlanktonForage();
 
     UpdateBeacons(nullptr);
+}
+
+void ANurseryPreviewMode::SpawnBiomeApexBoss()
+{
+    if (!ReefFish.IsValidIndex(ActiveBossIndex))
+        return;
+    FReefFish& Boss = ReefFish[ActiveBossIndex];
+    const EApexBossId Id = NurseryRules::BossForMap(ActiveMap);
+    Boss.bApexBoss = true;
+    Boss.BossId = Id;
+    Boss.bBossEnraged = false;
+    Boss.BossComboLeft = 0;
+
+    int32 BossHP = 520;
+    float ScaleMult = 1.36f;
+    const TCHAR* BossMat = BossOldScarMatPath;
+    if (Id == EApexBossId::Phantom)
+    {
+        BossHP = 480;
+        ScaleMult = 1.44f;
+        BossMat = BossPhantomMatPath;
+    }
+    else if (Id == EApexBossId::Ironjaw)
+    {
+        BossHP = 440;
+        ScaleMult = 1.48f;
+        BossMat = BossIronjawMatPath;
+    }
+    else if (Id == EApexBossId::MangroveKing)
+    {
+        BossHP = 460;
+        ScaleMult = 1.42f;
+        BossMat = BossMangroveKingMatPath;
+    }
+
+    Boss.MaxHealth = BossHP;
+    Boss.Health = BossHP;
+    Boss.Portions = 10;
+    Boss.BaseScale *= ScaleMult;
+    if (AStaticMeshActor* Actor = Boss.Actor.Get())
+    {
+        Actor->SetActorScale3D(FVector(Boss.BaseScale));
+        // Apply unique bespoke boss PBR shader to skin slot (slot 0) while preserving gleaming teeth & eyes!
+        if (UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, BossMat))
+        {
+            UStaticMeshComponent* MeshComp = Actor->GetStaticMeshComponent();
+            MeshComp->SetMaterial(0, Mat);
+            if (Id == EApexBossId::MangroveKing)
+            {
+                const int32 NumM = MeshComp->GetNumMaterials();
+                for (int32 Slot = 0; Slot < NumM; ++Slot)
+                    MeshComp->SetMaterial(Slot, Mat);
+            }
+            MeshComp->SetScalarParameterValueOnMaterials(TEXT("BossEnraged"), 0.0f);
+        }
+    }
 }
 
 void ANurseryPreviewMode::RestartRound(ANurserySwimmer* Player)
@@ -4178,6 +4559,7 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
     ConflictNoticeTime = FMath::Max(0.f, ConflictNoticeTime - DeltaSeconds);
     ContractToastTime = FMath::Max(0.f, ContractToastTime - DeltaSeconds);
     DiscoveryBannerTime = FMath::Max(0.f, DiscoveryBannerTime - DeltaSeconds);
+    BossBannerTime = FMath::Max(0.f, BossBannerTime - DeltaSeconds);
     TutorialDoneBannerTime = FMath::Max(0.f, TutorialDoneBannerTime - DeltaSeconds);
     PhotoFlashAlpha = FMath::Max(0.f, PhotoFlashAlpha - DeltaSeconds * 3.2f);
     PhotoSavedToastTime = FMath::Max(0.f, PhotoSavedToastTime - DeltaSeconds);
@@ -4209,17 +4591,26 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
     if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHub"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureLoadout"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureEvolution"))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureMutation"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureReport")))
     {
         if (CaptureFrameCount == 0)
         {
             if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureLoadout")))
                 HubView = ENurseryHubView::Loadout;
+            else if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureMutation")))
+            {
+                Pearls = FMath::Max(Pearls, 420);
+                PurchaseOrEquipMutation(EPlayerSpecies::CoralHind, EEvolutionMutation::BioLuminous, Player);
+                HubView = ENurseryHubView::Loadout;
+            }
             else if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureEvolution")))
             {
-                Pearls = FMath::Max(Pearls, 165);
+                Pearls = FMath::Max(Pearls, 240);
                 EvolutionLevels[0] = 2;
                 EvolutionLevels[1] = 1;
+                UnlockedMutationsMask[0] |= static_cast<uint8>(1u << static_cast<uint8>(EEvolutionMutation::BioLuminous));
+                EquippedMutations[0] = static_cast<uint8>(EEvolutionMutation::BioLuminous);
                 HubView = ENurseryHubView::Evolution;
             }
             else if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureReport")))
@@ -4233,15 +4624,17 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
                 LastDiveReport.FrenzyCount = 2;
                 LastDiveReport.NewDiscoveries = 2;
                 LastDiveReport.ContractsCompleted = 2;
+                LastDiveReport.BossesSlain = 1;
                 LastDiveReport.HuntPearls = 45;
                 LastDiveReport.GrowthPearls = 85;
                 LastDiveReport.ComboPearls = 54;
                 LastDiveReport.ContractPearls = 85;
                 LastDiveReport.DiscoveryPearls = 50;
+                LastDiveReport.BountyPearls = 250;
                 LastDiveReport.TutorialPearls = 40;
-                LastDiveReport.NightBonusPearls = 90;
-                LastDiveReport.TotalPearls = 449;
-                Pearls = FMath::Max(Pearls, 449);
+                LastDiveReport.NightBonusPearls = 152;
+                LastDiveReport.TotalPearls = 761;
+                Pearls = FMath::Max(Pearls, 761);
                 HubView = ENurseryHubView::DiveReport;
             }
         }
@@ -4259,21 +4652,46 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
     }
     else if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCapture"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureReefDay"))
-        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureReefNight")))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureReefNight"))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureShipwreck"))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureMangrove")))
     {
         if (SessionState == ENurserySessionState::Title && Player)
         {
             bTutorialCompleted = true;
-            if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureReefNight")))
-                SetTimeOfDayPreset(ETimeOfDayPreset::BiolumNight);
-            else
+            if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureShipwreck")))
+            {
                 SetTimeOfDayPreset(ETimeOfDayPreset::SunlitDay);
-            StartDive(Player);
-            // Frame open reef garden: emerald seagrass, living anemones, hollow Karst Arch, 800-fish Boids ribbon & Snell's Window water!
-            Player->SetActorLocation(FVector(-660.0, 290.0, -335.0));
-            if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
-                PC->SetControlRotation(FRotator(8.f, -14.f, 0.f));
-            WhaleSharkPhase = 2.65f;
+                SetActiveMap(Player, ENurseryMap::SunkenShipwreck);
+                StartDive(Player);
+                // Frame the colossal 15.5m hollow Sunken Shipwreck hull, glowing wreck lanterns & Ironjaw boss cleanly!
+                Player->SetActorLocation(FVector(-120.0, -300.0, -330.0));
+                if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
+                    PC->SetControlRotation(FRotator(-8.f, 22.f, 0.f));
+            }
+            else if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureMangrove")))
+            {
+                SetTimeOfDayPreset(ETimeOfDayPreset::SunlitDay);
+                SetActiveMap(Player, ENurseryMap::MangroveNursery);
+                StartDive(Player);
+                // Frame overarching Rhizophora mangrove prop-root cathedrals, golden sunbeams & juvenile nursery swarms!
+                Player->SetActorLocation(FVector(-320.0, -340.0, -295.0));
+                if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
+                    PC->SetControlRotation(FRotator(-2.f, 38.f, 0.f));
+            }
+            else
+            {
+                if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureReefNight")))
+                    SetTimeOfDayPreset(ETimeOfDayPreset::BiolumNight);
+                else
+                    SetTimeOfDayPreset(ETimeOfDayPreset::SunlitDay);
+                StartDive(Player);
+                // Frame open reef garden: emerald seagrass, living anemones, hollow Karst Arch, 800-fish Boids ribbon & Snell's Window water!
+                Player->SetActorLocation(FVector(-660.0, 290.0, -335.0));
+                if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
+                    PC->SetControlRotation(FRotator(8.f, -14.f, 0.f));
+                WhaleSharkPhase = 2.65f;
+            }
         }
         if (CaptureFrameCount == 55)
         {
@@ -4825,60 +5243,197 @@ void ANurseryPreviewMode::BuildMapLandmarkProps()
             A->Destroy();
     AbyssPropActors.Reset();
 
-    if (ActiveMap != ENurseryMap::AbyssalDropOff || !GetWorld())
+    if (ActiveMap == ENurseryMap::AndamanLagoon || !GetWorld())
         return;
 
-    // Dramatic Subnautica-2 Abyssal Drop-Off volcanic basalt monolith spires + glowing bioluminescent corals & kelp!
     UWorld* World = GetWorld();
-    UStaticMesh* Boulder = FindMesh(TEXT("/Game/Imported/Reef/reef_boulder_craggy.reef_boulder_craggy"),
-        TEXT("/Game/Imported/Reef/LimestoneBoulder.LimestoneBoulder"));
-    UStaticMesh* Stag = FindMesh(TEXT("/Game/Imported/Reef/coral_staghorn_lush.coral_staghorn_lush"),
-        TEXT("/Game/Imported/Reef/Staghorn.Staghorn"));
-    UStaticMesh* Plate = FindMesh(TEXT("/Game/Imported/Reef/coral_table_tiered.coral_table_tiered"),
-        TEXT("/Game/Imported/Reef/PlateCoral.PlateCoral"));
-    UStaticMesh* Kelp = FindMesh(TEXT("/Game/Imported/Reef/kelp_frond_stalk.kelp_frond_stalk"),
-        TEXT("/Game/Imported/Reef/Kelp.Kelp"));
-    const TCHAR* RockMat = TEXT("/Game/Imported/Materials/M_NurseryLimestone.M_NurseryLimestone");
-    const TCHAR* VioletMat = TEXT("/Game/Imported/Materials/M_NurseryCoralViolet.M_NurseryCoralViolet");
-    const TCHAR* AquaMat = TEXT("/Game/Imported/Materials/M_NurseryCoralAqua.M_NurseryCoralAqua");
-    const TCHAR* KelpMat = TEXT("/Game/Imported/Materials/M_NurseryKelp.M_NurseryKelp");
 
-    const FVector2D Spires[] = {
-        {-1150, 920}, {420, 1280}, {-350, -1350}, {1320, -1240},
-        {2150, 740}, {-1850, -420}, {2450, -1180}, {140, 1980}
-    };
-    for (int32 i = 0; i < UE_ARRAY_COUNT(Spires); ++i)
+    if (ActiveMap == ENurseryMap::AbyssalDropOff)
     {
-        const double X = Spires[i].X;
-        const double Y = Spires[i].Y;
-        const double BaseZ = Seabed(X, Y);
-        if (Boulder)
+        // Dramatic Subnautica-2 Abyssal Drop-Off volcanic basalt monolith spires + glowing bioluminescent corals & kelp!
+        UStaticMesh* Boulder = FindMesh(TEXT("/Game/Imported/Reef/reef_boulder_craggy.reef_boulder_craggy"),
+            TEXT("/Game/Imported/Reef/LimestoneBoulder.LimestoneBoulder"));
+        UStaticMesh* Stag = FindMesh(TEXT("/Game/Imported/Reef/coral_staghorn_lush.coral_staghorn_lush"),
+            TEXT("/Game/Imported/Reef/Staghorn.Staghorn"));
+        UStaticMesh* Plate = FindMesh(TEXT("/Game/Imported/Reef/coral_table_tiered.coral_table_tiered"),
+            TEXT("/Game/Imported/Reef/PlateCoral.PlateCoral"));
+        UStaticMesh* Kelp = FindMesh(TEXT("/Game/Imported/Reef/kelp_frond_stalk.kelp_frond_stalk"),
+            TEXT("/Game/Imported/Reef/Kelp.Kelp"));
+        const TCHAR* RockMat = TEXT("/Game/Imported/Materials/M_NurseryLimestone.M_NurseryLimestone");
+        const TCHAR* VioletMat = TEXT("/Game/Imported/Materials/M_NurseryCoralViolet.M_NurseryCoralViolet");
+        const TCHAR* AquaMat = TEXT("/Game/Imported/Materials/M_NurseryCoralAqua.M_NurseryCoralAqua");
+        const TCHAR* KelpMat = TEXT("/Game/Imported/Materials/M_NurseryKelp.M_NurseryKelp");
+
+        const FVector2D Spires[] = {
+            {-1150, 920}, {420, 1280}, {-350, -1350}, {1320, -1240},
+            {2150, 740}, {-1850, -420}, {2450, -1180}, {140, 1980}
+        };
+        for (int32 i = 0; i < UE_ARRAY_COUNT(Spires); ++i)
         {
-            AStaticMeshActor* Pillar = PlaceMesh(World, Boulder, FVector(X, Y, BaseZ - 35.0),
-                ScaleToSize(Boulder, FVector(340, 310, 620)), FRotator(0.f, i * 47.f, 0.f), true);
-            ApplyMaterial(Pillar, RockMat);
-            AbyssPropActors.Add(Pillar);
+            const double X = Spires[i].X;
+            const double Y = Spires[i].Y;
+            const double BaseZ = Seabed(X, Y);
+            if (Boulder)
+            {
+                AStaticMeshActor* Pillar = PlaceMesh(World, Boulder, FVector(X, Y, BaseZ - 35.0),
+                    ScaleToSize(Boulder, FVector(340, 310, 620)), FRotator(0.f, i * 47.f, 0.f), true);
+                ApplyMaterial(Pillar, RockMat);
+                AbyssPropActors.Add(Pillar);
+            }
+            if (Stag)
+            {
+                AStaticMeshActor* BioCrown = PlaceMesh(World, Stag, FVector(X, Y, BaseZ + 485.0),
+                    ScaleToSize(Stag, FVector(190, 190, 210)), FRotator(0.f, i * 62.f, 0.f), false);
+                ApplyMaterial(BioCrown, (i % 2 == 0) ? VioletMat : AquaMat);
+                AbyssPropActors.Add(BioCrown);
+            }
+            if (Plate)
+            {
+                AStaticMeshActor* Shelf = PlaceMesh(World, Plate, FVector(X + 125.0, Y - 85.0, BaseZ + 250.0),
+                    ScaleToSize(Plate, FVector(210, 210, 130)), FRotator(0.f, i * 35.f, 0.f), false);
+                ApplyMaterial(Shelf, (i % 2 == 0) ? AquaMat : VioletMat);
+                AbyssPropActors.Add(Shelf);
+            }
+            if (Kelp)
+            {
+                AStaticMeshActor* TallKelp = PlaceMesh(World, Kelp, FVector(X - 135.0, Y + 95.0, BaseZ - 15.0),
+                    ScaleToSize(Kelp, FVector(180, 180, 420)), FRotator(0.f, i * 29.f, 0.f), false);
+                ApplyMaterial(TallKelp, KelpMat);
+                AbyssPropActors.Add(TallKelp);
+            }
         }
-        if (Stag)
+    }
+    else if (ActiveMap == ENurseryMap::SunkenShipwreck)
+    {
+        // Map 3 (#147): Colossal Hollow Swim-Through Sunken Cargo Hull + Broken Ribs Graveyard + Glowing Wreck Lanterns!
+        UStaticMesh* HullMesh = LoadObject<UStaticMesh>(nullptr, ShipwreckHullPath);
+        UStaticMesh* RibsMesh = LoadObject<UStaticMesh>(nullptr, ShipwreckRibsPath);
+        UStaticMesh* Sphere = FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+        UStaticMesh* Kelp = FindMesh(TEXT("/Game/Imported/Reef/kelp_frond_stalk.kelp_frond_stalk"),
+            TEXT("/Game/Imported/Reef/Kelp.Kelp"));
+        UStaticMesh* Stag = FindMesh(TEXT("/Game/Imported/Reef/coral_staghorn_lush.coral_staghorn_lush"),
+            TEXT("/Game/Imported/Reef/Staghorn.Staghorn"));
+        const TCHAR* KelpMat = TEXT("/Game/Imported/Materials/M_NurseryKelp.M_NurseryKelp");
+        const TCHAR* AquaMat = TEXT("/Game/Imported/Materials/M_NurseryCoralAqua.M_NurseryCoralAqua");
+        const TCHAR* VioletMat = TEXT("/Game/Imported/Materials/M_NurseryCoralViolet.M_NurseryCoralViolet");
+
+        // 1. Centerpiece 15.5m Sunken Cargo Galleon Hull (hollow concave collision -> swim straight inside!)
+        const FVector HullPos(520.0, -40.0, Seabed(520.0, -40.0) - 18.0);
+        if (HullMesh)
         {
-            AStaticMeshActor* BioCrown = PlaceMesh(World, Stag, FVector(X, Y, BaseZ + 485.0),
-                ScaleToSize(Stag, FVector(190, 190, 210)), FRotator(0.f, i * 62.f, 0.f), false);
-            ApplyMaterial(BioCrown, (i % 2 == 0) ? VioletMat : AquaMat);
-            AbyssPropActors.Add(BioCrown);
+            AStaticMeshActor* MainHull = PlaceMesh(World, HullMesh, HullPos,
+                FVector(1.22f, 1.22f, 1.22f), FRotator(-3.f, 28.f, 10.f), true);
+            ApplyMaterial(MainHull, ShipwreckHullMatPath);
+            AbyssPropActors.Add(MainHull);
         }
-        if (Plate)
+
+        // 2. Glowing Eerie Underwater Shipwreck Lanterns + Real Point Lights illuminating the dark cargo cavern!
+        const FVector LanternSites[] = {
+            HullPos + FVector(-260.0, -40.0, 210.0),
+            HullPos + FVector(120.0, 20.0, 240.0),
+            HullPos + FVector(460.0, 120.0, 275.0),
+            HullPos + FVector(60.0, 65.0, 495.0)
+        };
+        const FLinearColor LanternColors[] = {
+            FLinearColor(1.0f, 0.72f, 0.24f),
+            FLinearColor(0.20f, 0.96f, 0.90f),
+            FLinearColor(1.0f, 0.68f, 0.22f),
+            FLinearColor(0.22f, 0.94f, 1.0f)
+        };
+        for (int32 i = 0; i < UE_ARRAY_COUNT(LanternSites); ++i)
         {
-            AStaticMeshActor* Shelf = PlaceMesh(World, Plate, FVector(X + 125.0, Y - 85.0, BaseZ + 250.0),
-                ScaleToSize(Plate, FVector(210, 210, 130)), FRotator(0.f, i * 35.f, 0.f), false);
-            ApplyMaterial(Shelf, (i % 2 == 0) ? AquaMat : VioletMat);
-            AbyssPropActors.Add(Shelf);
+            if (Sphere)
+            {
+                AStaticMeshActor* Orb = PlaceMesh(World, Sphere, LanternSites[i], FVector(0.32f), FRotator::ZeroRotator, false);
+                ApplyMaterial(Orb, ShipwreckLanternMatPath);
+                AbyssPropActors.Add(Orb);
+            }
+            if (AActor* LightHost = World->SpawnActor<AActor>(LanternSites[i], FRotator::ZeroRotator))
+            {
+                UPointLightComponent* PL = NewObject<UPointLightComponent>(LightHost);
+                LightHost->SetRootComponent(PL);
+                PL->RegisterComponent();
+                PL->SetIntensityUnits(ELightUnits::Lumens);
+                PL->SetLightColor(LanternColors[i]);
+                PL->SetIntensity(i == 3 ? 4200.f : 5600.f);
+                PL->SetAttenuationRadius(980.f);
+                PL->SetVolumetricScatteringIntensity(1.35f);
+                PL->SetCastShadows(false);
+                AbyssPropActors.Add(LightHost);
+            }
         }
-        if (Kelp)
+
+        // 3. Broken Shipwreck Ribcage Graveyard scattered across approach lanes + tall kelp & glowing corals!
+        const FVector2D RibSites[] = { {-320, -420}, {1320, -560}, {-740, 620}, {1180, 920} };
+        for (int32 i = 0; i < UE_ARRAY_COUNT(RibSites); ++i)
         {
-            AStaticMeshActor* TallKelp = PlaceMesh(World, Kelp, FVector(X - 135.0, Y + 95.0, BaseZ - 15.0),
-                ScaleToSize(Kelp, FVector(180, 180, 420)), FRotator(0.f, i * 29.f, 0.f), false);
-            ApplyMaterial(TallKelp, KelpMat);
-            AbyssPropActors.Add(TallKelp);
+            const double X = RibSites[i].X;
+            const double Y = RibSites[i].Y;
+            const double Z = Seabed(X, Y) - 18.0;
+            if (RibsMesh)
+            {
+                AStaticMeshActor* Ribs = PlaceMesh(World, RibsMesh, FVector(X, Y, Z),
+                    FVector(1.15f), FRotator(3.f, i * 74.f - 25.f, (i % 2 == 0) ? 9.f : -8.f), true);
+                ApplyMaterial(Ribs, ShipwreckHullMatPath);
+                AbyssPropActors.Add(Ribs);
+            }
+            if (Kelp)
+            {
+                AStaticMeshActor* K = PlaceMesh(World, Kelp, FVector(X + 115.0, Y - 90.0, Z + 5.0),
+                    ScaleToSize(Kelp, FVector(165, 165, 360)), FRotator(0.f, i * 52.f, 0.f), false);
+                ApplyMaterial(K, KelpMat);
+                AbyssPropActors.Add(K);
+            }
+            if (Stag)
+            {
+                AStaticMeshActor* C = PlaceMesh(World, Stag, FVector(X - 80.0, Y + 85.0, Z + 18.0),
+                    ScaleToSize(Stag, FVector(150, 150, 165)), FRotator(0.f, i * 41.f, 0.f), false);
+                ApplyMaterial(C, (i % 2 == 0) ? AquaMat : VioletMat);
+                AbyssPropActors.Add(C);
+            }
+        }
+    }
+    else if (ActiveMap == ENurseryMap::MangroveNursery)
+    {
+        // Map 4 (#147): Sunlit Tropical Mangrove Root Cathedrals + Emerald Seagrass Nursery Meadows + Golden Sunbeams!
+        UStaticMesh* RootMesh = LoadObject<UStaticMesh>(nullptr, MangroveRootPath);
+        UStaticMesh* GrassMesh = FindMesh(TEXT("/Game/Imported/Reef/seagrass_tuft.seagrass_tuft"),
+            TEXT("/Game/Imported/Reef/Seagrass.Seagrass"));
+        UStaticMesh* BeamMesh = LoadObject<UStaticMesh>(nullptr, SunbeamMeshPath);
+        const TCHAR* KelpMat = TEXT("/Game/Imported/Materials/M_NurseryKelp.M_NurseryKelp");
+
+        const FVector2D MangroveSites[] = {
+            {140, 20}, {480, 210}, {-420, -240}, {220, -340}, {-220, 460}, {880, -180},
+            {240, 740}, {-920, 380}, {1280, 440}, {1120, -820}, {-760, -760}, {420, -960}
+        };
+        for (int32 i = 0; i < UE_ARRAY_COUNT(MangroveSites); ++i)
+        {
+            const double X = MangroveSites[i].X;
+            const double Y = MangroveSites[i].Y;
+            const double BaseZ = Seabed(X, Y);
+            const float ScaleXY = 0.92f + (i % 3) * 0.16f;
+            const float ScaleZ = FMath::Clamp(static_cast<float>((-BaseZ + 110.0) / 520.0), 0.95f, 1.55f);
+            if (RootMesh)
+            {
+                AStaticMeshActor* Roots = PlaceMesh(World, RootMesh, FVector(X, Y, BaseZ - 14.0),
+                    FVector(ScaleXY, ScaleXY, ScaleZ), FRotator(0.f, i * 49.f, 0.f), true);
+                ApplyMaterial(Roots, MangroveBarkMatPath);
+                AbyssPropActors.Add(Roots);
+            }
+            if (GrassMesh)
+            {
+                AStaticMeshActor* Grass = PlaceMesh(World, GrassMesh, FVector(X + 95.0, Y - 75.0, BaseZ - 6.0),
+                    FVector(1.55f, 1.55f, 1.35f), FRotator(0.f, i * 71.f, 0.f), false);
+                ApplyMaterial(Grass, KelpMat);
+                AbyssPropActors.Add(Grass);
+            }
+            if (BeamMesh && i < 7)
+            {
+                AStaticMeshActor* Shaft = PlaceMesh(World, BeamMesh, FVector(X + 60.0, Y + 50.0, -30.0),
+                    FVector(1.10f, 1.10f, 0.92f), FRotator(14.f, -24.f, 0.f), false);
+                ApplyMaterial(Shaft, GodRayMaterialPath);
+                AbyssPropActors.Add(Shaft);
+            }
         }
     }
 }
@@ -5127,6 +5682,11 @@ void ANurseryPreviewMode::AdvanceSchool(float DeltaSeconds, ANurserySwimmer* Pla
             continue;
         }
 
+        if (Fish.bApexBoss)
+        {
+            AdvanceApexBoss(Fish, DeltaSeconds, Player);
+            continue;
+        }
         if (Fish.Species == ENurserySpecies::Moray)
         {
             AdvanceMoray(Fish, DeltaSeconds, Player);
@@ -5863,7 +6423,103 @@ void ANurseryPreviewMode::RunSmokeTest()
         TEXT("NURSERY_AAA_VISUALS (seabed=%d, anemone=%d, foliage=%d, boids=%d, dayNight=%d, volumetrics=%d)"),
         bSeabedAssetOk, bAnemoneOk, bFoliageOk, bBoidsOk, bDayNightOk, bVolumetricsOk);
 
-    const bool bReady = bAaaVisualsOk && bAaaRetentionOk && bLaunchIssuesOk && bHubV2Ok && bAaaPolish && bSubnauticaBiomech && bMap2Apex && bMorayLeviathan && bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
+    // 21. Verify AAA Phase C Content & Depth (#146 Apex Bounties, #147 Shipwreck & Mangrove Biomes, #148 Evolution Mutations)!
+    const bool bPhaseCAssetsOk = LoadObject<UStaticMesh>(nullptr, ShipwreckHullPath) != nullptr
+        && LoadObject<UStaticMesh>(nullptr, ShipwreckRibsPath) != nullptr
+        && LoadObject<UStaticMesh>(nullptr, MangroveRootPath) != nullptr
+        && LoadObject<UMaterialInterface>(nullptr, ShipwreckHullMatPath) != nullptr
+        && LoadObject<UMaterialInterface>(nullptr, MangroveBarkMatPath) != nullptr
+        && LoadObject<UMaterialInterface>(nullptr, BossOldScarMatPath) != nullptr
+        && LoadObject<UMaterialInterface>(nullptr, BossPhantomMatPath) != nullptr
+        && LoadObject<UMaterialInterface>(nullptr, BossIronjawMatPath) != nullptr
+        && LoadObject<UMaterialInterface>(nullptr, BossMangroveKingMatPath) != nullptr;
+
+    // #147 Map 3: Sunken Shipwreck + Ironjaw Boss (verify runtime StaticMesh attached on dynamically swapped solid landmarks!)
+    SetActiveMap(TestPlayer, ENurseryMap::SunkenShipwreck);
+    bool bWreckMeshRendered = false;
+    for (const TWeakObjectPtr<AActor>& Prop : AbyssPropActors)
+        if (const AStaticMeshActor* SMA = Cast<AStaticMeshActor>(Prop.Get()))
+            if (SMA->GetStaticMeshComponent()->GetStaticMesh() && SMA->GetStaticMeshComponent()->GetStaticMesh()->GetName().Contains(TEXT("shipwreck_hull")))
+                bWreckMeshRendered = true;
+    const bool bShipwreckOk = ActiveMap == ENurseryMap::SunkenShipwreck
+        && AbyssPropActors.Num() >= 10
+        && bWreckMeshRendered
+        && IsActiveBossAlive()
+        && ReefFish[ActiveBossIndex].BossId == EApexBossId::Ironjaw;
+
+    // #147 Map 4: Mangrove Nursery + Abundant Juveniles + Mangrove King Boss
+    SetActiveMap(TestPlayer, ENurseryMap::MangroveNursery);
+    bool bMangroveMeshRendered = false;
+    for (const TWeakObjectPtr<AActor>& Prop : AbyssPropActors)
+        if (const AStaticMeshActor* SMA = Cast<AStaticMeshActor>(Prop.Get()))
+            if (SMA->GetStaticMeshComponent()->GetStaticMesh() && SMA->GetStaticMeshComponent()->GetStaticMesh()->GetName().Contains(TEXT("mangrove_root")))
+                bMangroveMeshRendered = true;
+    int32 MangroveJuveniles = 0;
+    for (const FReefFish& F : ReefFish)
+        if (F.Species == ENurserySpecies::JuvenileChromis && !F.bDead)
+            ++MangroveJuveniles;
+    const bool bMangroveOk = ActiveMap == ENurseryMap::MangroveNursery
+        && AbyssPropActors.Num() >= 15
+        && bMangroveMeshRendered
+        && MangroveJuveniles >= 14
+        && IsActiveBossAlive()
+        && ReefFish[ActiveBossIndex].BossId == EApexBossId::MangroveKing;
+
+    // #146 Named Apex Bounty Boss Combat: HP bar proximity, Enrage (<50%), Kill -> Bounty Pearls + DefeatedBossesMask!
+    SetActiveMap(TestPlayer, ENurseryMap::AndamanLagoon);
+    StartDive(TestPlayer);
+    const bool bBossSpawned = IsActiveBossAlive() && ReefFish[ActiveBossIndex].BossId == EApexBossId::OldScar;
+    bool bBossNearbyOk = false, bBossEnragedOk = false, bBossKilledOk = false;
+    if (bBossSpawned)
+    {
+        FReefFish& Boss = ReefFish[ActiveBossIndex];
+        const FVector BossPos = Boss.Actor->GetActorLocation();
+        TestPlayer->SetActorLocation(BossPos - FVector(120.0, 0.0, 0.0));
+        TestPlayer->SetActorRotation(FRotator::ZeroRotator);
+        FString BName, BTitle;
+        int32 BCur = 0, BMax = 0;
+        bool bEnr = false;
+        EApexBossId BId = EApexBossId::None;
+        bBossNearbyOk = HasActiveBossNearby(TestPlayer, BName, BTitle, BCur, BMax, bEnr, BId)
+            && BId == EApexBossId::OldScar && BMax >= 500;
+        Boss.Health = Boss.MaxHealth / 2 - 5;
+        AdvanceApexBoss(Boss, 0.05f, TestPlayer);
+        bBossEnragedOk = Boss.bBossEnraged;
+        Boss.Health = 5;
+        const bool bBiteKill = ResolvePlayerBite(TestPlayer, BossPos - FVector(55.0, 0.0, 0.0), FVector::ForwardVector);
+        bBossKilledOk = bBiteKill && Boss.bDead && IsBossDefeatedEver(EApexBossId::OldScar)
+            && DiveBossesSlain >= 1 && DiveBountyPearls >= 150 && BossBannerTime > 0.f;
+    }
+    const bool bBossBountyOk = bBossSpawned && bBossNearbyOk && bBossEnragedOk && bBossKilledOk;
+
+    // #148 Evolution Mutations (Cosmetic + Perks: Bio-Luminous, Armored Bone, Abyssal Shadow)
+    SwitchPlayerSpecies(TestPlayer, EPlayerSpecies::CoralHind);
+    FMemory::Memzero(UnlockedMutationsMask, sizeof(UnlockedMutationsMask));
+    FMemory::Memzero(EquippedMutations, sizeof(EquippedMutations));
+    Pearls = 500;
+    const float BaseJawM = GetEvolutionJawMult(EPlayerSpecies::CoralHind);
+    const float BaseVitM = GetEvolutionVitalityMult(EPlayerSpecies::CoralHind);
+    const float BaseFinM = GetEvolutionFinsMult(EPlayerSpecies::CoralHind);
+    const bool bBuyBio = PurchaseOrEquipMutation(EPlayerSpecies::CoralHind, EEvolutionMutation::BioLuminous, TestPlayer)
+        && GetEquippedMutation(EPlayerSpecies::CoralHind) == EEvolutionMutation::BioLuminous
+        && GetEvolutionJawMult(EPlayerSpecies::CoralHind) > BaseJawM
+        && GetMutationCooldownMult(EPlayerSpecies::CoralHind) < 0.80f;
+    const bool bBuyBone = PurchaseOrEquipMutation(EPlayerSpecies::CoralHind, EEvolutionMutation::ArmoredBone, TestPlayer)
+        && GetEvolutionVitalityMult(EPlayerSpecies::CoralHind) > BaseVitM
+        && GetMutationDamageTakenMult(EPlayerSpecies::CoralHind) < 0.75f;
+    const bool bBuyShadow = PurchaseOrEquipMutation(EPlayerSpecies::CoralHind, EEvolutionMutation::AbyssShadow, TestPlayer)
+        && GetEvolutionFinsMult(EPlayerSpecies::CoralHind) > BaseFinM
+        && GetMutationStealthDetectMult(EPlayerSpecies::CoralHind) < 0.80f;
+    UnequipMutation(EPlayerSpecies::CoralHind, TestPlayer);
+    const bool bMutationsOk = bBuyBio && bBuyBone && bBuyShadow
+        && GetEquippedMutation(EPlayerSpecies::CoralHind) == EEvolutionMutation::None;
+
+    const bool bAaaContentOk = bPhaseCAssetsOk && bShipwreckOk && bMangroveOk && bBossBountyOk && bMutationsOk;
+    UE_LOG(LogTemp, Display,
+        TEXT("NURSERY_AAA_CONTENT (assets=%d, shipwreck=%d, mangrove=%d, bossBounty=%d, mutations=%d)"),
+        bPhaseCAssetsOk, bShipwreckOk, bMangroveOk, bBossBountyOk, bMutationsOk);
+
+    const bool bReady = bAaaContentOk && bAaaVisualsOk && bAaaRetentionOk && bLaunchIssuesOk && bHubV2Ok && bAaaPolish && bSubnauticaBiomech && bMap2Apex && bMorayLeviathan && bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
         && bOpenWaterMiss && bRockBlocksSight && bKilledJuvenile && bSwallowedJuvenile
         && bHit1 && bHit2 && bTear1 && bRivalAlerted && bEat1 && bTear2 && bEat2
         && bFirstMealGutOk && bGrewToStage2 && bGrewToStage3 && bSwallowedLiveChromis

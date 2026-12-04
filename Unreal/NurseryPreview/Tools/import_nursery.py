@@ -331,7 +331,8 @@ def wire_clear_coat(material, coat_strength=0.90, coat_roughness=0.07):
         wire(material, unreal.MaterialExpressionConstant, prop1, r=coat_roughness)
 
 
-def add_underwater_fish_sheen(material, rim_rgb, caustics_tex=None, caustic_strength=0.22):
+def add_underwater_fish_sheen(material, rim_rgb, caustics_tex=None, caustic_strength=0.22,
+                              connect_emissive=True):
     rr, rg, rb = rim_rgb
     wp = EDITOR.create_material_expression(material, unreal.MaterialExpressionWorldPosition)
     wn = EDITOR.create_material_expression(material, unreal.MaterialExpressionVertexNormalWS)
@@ -351,9 +352,89 @@ def add_underwater_fish_sheen(material, rim_rgb, caustics_tex=None, caustic_stre
         final_emissive = build_voronoi_caustics_expr(
             material, caustics_tex, strength=caustic_strength, scale=0.0022, extra_emissive_expr=rim
         )
-        EDITOR.connect_material_property(final_emissive, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     else:
-        EDITOR.connect_material_property(rim, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+        final_emissive = rim
+    if connect_emissive:
+        EDITOR.connect_material_property(final_emissive, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    return final_emissive
+
+
+def wire_evolution_mutation_overlay(material, base_color_expr, base_emissive_expr):
+    """Wires Maneater-style live cosmetic Evolution Mutations (#148) via GPU scalar params (MutationBio, MutationBone, MutationShadow)."""
+    wp = EDITOR.create_material_expression(material, unreal.MaterialExpressionWorldPosition)
+    wn = EDITOR.create_material_expression(material, unreal.MaterialExpressionVertexNormalWS)
+    cam = EDITOR.create_material_expression(material, unreal.MaterialExpressionCameraVectorWS)
+    tm = EDITOR.create_material_expression(material, unreal.MaterialExpressionTime)
+
+    p_bio = EDITOR.create_material_expression(material, unreal.MaterialExpressionScalarParameter)
+    p_bio.set_editor_property("parameter_name", "MutationBio")
+    p_bio.set_editor_property("default_value", 0.0)
+
+    p_bone = EDITOR.create_material_expression(material, unreal.MaterialExpressionScalarParameter)
+    p_bone.set_editor_property("parameter_name", "MutationBone")
+    p_bone.set_editor_property("default_value", 0.0)
+
+    p_shadow = EDITOR.create_material_expression(material, unreal.MaterialExpressionScalarParameter)
+    p_shadow.set_editor_property("parameter_name", "MutationShadow")
+    p_shadow.set_editor_property("default_value", 0.0)
+
+    mut_base = make_custom(
+        material,
+        """
+            float3 c = BaseCol;
+            float bio = saturate(MBio);
+            float bone = saturate(MBone);
+            float shd = saturate(MShadow);
+
+            // 1. Bio-Luminous: deep electric cobalt-teal skin with vivid glowing neural pattern
+            float3 bioCol = lerp(c * float3(0.32, 0.72, 1.15), float3(0.05, 0.24, 0.42), 0.48);
+            c = lerp(c, bioCol, bio);
+
+            // 2. Armored Coral-Bone: calcified ivory carapace + burnished gold dermal bone plates
+            float plates = smoothstep(0.15, 0.85, 0.5 + 0.5 * sin(WorldPos.x * 0.14 + WorldPos.y * 0.11 + WorldPos.z * 0.18));
+            float3 boneCol = lerp(float3(0.76, 0.72, 0.62), float3(0.95, 0.80, 0.42), plates * 0.62);
+            c = lerp(c, lerp(c * 0.45, boneCol, 0.78), bone);
+
+            // 3. Abyssal Shadow: midnight obsidian-indigo stealth scales with dark violet sheen
+            float3 shdCol = c * float3(0.10, 0.06, 0.18) + float3(0.025, 0.012, 0.055);
+            c = lerp(c, shdCol, shd);
+            return c;
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("BaseCol", base_color_expr, ""), ("WorldPos", wp, ""),
+         ("MBio", p_bio, ""), ("MBone", p_bone, ""), ("MShadow", p_shadow, "")],
+    )
+    EDITOR.connect_material_property(mut_base, "", unreal.MaterialProperty.MP_BASE_COLOR)
+
+    mut_em = make_custom(
+        material,
+        """
+            float bio = saturate(MBio);
+            float bone = saturate(MBone);
+            float shd = saturate(MShadow);
+            float ndotv = saturate(dot(normalize(WorldNormal), normalize(CameraVec)));
+            float fres = pow(1.0 - ndotv, 2.2);
+
+            // Bio-Luminous: pulsing electric cyan-aqua neural veins + strong rim charge
+            float vein = pow(saturate(0.5 + 0.5 * sin(WorldPos.x * 0.12 - PhaseTime * 4.2 + sin(WorldPos.z * 0.16) * 2.0)), 6.0);
+            float pulse = 0.75 + 0.25 * sin(PhaseTime * 3.8);
+            float3 bioGlow = (float3(0.08, 0.96, 1.00) * (vein * 1.85 + fres * 1.45) + float3(0.92, 0.98, 0.42) * vein * 0.45) * pulse * bio;
+
+            // Armored Bone: warm sovereign amber-gold armor edge highlights
+            float3 boneGlow = float3(1.00, 0.76, 0.28) * (fres * 0.52) * bone;
+
+            // Abyssal Shadow: haunting crimson-violet spectral aura along fins & spine
+            float wisp = 0.68 + 0.32 * sin(PhaseTime * 3.2 + WorldPos.z * 0.08);
+            float3 shdGlow = lerp(float3(0.62, 0.08, 0.98), float3(1.00, 0.12, 0.38), fres) * (fres * 1.65 * wisp) * shd;
+
+            return BaseEm + bioGlow + boneGlow + shdGlow;
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("BaseEm", base_emissive_expr, ""), ("WorldPos", wp, ""), ("WorldNormal", wn, ""),
+         ("CameraVec", cam, ""), ("PhaseTime", tm, ""),
+         ("MBio", p_bio, ""), ("MBone", p_bone, ""), ("MShadow", p_shadow, "")],
+    )
+    EDITOR.connect_material_property(mut_em, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
 
 
 # ============================================================================
@@ -1306,10 +1387,12 @@ def fish_surface(folder, prefix, label, normal, roughness, scale_normal_tex, cau
     if skeletal:
         material.set_editor_property("used_with_skeletal_mesh", True)
 
-    albedo_node = wire(material, unreal.MaterialExpressionTextureSample,
-                       unreal.MaterialProperty.MP_BASE_COLOR, texture=albedo)
+    albedo_node = EDITOR.create_material_expression(material, unreal.MaterialExpressionTextureSample)
+    albedo_node.set_editor_property("texture", albedo)
+    albedo_node.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
 
     if slot_kind == "eye":
+        EDITOR.connect_material_property(albedo_node, "", unreal.MaterialProperty.MP_BASE_COLOR)
         wire_clear_coat(material, 1.0, 0.02)
         wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.04)
         wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=1.0)
@@ -1327,13 +1410,15 @@ def fish_surface(folder, prefix, label, normal, roughness, scale_normal_tex, cau
             EDITOR.connect_material_expressions(albedo_node, "", sss_mul, "A")
             EDITOR.connect_material_expressions(sss_gain, "", sss_mul, "B")
             EDITOR.connect_material_property(sss_mul, "", sss_prop)
-        add_underwater_fish_sheen(material, (0.35, 0.85, 0.96), caustics_tex, caustic_strength=0.14)
+        em = add_underwater_fish_sheen(material, (0.35, 0.85, 0.96), caustics_tex, caustic_strength=0.14, connect_emissive=False)
+        wire_evolution_mutation_overlay(material, albedo_node, em)
     else:
         wire_clear_coat(material, 0.94, 0.05)
         wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=min(roughness, .17))
         wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.88)
         wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_METALLIC, r=.16)
-        add_underwater_fish_sheen(material, (0.28, 0.86, 0.96), caustics_tex, caustic_strength=0.26)
+        em = add_underwater_fish_sheen(material, (0.28, 0.86, 0.96), caustics_tex, caustic_strength=0.26, connect_emissive=False)
+        wire_evolution_mutation_overlay(material, albedo_node, em)
 
     if normal:
         base_norm_tex = import_normal_texture(folder / f"{prefix}_{label}_Normal.png", tex_dir, flip_green=True)
@@ -1502,14 +1587,14 @@ def build_moray_materials(scale_normal_tex, caustics_tex):
         unreal.CustomMaterialOutputType.CMOT_FLOAT3,
         [("BodyCoord", body_coord, "")],
     )
-    EDITOR.connect_material_property(skin_col, "", unreal.MaterialProperty.MP_BASE_COLOR)
     if scale_normal_tex:
         uv = EDITOR.create_material_expression(skin, unreal.MaterialExpressionTextureCoordinate)
         uv.set_editor_property("u_tiling", 9.0)
         uv.set_editor_property("v_tiling", 4.5)
         ns = sample_tex(skin, scale_normal_tex, uv, unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
         EDITOR.connect_material_property(ns, "", unreal.MaterialProperty.MP_NORMAL)
-    add_underwater_fish_sheen(skin, (0.28, 0.56, 0.42), caustics_tex, caustic_strength=0.22)
+    skin_em = add_underwater_fish_sheen(skin, (0.28, 0.56, 0.42), caustics_tex, caustic_strength=0.22, connect_emissive=False)
+    wire_evolution_mutation_overlay(skin, skin_col, skin_em)
     add_fish_animation(skin, serpentine=True)
     finish(skin)
 
@@ -1518,15 +1603,16 @@ def build_moray_materials(scale_normal_tex, caustics_tex):
     fins.set_editor_property("blend_mode", unreal.BlendMode.BLEND_OPAQUE)
     fins.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_SUBSURFACE)
     fins.set_editor_property("two_sided", True)
-    wire(fins, unreal.MaterialExpressionConstant3Vector, unreal.MaterialProperty.MP_BASE_COLOR,
-         constant=unreal.LinearColor(0.12, 0.14, 0.07, 1))
+    fin_base = EDITOR.create_material_expression(fins, unreal.MaterialExpressionConstant3Vector)
+    fin_base.set_editor_property("constant", unreal.LinearColor(0.12, 0.14, 0.07, 1))
     wire(fins, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.36)
     wire(fins, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.55)
     sss_prop = find_material_property("MP_SUBSURFACE_COLOR")
     if sss_prop is not None:
         wire(fins, unreal.MaterialExpressionConstant3Vector, sss_prop,
              constant=unreal.LinearColor(0.18, 0.22, 0.09, 1))
-    add_underwater_fish_sheen(fins, (0.26, 0.48, 0.34), caustics_tex, caustic_strength=0.14)
+    fin_em = add_underwater_fish_sheen(fins, (0.26, 0.48, 0.34), caustics_tex, caustic_strength=0.14, connect_emissive=False)
+    wire_evolution_mutation_overlay(fins, fin_base, fin_em)
     add_fish_animation(fins, serpentine=True)
     finish(fins)
 
@@ -1820,6 +1906,225 @@ def import_procedural_creature(obj_path, materials_by_key):
     return mesh
 
 
+def build_shipwreck_materials(rock_albedo, rock_normal, rock_orm, caustics_tex, env_mpc=None):
+    """Weathered sunken ship timber, rusted iron hull plating & glowing underwater wreck lanterns (#147)."""
+    hull = new_material("M_NurseryShipwreckHull")
+    EDITOR.delete_all_material_expressions(hull)
+    hull.set_editor_property("blend_mode", unreal.BlendMode.BLEND_OPAQUE)
+    hull.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+    hull.set_editor_property("used_with_nanite", False)
+    hull.set_editor_property("two_sided", True)
+
+    wp = EDITOR.create_material_expression(hull, unreal.MaterialExpressionWorldPosition)
+    wn = EDITOR.create_material_expression(hull, unreal.MaterialExpressionVertexNormalWS)
+    uv_w = make_custom(hull, "return WorldPos.xy * 0.0042 + WorldPos.z * 0.0028;",
+                       unreal.CustomMaterialOutputType.CMOT_FLOAT2, [("WorldPos", wp, "")])
+    alb = sample_tex(hull, rock_albedo, uv_w, unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    nrm = sample_tex(hull, rock_normal, uv_w, unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    orm = sample_tex(hull, rock_orm, uv_w, unreal.MaterialSamplerType.SAMPLERTYPE_MASKS)
+
+    base_col = make_custom(
+        hull,
+        """
+            float grain = 0.5 + 0.5 * sin(WorldPos.x * 0.12 + sin(WorldPos.z * 0.04) * 3.0);
+            float rustMask = smoothstep(0.35, 0.85, 0.5 + 0.5 * sin(WorldPos.x * 0.009 - WorldPos.y * 0.011 + WorldPos.z * 0.014));
+            float mossMask = smoothstep(0.28, 0.82, WorldNormal.z);
+            float3 timber = float3(0.16, 0.11, 0.075) * (0.78 + 0.44 * grain);
+            float3 rust   = float3(0.28, 0.10, 0.045);
+            float3 algae  = float3(0.08, 0.24, 0.16);
+            float3 c = lerp(timber, rust, rustMask * 0.62);
+            c = lerp(c, algae, mossMask * 0.45);
+            return c * (0.72 + 0.55 * TexAlb);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("TexAlb", alb, ""), ("WorldPos", wp, ""), ("WorldNormal", wn, "")],
+    )
+    rough = make_custom(hull, "return lerp(0.52, 0.88, ORM.g);",
+                        unreal.CustomMaterialOutputType.CMOT_FLOAT1, [("ORM", orm, "")])
+    caust = build_voronoi_caustics_expr(hull, caustics_tex, strength=0.58, scale=0.0018, env_mpc=env_mpc)
+    EDITOR.connect_material_property(base_col, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    EDITOR.connect_material_property(nrm, "", unreal.MaterialProperty.MP_NORMAL)
+    EDITOR.connect_material_property(rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
+    wire(hull, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_METALLIC, r=0.28)
+    EDITOR.connect_material_property(caust, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    finish(hull)
+
+    lantern = new_material("M_NurseryShipwreckLantern")
+    EDITOR.delete_all_material_expressions(lantern)
+    lantern.set_editor_property("blend_mode", unreal.BlendMode.BLEND_OPAQUE)
+    lantern.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    lwp = EDITOR.create_material_expression(lantern, unreal.MaterialExpressionWorldPosition)
+    ltm = EDITOR.create_material_expression(lantern, unreal.MaterialExpressionTime)
+    glow = make_custom(
+        lantern,
+        """
+            float flicker = 0.82 + 0.18 * sin(PhaseTime * 4.5 + WorldPos.x * 0.02) * cos(PhaseTime * 2.1);
+            float warmMix = 0.5 + 0.5 * sin(WorldPos.x * 0.006 + WorldPos.y * 0.006);
+            float3 amber = float3(1.00, 0.72, 0.24) * 4.2;
+            float3 aqua  = float3(0.18, 0.96, 0.92) * 3.8;
+            return lerp(amber, aqua, warmMix * 0.45) * flicker;
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("WorldPos", lwp, ""), ("PhaseTime", ltm, "")],
+    )
+    EDITOR.connect_material_property(glow, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    finish(lantern)
+
+
+def build_mangrove_bark_material(rock_albedo, rock_normal, rock_orm, kelp_albedo, caustics_tex, env_mpc=None):
+    """Submerged tropical Rhizophora mangrove root bark with emerald moss waterline & sunlit golden caustics (#147)."""
+    bark = new_material("M_NurseryMangroveBark")
+    EDITOR.delete_all_material_expressions(bark)
+    bark.set_editor_property("blend_mode", unreal.BlendMode.BLEND_OPAQUE)
+    bark.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+    bark.set_editor_property("used_with_nanite", False)
+
+    wp = EDITOR.create_material_expression(bark, unreal.MaterialExpressionWorldPosition)
+    wn = EDITOR.create_material_expression(bark, unreal.MaterialExpressionVertexNormalWS)
+    uv_b = make_custom(bark, "return float2(WorldPos.x + WorldPos.y, WorldPos.z) * 0.0045;",
+                       unreal.CustomMaterialOutputType.CMOT_FLOAT2, [("WorldPos", wp, "")])
+    r_alb = sample_tex(bark, rock_albedo, uv_b, unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    r_nrm = sample_tex(bark, rock_normal, uv_b, unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    r_orm = sample_tex(bark, rock_orm, uv_b, unreal.MaterialSamplerType.SAMPLERTYPE_MASKS)
+    k_alb = sample_tex(bark, kelp_albedo, uv_b, unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+
+    base_col = make_custom(
+        bark,
+        """
+            float striations = 0.5 + 0.5 * sin((WorldPos.x + WorldPos.y) * 0.16 + sin(WorldPos.z * 0.05) * 2.0);
+            float3 warmBark = float3(0.28, 0.17, 0.095) * (0.76 + 0.42 * striations);
+            float3 deepBark = float3(0.14, 0.12, 0.08);
+            float mossBand = smoothstep(-580.0, -240.0, WorldPos.z) * smoothstep(-0.1, 0.65, WorldNormal.z);
+            float3 c = lerp(deepBark, warmBark, smoothstep(-720.0, -180.0, WorldPos.z));
+            c = lerp(c, lerp(float3(0.12, 0.38, 0.16), KelpAlb * float3(0.45, 0.85, 0.35), 0.5), mossBand * 0.55);
+            return c * (0.78 + 0.48 * RockAlb);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("RockAlb", r_alb, ""), ("KelpAlb", k_alb, ""), ("WorldPos", wp, ""), ("WorldNormal", wn, "")],
+    )
+    rough = make_custom(bark, "return lerp(0.58, 0.90, ORM.g);",
+                        unreal.CustomMaterialOutputType.CMOT_FLOAT1, [("ORM", r_orm, "")])
+    caust = build_voronoi_caustics_expr(bark, caustics_tex, strength=0.88, scale=0.0017, env_mpc=env_mpc)
+    EDITOR.connect_material_property(base_col, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    EDITOR.connect_material_property(r_nrm, "", unreal.MaterialProperty.MP_NORMAL)
+    EDITOR.connect_material_property(rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
+    EDITOR.connect_material_property(caust, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    finish(bark)
+
+
+def build_apex_boss_materials(scale_normal_tex, denticle_normal_tex, caustics_tex):
+    """4 bespoke Apex Bounty Boss materials (#146) with live BossEnraged crimson/cyan/gold flare & Lighthill kinematics!"""
+    def make_boss(name, base_code, glow_rgb, rage_rgb, normal_tex, serpentine=False, rough=0.34, metal=0.12):
+        mat = new_material(name)
+        EDITOR.delete_all_material_expressions(mat)
+        mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_OPAQUE)
+        mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+        wire(mat, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=rough)
+        wire(mat, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=0.72)
+        wire(mat, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_METALLIC, r=metal)
+
+        bc = local_body_coords(mat)
+        col = make_custom(mat, base_code, unreal.CustomMaterialOutputType.CMOT_FLOAT3, [("BodyCoord", bc, "")])
+        EDITOR.connect_material_property(col, "", unreal.MaterialProperty.MP_BASE_COLOR)
+
+        if normal_tex:
+            uv = EDITOR.create_material_expression(mat, unreal.MaterialExpressionTextureCoordinate)
+            uv.set_editor_property("u_tiling", 9.0)
+            uv.set_editor_property("v_tiling", 6.0)
+            ns = sample_tex(mat, normal_tex, uv, unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+            EDITOR.connect_material_property(ns, "", unreal.MaterialProperty.MP_NORMAL)
+
+        wn = EDITOR.create_material_expression(mat, unreal.MaterialExpressionVertexNormalWS)
+        cam = EDITOR.create_material_expression(mat, unreal.MaterialExpressionCameraVectorWS)
+        tm = EDITOR.create_material_expression(mat, unreal.MaterialExpressionTime)
+        p_rage = EDITOR.create_material_expression(mat, unreal.MaterialExpressionScalarParameter)
+        p_rage.set_editor_property("parameter_name", "BossEnraged")
+        p_rage.set_editor_property("default_value", 0.0)
+
+        gr, gg, gb = glow_rgb
+        rr, rg, rb = rage_rgb
+        boss_em = make_custom(
+            mat,
+            f"""
+                float ndotv = saturate(dot(normalize(WorldNormal), normalize(CameraVec)));
+                float fres = pow(1.0 - ndotv, 2.1);
+                float pulse = 0.70 + 0.30 * sin(PhaseTime * lerp(2.8, 7.2, saturate(Enraged)));
+                float scar = pow(saturate(0.5 + 0.5 * sin(BodyCoord.x * 26.0 + BodyCoord.y * 14.0)), 8.0);
+                float3 baseG = float3({gr:.4f}, {gg:.4f}, {gb:.4f}) * (fres * 0.72 + scar * 0.58);
+                float3 rageG = float3({rr:.4f}, {rg:.4f}, {rb:.4f}) * (fres * 1.95 + scar * 1.45) * saturate(Enraged);
+                return (baseG + rageG) * pulse;
+            """,
+            unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+            [("BodyCoord", bc, ""), ("WorldNormal", wn, ""), ("CameraVec", cam, ""),
+             ("PhaseTime", tm, ""), ("Enraged", p_rage, "")],
+        )
+        em = build_voronoi_caustics_expr(mat, caustics_tex, strength=0.30, scale=0.0020, extra_emissive_expr=boss_em)
+        EDITOR.connect_material_property(em, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+        add_fish_animation(mat, serpentine=serpentine)
+        return finish(mat)
+
+    # 1. OLD SCAR (Andaman Lagoon Elder Battle-Scarred Reef Shark)
+    make_boss(
+        "M_BossOldScar",
+        """
+            float along = BodyCoord.x; float h = BodyCoord.y;
+            float3 dorsal = float3(0.08, 0.09, 0.11);
+            float3 flank  = float3(0.18, 0.19, 0.21);
+            float3 belly  = float3(0.68, 0.70, 0.72);
+            float3 c = lerp(lerp(belly, flank, smoothstep(0.24, 0.48, h)), dorsal, smoothstep(0.54, 0.84, h));
+            float slash = smoothstep(0.92, 0.99, sin(along * 32.0 + h * 11.0)) * smoothstep(0.25, 0.85, along);
+            return lerp(c, float3(0.74, 0.14, 0.12), slash * 0.88);
+        """,
+        glow_rgb=(0.92, 0.20, 0.14), rage_rgb=(1.00, 0.12, 0.08),
+        normal_tex=denticle_normal_tex, serpentine=False, rough=0.42, metal=0.06,
+    )
+
+    # 2. PHANTOM (Abyssal Drop-Off Spectral Bioluminescent Giant Moray)
+    make_boss(
+        "M_BossPhantom",
+        """
+            float along = BodyCoord.x; float h = BodyCoord.y;
+            float veins = smoothstep(0.75, 0.96, sin(along * 42.0 + cos(h * 16.0) * 2.5));
+            float3 paleBody = lerp(float3(0.56, 0.52, 0.72), float3(0.16, 0.10, 0.30), smoothstep(0.30, 0.85, h));
+            return lerp(paleBody, float3(0.14, 0.92, 1.00), veins * 0.72);
+        """,
+        glow_rgb=(0.18, 0.88, 1.00), rage_rgb=(0.95, 0.16, 0.92),
+        normal_tex=scale_normal_tex, serpentine=True, rough=0.28, metal=0.14,
+    )
+
+    # 3. IRONJAW (Sunken Shipwreck Armored Dreadnought Barracuda)
+    make_boss(
+        "M_BossIronjaw",
+        """
+            float along = BodyCoord.x; float h = BodyCoord.y;
+            float plate = smoothstep(0.25, 0.75, sin(along * 52.0 - h * 5.0));
+            float3 ironBack = float3(0.14, 0.12, 0.11);
+            float3 bronzeFlank = float3(0.54, 0.38, 0.22);
+            float3 steelBelly = float3(0.72, 0.74, 0.78);
+            float3 c = lerp(lerp(steelBelly, bronzeFlank, smoothstep(0.22, 0.56, h)), ironBack, smoothstep(0.62, 0.90, h));
+            return lerp(c, float3(0.95, 0.52, 0.14), plate * smoothstep(0.55, 0.88, h) * 0.55);
+        """,
+        glow_rgb=(1.00, 0.62, 0.18), rage_rgb=(1.00, 0.28, 0.06),
+        normal_tex=scale_normal_tex, serpentine=False, rough=0.22, metal=0.62,
+    )
+
+    # 4. MANGROVE KING (Mangrove Nursery Ancient Sovereign Goliath Grouper)
+    make_boss(
+        "M_BossMangroveKing",
+        """
+            float along = BodyCoord.x; float h = BodyCoord.y;
+            float spots = smoothstep(0.35, 0.82, sin(along * 40.0) * cos(h * 22.0));
+            float3 emeraldBack = float3(0.06, 0.28, 0.16);
+            float3 goldFlank   = float3(0.76, 0.56, 0.14);
+            float3 creamBelly  = float3(0.84, 0.80, 0.58);
+            float3 c = lerp(lerp(creamBelly, goldFlank, smoothstep(0.20, 0.55, h)), emeraldBack, smoothstep(0.60, 0.90, h));
+            return lerp(c, float3(1.00, 0.82, 0.24), spots * 0.65);
+        """,
+        glow_rgb=(0.98, 0.80, 0.22), rage_rgb=(1.00, 0.36, 0.10),
+        normal_tex=scale_normal_tex, serpentine=False, rough=0.26, metal=0.28,
+    )
+
+
 def main():
     # 1. Import UI Logo + Ability Icons + Upgraded 512px Fish Scales Normal Map.
     for ui_file in ("T_UI_Logo.png", "T_UI_Icon_Lunge.png", "T_UI_Icon_Dart.png", "T_UI_Icon_CoilStrike.png"):
@@ -1910,9 +2215,10 @@ def main():
     for name in ("LimestoneBoulder", "LimestoneShelf", "Staghorn", "PlateCoral", "TubeSponges", "Seagrass", "Kelp"):
         import_static(REEF / f"{name}.fbx", "/Game/Imported/Reef", nanite=True)
 
-    # Concave hollow swim-through karst arch: ZERO simple convex hull, exact per-poly pillars!
-    if (MESH_DIR / "reef_arch_karst.obj").is_file():
-        import_static(MESH_DIR / "reef_arch_karst.obj", "/Game/Imported/Reef", nanite=False, replace=True, complex_concave=True)
+    # Concave hollow swim-through karst arch, sunken shipwreck & mangrove root cathedrals: exact per-poly collision!
+    for concave_fname in ("reef_arch_karst.obj", "shipwreck_hull.obj", "shipwreck_ribs.obj", "mangrove_root_cluster.obj"):
+        if (MESH_DIR / concave_fname).is_file():
+            import_static(MESH_DIR / concave_fname, "/Game/Imported/Reef", nanite=False, replace=True, complex_concave=True)
 
     nanite_reef_objs = (
         "reef_boulder_craggy.obj",
@@ -1934,7 +2240,7 @@ def main():
         if (MESH_DIR / fname).is_file():
             import_static(MESH_DIR / fname, "/Game/Imported/Reef", nanite=False, replace=True)
 
-    # 5. Build Global Day/Night/Biolum MPC + Subnautica-2 Phase B Photoreal Environment Shaders & Mass Boids!
+    # 5. Build Global Day/Night/Biolum MPC + Subnautica-2 Phase B & C Photoreal Environment Shaders, Bosses & Mass Boids!
     env_mpc = create_environment_mpc()
     build_seabed_sand_material(sand_alb, sand_nrm, sand_orm, rock_alb, rock_nrm, coral_alb, caustics_tex, env_mpc=env_mpc)
     build_triplanar_limestone_material(rock_alb, rock_nrm, rock_orm, sand_alb, caustics_tex, env_mpc=env_mpc)
@@ -1945,6 +2251,9 @@ def main():
     build_pbr_anemone_material(coral_nrm, caustics_tex, env_mpc=env_mpc)
     build_pbr_kelp_material(kelp_alb, kelp_nrm, kelp_orm, caustics_tex, env_mpc=env_mpc)
     build_mass_boids_material(scale_normal, caustics_tex, env_mpc=env_mpc)
+    build_shipwreck_materials(rock_alb, rock_nrm, rock_orm, caustics_tex, env_mpc=env_mpc)
+    build_mangrove_bark_material(rock_alb, rock_nrm, rock_orm, kelp_alb, caustics_tex, env_mpc=env_mpc)
+    build_apex_boss_materials(scale_normal, denticle_nrm, caustics_tex)
 
     build_snells_window_water(water_wave_nrm, caustics_tex, env_mpc=env_mpc)
     build_god_ray_material(env_mpc=env_mpc)

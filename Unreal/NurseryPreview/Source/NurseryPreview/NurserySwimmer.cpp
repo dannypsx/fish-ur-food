@@ -4,6 +4,7 @@
 
 #include "Camera/CameraComponent.h"
 #include "Components/PointLightComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
 
@@ -19,9 +20,9 @@ namespace
 
 float ANurserySwimmer::GetAbilityCooldownDuration() const
 {
-    if (IsClownfish()) return 5.f;
-    if (IsMoray())     return 7.f;
-    return 6.f;
+    const float Base = IsClownfish() ? 5.f : (IsMoray() ? 7.f : 6.f);
+    const ANurseryPreviewMode* Mode = GetWorld() ? Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()) : nullptr;
+    return Base * (Mode ? Mode->GetMutationCooldownMult(Species) : 1.0f);
 }
 
 FText ANurserySwimmer::GetAbilityDisplayName() const
@@ -86,6 +87,40 @@ void ANurserySwimmer::RefreshEvolutionStats()
     const float Ratio = MaxHealth > 1.f ? (Health / MaxHealth) : 1.f;
     MaxHealth = NewMax;
     Health = FMath::Clamp(NewMax * Ratio, 1.f, NewMax);
+    ApplyMutationVisuals();
+}
+
+EEvolutionMutation ANurserySwimmer::GetActiveMutation() const
+{
+    const ANurseryPreviewMode* Mode = GetWorld() ? Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()) : nullptr;
+    return Mode ? Mode->GetEquippedMutation(Species) : EEvolutionMutation::None;
+}
+
+void ANurserySwimmer::HealPercent(float Frac)
+{
+    if (Frac > 0.f && MaxHealth > 0.f)
+        Health = FMath::Clamp(Health + MaxHealth * Frac, 1.f, MaxHealth);
+}
+
+void ANurserySwimmer::ApplyMutationVisuals()
+{
+    const EEvolutionMutation Mut = GetActiveMutation();
+    const float BioVal = Mut == EEvolutionMutation::BioLuminous ? 1.f : 0.f;
+    const float BoneVal = Mut == EEvolutionMutation::ArmoredBone ? 1.f : 0.f;
+    const float ShadowVal = Mut == EEvolutionMutation::AbyssShadow ? 1.f : 0.f;
+
+    if (Fish)
+    {
+        Fish->SetScalarParameterValueOnMaterials(TEXT("MutationBio"), BioVal);
+        Fish->SetScalarParameterValueOnMaterials(TEXT("MutationBone"), BoneVal);
+        Fish->SetScalarParameterValueOnMaterials(TEXT("MutationShadow"), ShadowVal);
+    }
+    if (SkeletalFish)
+    {
+        SkeletalFish->SetScalarParameterValueOnMaterials(TEXT("MutationBio"), BioVal);
+        SkeletalFish->SetScalarParameterValueOnMaterials(TEXT("MutationBone"), BoneVal);
+        SkeletalFish->SetScalarParameterValueOnMaterials(TEXT("MutationShadow"), ShadowVal);
+    }
 }
 
 bool ANurserySwimmer::ExecuteAbility()
@@ -190,19 +225,48 @@ void ANurserySwimmer::UpdateShowcase(float DeltaSeconds, bool bShowcase)
 
     if (ShowcaseLight->IsVisible() != bShowcase)
         ShowcaseLight->SetVisibility(bShowcase);
+    const ANurseryPreviewMode* ModeForDof = GetWorld() ? Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()) : nullptr;
+    const EEvolutionMutation ActiveMut = GetActiveMutation();
     if (bShowcase)
     {
         ShowcaseLight->SetRelativeLocation(FVector(-18.0, -88.0, 87.0));
-        // Per-species cinematic rim tinting (warm coral-aqua / sunlit tropical / emerald moray).
-        const FLinearColor RimCol = IsMoray()
+        // Per-species & per-mutation cinematic rim tinting!
+        FLinearColor RimCol = IsMoray()
             ? FLinearColor(0.42f, 0.96f, 0.72f)
             : (IsClownfish() ? FLinearColor(0.76f, 0.92f, 1.00f) : FLinearColor(0.66f, 0.86f, 1.00f));
+        if (ActiveMut == EEvolutionMutation::BioLuminous)
+            RimCol = FLinearColor(0.16f, 0.96f, 1.00f);
+        else if (ActiveMut == EEvolutionMutation::ArmoredBone)
+            RimCol = FLinearColor(1.00f, 0.84f, 0.44f);
+        else if (ActiveMut == EEvolutionMutation::AbyssShadow)
+            RimCol = FLinearColor(0.84f, 0.28f, 1.00f);
         ShowcaseLight->SetLightColor(RimCol);
-        ShowcaseLight->SetIntensity(54.f + SpeciesFlareTime * 32.f);
+        ShowcaseLight->SetIntensity(54.f + SpeciesFlareTime * 32.f + (ActiveMut != EEvolutionMutation::None ? 14.f : 0.f));
+    }
+
+    // #147 / #148 Bioluminescent Dive Headlamp inside dark Sunken Shipwreck, Night Dives, Abyss, or Bio-Luminous Mutation!
+    if (BioDiveLight)
+    {
+        const bool bDarkBiome = ModeForDof && (ModeForDof->GetActiveMap() == ENurseryMap::SunkenShipwreck
+            || ModeForDof->GetActiveMap() == ENurseryMap::AbyssalDropOff
+            || ModeForDof->IsNightDiveActive());
+        const bool bBioMut = ActiveMut == EEvolutionMutation::BioLuminous;
+        const bool bWantLight = !bShowcase && (bDarkBiome || bBioMut);
+        if (BioDiveLight->IsVisible() != bWantLight)
+            BioDiveLight->SetVisibility(bWantLight);
+        if (bWantLight)
+        {
+            const bool bWreck = ModeForDof && ModeForDof->GetActiveMap() == ENurseryMap::SunkenShipwreck;
+            const FLinearColor DiveCol = bBioMut
+                ? FLinearColor(0.18f, 0.96f, 1.00f)
+                : (bWreck ? FLinearColor(0.55f, 0.95f, 0.86f) : FLinearColor(0.32f, 0.82f, 1.00f));
+            BioDiveLight->SetLightColor(DiveCol);
+            BioDiveLight->SetIntensity(bBioMut ? 3200.f : (bWreck ? 2600.f : 1850.f));
+            BioDiveLight->SetAttenuationRadius(bBioMut ? 1350.f : 1120.f);
+        }
     }
 
     // Cinematic BBC Blue Planet shallow Depth-of-Field Bokeh during Hub showcase or Photo Mode (100% sharp during active diving!).
-    const ANurseryPreviewMode* ModeForDof = GetWorld() ? Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()) : nullptr;
     const bool bPhotoDof = ModeForDof && ModeForDof->IsPhotoModeActive() && ModeForDof->IsPhotoDofEnabled();
     if (Camera)
     {
@@ -311,18 +375,28 @@ void ANurserySwimmer::UpdateUnderwaterGrade()
     const ANurseryPreviewMode* Mode = GetWorld() ? Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()) : nullptr;
     const float NightF = Mode ? Mode->GetNightFactor() : 0.f;
     const float DuskF = Mode ? Mode->GetDuskFactor() : 0.f;
+    const ENurseryMap ActiveMap = Mode ? Mode->GetActiveMap() : ENurseryMap::AndamanLagoon;
+    const bool bWreckMap = ActiveMap == ENurseryMap::SunkenShipwreck;
+    const bool bMangroveMap = ActiveMap == ENurseryMap::MangroveNursery;
 
     FPostProcessSettings& Grade = Camera->PostProcessSettings;
-    Grade.ColorContrast = FVector4(1.12 + 0.08 * FrenzyBoost + 0.06 * NightF, 1.12 + 0.05 * FrenzyBoost + 0.05 * NightF, 1.12 + 0.06 * NightF, 1.0);
-    const FVector4 DayGain = FMath::Lerp(FVector4(1.02, 1.0, .99, 1.), FVector4(.81, .94, 1.07, 1.), Depth);
+    Grade.ColorContrast = FVector4(
+        1.12 + 0.08 * FrenzyBoost + 0.06 * NightF + (bWreckMap ? 0.06 : 0.0),
+        1.12 + 0.05 * FrenzyBoost + 0.05 * NightF + (bWreckMap ? 0.05 : 0.0),
+        1.12 + 0.06 * NightF + (bWreckMap ? 0.05 : 0.0), 1.0);
+    FVector4 DayGain = FMath::Lerp(FVector4(1.02, 1.0, .99, 1.), FVector4(.81, .94, 1.07, 1.), Depth);
+    if (bWreckMap)
+        DayGain = FVector4(0.82, 0.96, 0.94, 1.0);
+    else if (bMangroveMap)
+        DayGain = FVector4(0.98, 1.06, 0.88, 1.0);
     const FVector4 DuskGain(1.08, 0.94, 0.88, 1.0);
     const FVector4 NightGain(0.76, 0.94, 1.14, 1.0);
     const FVector4 TimeGain = FMath::Lerp(FMath::Lerp(DayGain, DuskGain, DuskF * 0.55f), NightGain, NightF);
     Grade.ColorGain = TimeGain + FVector4(0.14 * FrenzyBoost, 0.06 * FrenzyBoost, -0.05 * FrenzyBoost, 0.0);
     Grade.ColorGainShadows = FMath::Lerp(FMath::Lerp(FVector4(.77, .89, 1.02, 1.), FVector4(.58, .74, 1.03, 1.), Depth), FVector4(.42, .64, .98, 1.), NightF);
     Grade.ColorGainHighlights = FMath::Lerp(FVector4(1.08, 1.025, .93, 1.), FVector4(.93, .99, 1.065, 1.), Depth)
-        + FVector4(0.12 * FrenzyBoost + 0.08 * DuskF, 0.05 * FrenzyBoost, -0.04 * FrenzyBoost + 0.06 * NightF, 0.0);
-    Grade.VignetteIntensity = FMath::Lerp(.21f, .35f, Depth) + .08f * ShowcaseBlend + .10f * FrenzyBoost + .08f * NightF;
-    Grade.BloomIntensity = FMath::Lerp(.32f, .42f, Depth) + .22f * FrenzyBoost + .34f * NightF;
-    Grade.AutoExposureBias = FMath::Lerp(-.42f, -.25f, Depth) - .10f * NightF;
+        + FVector4(0.12 * FrenzyBoost + 0.08 * DuskF, 0.05 * FrenzyBoost + (bMangroveMap ? 0.04 : 0.0), -0.04 * FrenzyBoost + 0.06 * NightF, 0.0);
+    Grade.VignetteIntensity = FMath::Lerp(.21f, .35f, Depth) + .08f * ShowcaseBlend + .10f * FrenzyBoost + .08f * NightF + (bWreckMap ? .10f : 0.f);
+    Grade.BloomIntensity = FMath::Lerp(.32f, .42f, Depth) + .22f * FrenzyBoost + .34f * NightF + (bWreckMap ? .18f : 0.f);
+    Grade.AutoExposureBias = FMath::Lerp(-.42f, -.25f, Depth) - .10f * NightF - (bWreckMap ? .12f : 0.f);
 }

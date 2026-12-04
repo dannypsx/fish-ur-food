@@ -25,8 +25,27 @@ enum class EPlayerSpecies : uint8
 
 enum class ENurseryMap : uint8
 {
-    AndamanLagoon,
-    AbyssalDropOff
+    AndamanLagoon = 0,
+    AbyssalDropOff = 1,
+    SunkenShipwreck = 2,
+    MangroveNursery = 3
+};
+
+enum class EEvolutionMutation : uint8
+{
+    None = 0,
+    BioLuminous = 1,
+    ArmoredBone = 2,
+    AbyssShadow = 3
+};
+
+enum class EApexBossId : uint8
+{
+    None = 0,
+    OldScar = 1,
+    Phantom = 2,
+    Ironjaw = 3,
+    MangroveKing = 4
 };
 
 enum class ENurseryLanguage : uint8
@@ -142,7 +161,8 @@ enum class EContractKind : uint8
     TriggerFrenzy,
     DiscoverSpecies,
     HuntPredator,
-    ForagePlankton
+    ForagePlankton,
+    SlayApexBoss
 };
 
 struct FDiveContract
@@ -177,6 +197,8 @@ struct FDiveReportSummary
     int32 DiscoveryPearls = 0;
     int32 TutorialPearls = 0;
     int32 NightBonusPearls = 0;
+    int32 BossesSlain = 0;
+    int32 BountyPearls = 0;
     int32 TotalPearls = 0;
 };
 
@@ -235,6 +257,10 @@ struct FReefFish
     bool bDenGuard = false;
     bool bGuardRetreated = false;
     bool bHeldByPlayer = false;
+    bool bApexBoss = false;
+    EApexBossId BossId = EApexBossId::None;
+    int32 BossComboLeft = 0;
+    bool bBossEnraged = false;
     float CarcassRoll = 0.f;
     // Biological swimming kinematics (continuous phase, spine C-curve, banking roll, kick-and-glide cycle).
     float SwimPhase = 0.f;
@@ -307,6 +333,35 @@ namespace NurseryRules
     {
         static const int32 Costs[MaxEvolutionTier] = { 30, 65, 110, 170, 250 };
         return (CurrentTier >= 0 && CurrentTier < MaxEvolutionTier) ? Costs[CurrentTier] : 0;
+    }
+
+    inline int32 BaseMutationCost(EEvolutionMutation Mut)
+    {
+        switch (Mut)
+        {
+        case EEvolutionMutation::BioLuminous: return 120;
+        case EEvolutionMutation::ArmoredBone: return 140;
+        case EEvolutionMutation::AbyssShadow: return 160;
+        default:                              return 0;
+        }
+    }
+
+    inline EApexBossId BossForMap(ENurseryMap Map)
+    {
+        switch (Map)
+        {
+        case ENurseryMap::AndamanLagoon:   return EApexBossId::OldScar;
+        case ENurseryMap::AbyssalDropOff:  return EApexBossId::Phantom;
+        case ENurseryMap::SunkenShipwreck: return EApexBossId::Ironjaw;
+        case ENurseryMap::MangroveNursery: return EApexBossId::MangroveKing;
+        default:                           return EApexBossId::OldScar;
+        }
+    }
+
+    inline uint8 BossBitMask(EApexBossId Id)
+    {
+        const uint8 Val = static_cast<uint8>(Id);
+        return (Val >= 1 && Val <= 4) ? static_cast<uint8>(1u << (Val - 1)) : 0u;
     }
 
     inline float VitalityMultForTier(int32 Tier) { return 1.0f + 0.08f * FMath::Clamp(Tier, 0, MaxEvolutionTier); }

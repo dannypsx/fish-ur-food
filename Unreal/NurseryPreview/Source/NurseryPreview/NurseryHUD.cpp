@@ -570,6 +570,19 @@ void ANurseryHUD::ProcessMenuMouseAndRebind(APlayerController* PC, ANurserySwimm
                 if (!Mode->PurchaseEvolution(TargetSp, TargetSt, Player))
                     NurseryAudio::PlayUiHover(GetWorld());
             }
+            else if (Btn.Action == FName("SelectMutation"))
+            {
+                const EPlayerSpecies TargetSp = static_cast<EPlayerSpecies>(FMath::Clamp(Mode->GetEvolutionSpeciesTab(), 0, 2));
+                const EEvolutionMutation Mut = static_cast<EEvolutionMutation>(FMath::Clamp(Btn.Payload, 0, 3));
+                if (!Mode->PurchaseOrEquipMutation(TargetSp, Mut, Player))
+                    NurseryAudio::PlayUiHover(GetWorld());
+            }
+            else if (Btn.Action == FName("UnequipMutation"))
+            {
+                const EPlayerSpecies TargetSp = static_cast<EPlayerSpecies>(FMath::Clamp(Mode->GetEvolutionSpeciesTab(), 0, 2));
+                NurseryAudio::PlayUiClick(GetWorld());
+                Mode->UnequipMutation(TargetSp, Player);
+            }
             else if (Btn.Action == FName("ResetTutorial"))
             {
                 NurseryAudio::PlayUiClick(GetWorld());
@@ -736,9 +749,7 @@ void ANurseryHUD::DrawTitleSanctuary(const ANurserySwimmer* Player, ANurseryPrev
         : (Player->IsMoray()
             ? FgPalette::Loc(bThai, TEXT("Giant Moray"), TEXT("มอเรย์ยักษ์"))
             : FgPalette::Loc(bThai, TEXT("Coral Hind"), TEXT("ปลากะรัง")));
-    const TCHAR* MapShort = Mode->GetActiveMap() == ENurseryMap::AbyssalDropOff
-        ? FgPalette::Loc(bThai, TEXT("Abyssal Drop-Off"), TEXT("ร่องน้ำลึก"))
-        : FgPalette::Loc(bThai, TEXT("Andaman Lagoon"), TEXT("อ่าวปะการัง"));
+    const FString MapShort = ANurseryPreviewMode::GetMapDisplayName(Mode->GetActiveMap(), bThai);
     const TCHAR* ModeShort = Mode->GetDiveMode() == ENurseryDiveMode::FreeSwim
         ? FgPalette::Loc(bThai, TEXT("Free Swim"), TEXT("ว่ายอิสระ"))
         : (Mode->GetDiveMode() == ENurseryDiveMode::Timed
@@ -746,7 +757,7 @@ void ANurseryHUD::DrawTitleSanctuary(const ANurserySwimmer* Player, ANurseryPrev
             : (Mode->GetDiveMode() == ENurseryDiveMode::Survival
                 ? FgPalette::Loc(bThai, TEXT("Survival"), TEXT("เอาตัวรอด"))
                 : FgPalette::Loc(bThai, TEXT("Campaign"), TEXT("ภารกิจ"))));
-    const FString LoadoutLine = FString::Printf(TEXT("%s  ·  %s  ·  %s"), SpecShort, MapShort, ModeShort);
+    const FString LoadoutLine = FString::Printf(TEXT("%s  ·  %s  ·  %s"), SpecShort, *MapShort, ModeShort);
 
     // 2. CLEAN SANCTUARY VERTICAL MENU (6 crisp items — zero clutter!)
     {
@@ -774,7 +785,7 @@ void ANurseryHUD::DrawTitleSanctuary(const ANurserySwimmer* Player, ANurseryPrev
 
     DrawClickButton(LeftX, CurY, MenuW, 48.f,
         FgPalette::Loc(bThai, TEXT("FISH & REEF PREP"), TEXT("เลือกปลา & แผนที่ทะเล")),
-        FgPalette::Loc(bThai, TEXT("3 Species · 2 Biomes · 4 Modes"), TEXT("เปลี่ยนชนิดปลา แผนที่ โหมด & ความยาก")),
+        FgPalette::Loc(bThai, TEXT("3 Species · 4 Biomes · 4 Modes"), TEXT("เปลี่ยนชนิดปลา แผนที่ทั้ง 4 โซน & โหมด")),
         FName("OpenLoadout"), 0, false, FgPalette::GoldAccent, FallbackFont, 15, UiAlpha);
     CurY += 56.f;
 
@@ -854,7 +865,7 @@ void ANurseryHUD::DrawLoadoutPrep(const ANurserySwimmer* Player, ANurseryPreview
     const bool bClown = Player->IsClownfish();
     const bool bMoray = Player->IsMoray();
     const bool bHind = !bClown && !bMoray;
-    const bool bAbyssMap = Mode->GetActiveMap() == ENurseryMap::AbyssalDropOff;
+    const ENurseryMap ActiveMap = Mode->GetActiveMap();
     const ENurseryDiveMode DiveMode = Mode->GetDiveMode();
 
     // Subtle top header wash only so center aquarium stage stays crystal clear!
@@ -908,22 +919,42 @@ void ANurseryHUD::DrawLoadoutPrep(const ANurserySwimmer* Player, ANurseryPreview
         const float PanelW = 262.f;
         float CurY = 120.f;
 
-        DrawVecText(FgPalette::Loc(bThai, TEXT("OCEAN BIOME"), TEXT("แผนที่มหาสมุทร")),
+        DrawVecText(FgPalette::Loc(bThai, TEXT("OCEAN BIOME (4 ZONES)"), TEXT("แผนที่มหาสมุทร (4 โซน)")),
             LeftX + 4.f, CurY, FgPalette::WithAlpha(FgPalette::AquaAccent, UiAlpha), 12, FallbackFont, true);
         CurY += 18.f;
 
-        DrawClickButton(LeftX, CurY, PanelW, 48.f,
-            FgPalette::Loc(bThai, TEXT("Andaman Lagoon"), TEXT("อ่าวปะการังอันดามัน")),
-            FgPalette::Loc(bThai, TEXT("Sunlit Reef · 1 Reef Shark"), TEXT("แนวปะการังน้ำใส · ฉลาม 1 ตัว")),
+        const float MapTileW = (PanelW - 6.f) * 0.5f;
+        const auto BiomeSub = [&](EApexBossId BId, const TCHAR* En, const TCHAR* Th) -> FString
+        {
+            if (Mode->IsBossDefeatedEver(BId))
+                return FgPalette::Loc(bThai, TEXT("[BOSS SLAIN]"), TEXT("[พิชิตบอสแล้ว]"));
+            return FgPalette::Loc(bThai, En, Th);
+        };
+
+        DrawClickButton(LeftX, CurY, MapTileW, 48.f,
+            FgPalette::Loc(bThai, TEXT("Lagoon"), TEXT("อ่าวปะการัง")),
+            BiomeSub(EApexBossId::OldScar, TEXT("Boss: Old Scar"), TEXT("บอส: ไอ้แผลเป็น")),
             FName("SelectMap"), static_cast<int32>(ENurseryMap::AndamanLagoon),
-            !bAbyssMap, FgPalette::AquaAccent, FallbackFont, 14, UiAlpha);
+            ActiveMap == ENurseryMap::AndamanLagoon, FgPalette::AquaAccent, FallbackFont, 12, UiAlpha);
+
+        DrawClickButton(LeftX + MapTileW + 6.f, CurY, MapTileW, 48.f,
+            FgPalette::Loc(bThai, TEXT("Abyss"), TEXT("ร่องน้ำลึก")),
+            BiomeSub(EApexBossId::Phantom, TEXT("Boss: Phantom"), TEXT("บอส: เงามรณะ")),
+            FName("SelectMap"), static_cast<int32>(ENurseryMap::AbyssalDropOff),
+            ActiveMap == ENurseryMap::AbyssalDropOff, FgPalette::AbyssBlue, FallbackFont, 12, UiAlpha);
         CurY += 54.f;
 
-        DrawClickButton(LeftX, CurY, PanelW, 48.f,
-            FgPalette::Loc(bThai, TEXT("Abyssal Drop-Off"), TEXT("ร่องน้ำลึกอันดามัน")),
-            FgPalette::Loc(bThai, TEXT("Deep Trench · 2 Sharks · 3 Cudas"), TEXT("หุบเหวลึก · ฉลาม 2 · บาราคูดา 3")),
-            FName("SelectMap"), static_cast<int32>(ENurseryMap::AbyssalDropOff),
-            bAbyssMap, FgPalette::AbyssBlue, FallbackFont, 14, UiAlpha);
+        DrawClickButton(LeftX, CurY, MapTileW, 48.f,
+            FgPalette::Loc(bThai, TEXT("Shipwreck"), TEXT("ซากเรือจม")),
+            BiomeSub(EApexBossId::Ironjaw, TEXT("Boss: Ironjaw"), TEXT("บอส: เขี้ยวเหล็ก")),
+            FName("SelectMap"), static_cast<int32>(ENurseryMap::SunkenShipwreck),
+            ActiveMap == ENurseryMap::SunkenShipwreck, FgPalette::AmberWarn, FallbackFont, 12, UiAlpha);
+
+        DrawClickButton(LeftX + MapTileW + 6.f, CurY, MapTileW, 48.f,
+            FgPalette::Loc(bThai, TEXT("Mangrove"), TEXT("ป่าชายเลน")),
+            BiomeSub(EApexBossId::MangroveKing, TEXT("Boss: King"), TEXT("บอส: ราชันย์")),
+            FName("SelectMap"), static_cast<int32>(ENurseryMap::MangroveNursery),
+            ActiveMap == ENurseryMap::MangroveNursery, FgPalette::MorayEmerald, FallbackFont, 12, UiAlpha);
         CurY += 60.f;
 
         DrawVecText(FgPalette::Loc(bThai, TEXT("GAME MODE"), TEXT("โหมดการเล่น")),
@@ -1010,8 +1041,8 @@ void ANurseryHUD::DrawLoadoutPrep(const ANurserySwimmer* Player, ANurseryPreview
     {
         const float CardW = 276.f;
         const float CardX = W - CardW - 24.f;
-        const float CardY = 128.f;
-        const float CardH = 442.f;
+        const float CardY = 118.f;
+        const float CardH = 516.f;
 
         DrawChamferPanel(CardX, CardY, CardW, CardH, 10.f,
             FgPalette::WithAlpha(FgPalette::DarkCard, UiAlpha),
@@ -1101,6 +1132,31 @@ void ANurseryHUD::DrawLoadoutPrep(const ANurserySwimmer* Player, ANurseryPreview
             FgPalette::WithAlpha(bClown ? FgPalette::AquaAccent : (bMoray ? FgPalette::MorayEmerald : FgPalette::GoldAccent), UiAlpha),
             14, FallbackFont, true);
         DrawVecText(SkillDesc, CardX + 82.f, Sy + 28.f, FgPalette::WithAlpha(FgPalette::TextMuted, UiAlpha), 11, FallbackFont, false);
+        Sy += 68.f;
+
+        // #148 Active Evolution Mutation + #146 Biome Apex Bounty Target
+        const EEvolutionMutation EqMut = Mode->GetEquippedMutation(CurSp);
+        const FLinearColor MutCol = EqMut == EEvolutionMutation::BioLuminous ? FgPalette::AquaAccent
+            : (EqMut == EEvolutionMutation::ArmoredBone ? FgPalette::GoldAccent
+            : (EqMut == EEvolutionMutation::AbyssShadow ? FLinearColor(0.78f, 0.34f, 1.0f, 1.f) : FgPalette::TextMuted));
+        const TCHAR* MutLabel = EqMut == EEvolutionMutation::BioLuminous ? FgPalette::Loc(bThai, TEXT("BIO-LUMINOUS · +12% DMG / -25% CD"), TEXT("เรืองแสง · กัด +12% / คูลดาวน์ -25%"))
+            : (EqMut == EEvolutionMutation::ArmoredBone ? FgPalette::Loc(bThai, TEXT("ARMORED BONE · +15% HP / -28% DMG"), TEXT("เกราะกระดูก · เลือด +15% / กัน 28%"))
+            : (EqMut == EEvolutionMutation::AbyssShadow ? FgPalette::Loc(bThai, TEXT("ABYSS SHADOW · +14% SPD / HEAL"), TEXT("เงาเหวลึก · ไว +14% / ดูดเลือด"))
+                                                        : FgPalette::Loc(bThai, TEXT("Natural Reef (Visit Evolution Lab)"), TEXT("ธรรมชาติเดิม (อัปเกรดที่ศูนย์วิวัฒนาการ)"))));
+        DrawChamferPanel(CardX + 14.f, Sy, CardW - 28.f, 70.f, 6.f,
+            FgPalette::WithAlpha(FLinearColor(0.016f, 0.036f, 0.056f, 0.94f), UiAlpha),
+            FgPalette::WithAlpha(MutCol, 0.72f * UiAlpha), 0.03f * UiAlpha);
+        DrawVecText(FgPalette::Loc(bThai, TEXT("MUTATION SET"), TEXT("ชุดกลายพันธุ์ที่สวมใส่")),
+            CardX + 24.f, Sy + 6.f, FgPalette::WithAlpha(FgPalette::TextMuted, UiAlpha), 10, FallbackFont, true);
+        DrawVecText(MutLabel, CardX + 24.f, Sy + 22.f, FgPalette::WithAlpha(MutCol, UiAlpha), 10, FallbackFont, true);
+
+        const EApexBossId MapBoss = NurseryRules::BossForMap(ActiveMap);
+        const FString BossTag = FString::Printf(TEXT("%s: %s"),
+            FgPalette::Loc(bThai, TEXT("BOUNTY"), TEXT("บอสโซนนี้")),
+            *ANurseryPreviewMode::GetBossName(MapBoss, bThai));
+        DrawVecText(BossTag, CardX + 24.f, Sy + 44.f,
+            FgPalette::WithAlpha(Mode->IsBossDefeatedEver(MapBoss) ? FgPalette::MorayEmerald : FgPalette::HealthRed, UiAlpha),
+            11, FallbackFont, true);
     }
 
     // 4. BOTTOM-CENTER: Glowing DIVE NOW CTA with crisp Vector Play Emblem + 360 Turntable Prompt
@@ -1370,20 +1426,24 @@ void ANurseryHUD::DrawEvolutionModal(ANurserySwimmer* Player, ANurseryPreviewMod
 
     DrawRect(FLinearColor(0.003f, 0.010f, 0.020f, 0.80f), 0.f, 0.f, W, H);
 
-    const float ModalW = FMath::Min(864.f, W - 44.f);
-    const float ModalH = 548.f;
+    const float ModalW = FMath::Min(888.f, W - 40.f);
+    const float ModalH = 648.f;
     const float Mx = (W - ModalW) * 0.5f;
     const float My = (H - ModalH) * 0.5f;
 
     DrawChamferPanel(Mx, My, ModalW, ModalH, 12.f, FgPalette::DarkBezel, FgPalette::GoldAccent, 0.05f);
-    DrawRect(FLinearColor(1.0f, 0.82f, 0.24f, 0.09f), Mx + 12.f, My + 2.f, ModalW - 24.f, 64.f);
+    DrawRect(FLinearColor(1.0f, 0.82f, 0.24f, 0.09f), Mx + 12.f, My + 2.f, ModalW - 24.f, 58.f);
 
-    const FString Title = FgPalette::Loc(bThai, TEXT("EVOLUTION LAB"), TEXT("ศูนย์วิวัฒนาการสายพันธุ์"));
-    DrawVecText(Title, Mx + 26.f, My + 14.f, FgPalette::TextWhite, 24, FallbackFont, true);
-    const FString Sub = FgPalette::Loc(bThai,
-        TEXT("Spend Pearls earned from dives to permanently evolve each fish across 4 biology trees"),
-        TEXT("ใช้ไข่มุกที่เก็บได้จากการดำน้ำอัปเกรดพลังถาวร 4 สาย แยกตามแต่ละสายพันธุ์"));
-    DrawVecText(Sub, Mx + 26.f, My + 44.f, FgPalette::TextMuted, 12, FallbackFont, false);
+    const FString Title = FgPalette::Loc(bThai, TEXT("EVOLUTION LAB & MUTATION SETS"), TEXT("ศูนย์วิวัฒนาการ & ชุดกลายพันธุ์"));
+    DrawVecText(Title, Mx + 26.f, My + 10.f, FgPalette::TextWhite, 22, FallbackFont, true);
+    const FString Sub = Mode->GetDefeatedBossCount() > 0
+        ? FgPalette::Loc(bThai,
+            TEXT("Apex Hunter Discount (-25% Mutations) Active!  ·  4 Trees + 3 Cosmetic Perk Sets"),
+            TEXT("ส่วนลดนักล่าบอส (-25% ชุดกลายพันธุ์) เปิดใช้แล้ว!  ·  4 สาย + ชุดกลายพันธุ์ 3 แบบ"))
+        : FgPalette::Loc(bThai,
+            TEXT("Evolve 4 biology trees & unlock Cosmetic Mutation Sets (Slay any Boss for -25%)"),
+            TEXT("อัปเกรด 4 สายและปลดล็อกชุดกลายพันธุ์เปลี่ยนสี+โบนัส (พิชิตบอสลดราคา 25%)"));
+    DrawVecText(Sub, Mx + 26.f, My + 38.f, Mode->GetDefeatedBossCount() > 0 ? FgPalette::MorayEmerald : FgPalette::TextMuted, 11, FallbackFont, false);
 
     // Pearl Vault Pill at Top-Right of Modal
     {
@@ -1392,16 +1452,16 @@ void ANurseryHUD::DrawEvolutionModal(ANurserySwimmer* Player, ANurseryPreviewMod
         const FVector2D Psz = MeasureVecText(PearlText, 16, FallbackFont);
         const float PillW = Psz.X + 46.f;
         const float Px = Mx + ModalW - PillW - 22.f;
-        DrawChamferPanel(Px, My + 14.f, PillW, 38.f, 8.f, FgPalette::DarkCard, FgPalette::GoldAccent, 0.07f);
-        DrawArcSegment(FVector2D(Px + 18.f, My + 33.f), 0.f, 7.f, 0.f, 360.f,
+        DrawChamferPanel(Px, My + 12.f, PillW, 36.f, 8.f, FgPalette::DarkCard, FgPalette::GoldAccent, 0.07f);
+        DrawArcSegment(FVector2D(Px + 18.f, My + 30.f), 0.f, 7.f, 0.f, 360.f,
             FgPalette::GoldAccent, FLinearColor(0.95f, 0.45f, 0.08f, 1.f));
-        DrawVecText(PearlText, Px + 32.f, My + 23.f, FgPalette::GoldAccent, 16, FallbackFont, true);
+        DrawVecText(PearlText, Px + 32.f, My + 20.f, FgPalette::GoldAccent, 16, FallbackFont, true);
     }
 
     // 3 Species Tabs
     const int32 TabIdx = FMath::Clamp(Mode->GetEvolutionSpeciesTab(), 0, 2);
     const EPlayerSpecies SelectedSp = static_cast<EPlayerSpecies>(TabIdx);
-    const float TabY = My + 76.f;
+    const float TabY = My + 66.f;
     const float TabW = (ModalW - 68.f) / 3.f;
     const TCHAR* SpNamesEn[3] = { TEXT("CORAL HIND"), TEXT("CLOWNFISH"), TEXT("GIANT MORAY") };
     const TCHAR* SpNamesTh[3] = { TEXT("ปลากะรังแดงจุดฟ้า"), TEXT("ปลาการ์ตูนส้มขาว"), TEXT("ปลาไหลมอเรย์ยักษ์") };
@@ -1409,8 +1469,8 @@ void ANurseryHUD::DrawEvolutionModal(ANurserySwimmer* Player, ANurseryPreviewMod
     for (int32 s = 0; s < 3; ++s)
     {
         const float Tx = Mx + 22.f + s * (TabW + 12.f);
-        DrawClickButton(Tx, TabY, TabW, 42.f, FgPalette::Loc(bThai, SpNamesEn[s], SpNamesTh[s]), TEXT(""),
-            FName("SelectEvoSpecies"), s, TabIdx == s, SpCols[s], FallbackFont, 14);
+        DrawClickButton(Tx, TabY, TabW, 36.f, FgPalette::Loc(bThai, SpNamesEn[s], SpNamesTh[s]), TEXT(""),
+            FName("SelectEvoSpecies"), s, TabIdx == s, SpCols[s], FallbackFont, 13);
     }
 
     // 4 Biology Upgrade Trees (Vitality, Jaw, Fins, Gills)
@@ -1435,9 +1495,9 @@ void ANurseryHUD::DrawEvolutionModal(ANurserySwimmer* Player, ANurseryPreviewMod
           TEXT("+12% Stamina Recovery per tier"), TEXT("เพิ่มอัตราฟื้นสตามินา +12% ต่อขั้น"), 12, FgPalette::AquaAccent }
     };
 
-    float RowY = TabY + 56.f;
+    float RowY = TabY + 46.f;
     const float RowW = ModalW - 44.f;
-    const float RowH = 78.f;
+    const float RowH = 60.f;
     for (int32 r = 0; r < 4; ++r)
     {
         const FEvoRowDef& Def = Rows[r];
@@ -1450,54 +1510,139 @@ void ANurseryHUD::DrawEvolutionModal(ANurserySwimmer* Player, ANurseryPreviewMod
             bMax ? FgPalette::MorayEmerald : FgPalette::WithAlpha(Def.Accent, 0.72f), 0.04f);
 
         // Left: Stat Name + Current Total Bonus
-        DrawVecText(FgPalette::Loc(bThai, Def.NameEn, Def.NameTh), Mx + 38.f, RowY + 12.f, Def.Accent, 16, FallbackFont, true);
+        DrawVecText(FgPalette::Loc(bThai, Def.NameEn, Def.NameTh), Mx + 38.f, RowY + 8.f, Def.Accent, 14, FallbackFont, true);
         const FString BonusLine = FString::Printf(TEXT("%s   ·   %s +%d%%"),
             FgPalette::Loc(bThai, Def.DescEn, Def.DescTh),
             FgPalette::Loc(bThai, TEXT("NOW"), TEXT("ปัจจุบัน")), CurLvl * Def.PctPerTier);
-        DrawVecText(BonusLine, Mx + 38.f, RowY + 40.f, FgPalette::TextWhite, 12, FallbackFont, false);
+        DrawVecText(BonusLine, Mx + 38.f, RowY + 32.f, FgPalette::TextWhite, 11, FallbackFont, false);
 
         // Center: 5 Crisp Tier Pips + Tier Label
-        const float PipStartX = Mx + 410.f;
-        const float PipY = RowY + 28.f;
+        const float PipStartX = Mx + 416.f;
+        const float PipY = RowY + 18.f;
         for (int32 p = 0; p < NurseryRules::MaxEvolutionTier; ++p)
         {
             const bool bFilled = p < CurLvl;
             const FLinearColor PipFill = bFilled ? Def.Accent : FLinearColor(0.08f, 0.14f, 0.19f, 0.90f);
             const FLinearColor PipBorder = bFilled ? FgPalette::TextWhite : FgPalette::WithAlpha(Def.Accent, 0.40f);
-            DrawPill(PipStartX + p * 34.f, PipY, 26.f, 16.f, PipFill, PipBorder);
+            DrawPill(PipStartX + p * 34.f, PipY, 26.f, 14.f, PipFill, PipBorder);
         }
         const FString TierStr = FString::Printf(TEXT("TIER %d / %d"), CurLvl, NurseryRules::MaxEvolutionTier);
-        DrawVecText(TierStr, PipStartX, RowY + 50.f, FgPalette::TextMuted, 11, FallbackFont, false);
+        DrawVecText(TierStr, PipStartX, RowY + 38.f, FgPalette::TextMuted, 10, FallbackFont, false);
 
         // Right: Evolve / Max CTA Button
         const float BuyW = 204.f;
-        const float BuyX = Mx + 22.f + RowW - BuyW - 14.f;
+        const float BuyX = Mx + 22.f + RowW - BuyW - 12.f;
         if (bMax)
         {
-            DrawChamferPanel(BuyX, RowY + 16.f, BuyW, 46.f, 6.f,
+            DrawChamferPanel(BuyX, RowY + 10.f, BuyW, 40.f, 6.f,
                 FLinearColor(0.05f, 0.22f, 0.14f, 0.92f), FgPalette::MorayEmerald, 0.06f);
             const FString MaxStr = FgPalette::Loc(bThai, TEXT("MAX EVOLVED"), TEXT("อัปเกรดสูงสุดแล้ว"));
-            const FVector2D Msz = MeasureVecText(MaxStr, 14, FallbackFont);
-            DrawVecText(MaxStr, BuyX + (BuyW - Msz.X) * 0.5f, RowY + 30.f, FgPalette::MorayEmerald, 14, FallbackFont, true);
+            const FVector2D Msz = MeasureVecText(MaxStr, 13, FallbackFont);
+            DrawVecText(MaxStr, BuyX + (BuyW - Msz.X) * 0.5f, RowY + 21.f, FgPalette::MorayEmerald, 13, FallbackFont, true);
         }
         else
         {
             const FString BuyTitle = FgPalette::Loc(bThai, TEXT("EVOLVE UPGRADE"), TEXT("อัปเกรดขั้นถัดไป"));
             const FString BuySub = FString::Printf(TEXT("%d %s"), Cost, FgPalette::Loc(bThai, TEXT("PEARLS"), TEXT("ไข่มุก")));
-            DrawClickButton(BuyX, RowY + 16.f, BuyW, 46.f, BuyTitle, BuySub,
+            DrawClickButton(BuyX, RowY + 10.f, BuyW, 40.f, BuyTitle, BuySub,
                 FName("BuyEvolution"), r, bCanBuy,
-                bCanBuy ? FgPalette::GoldAccent : FLinearColor(0.35f, 0.42f, 0.48f, 0.8f), FallbackFont, 13);
+                bCanBuy ? FgPalette::GoldAccent : FLinearColor(0.35f, 0.42f, 0.48f, 0.8f), FallbackFont, 12);
         }
 
-        RowY += RowH + 10.f;
+        RowY += RowH + 6.f;
+    }
+
+    // #148 EVOLUTION MUTATION SETS (Cosmetic Live Shader Transformation + Unique Gameplay Perks!)
+    RowY += 6.f;
+    DrawVecText(FgPalette::Loc(bThai, TEXT("EVOLUTION MUTATION SETS  (LIVE COSMETIC + PERK)"),
+        TEXT("ชุดกลายพันธุ์วิวัฒนาการ  (เปลี่ยนสีเรืองแสงสด + โบนัสพิเศษ)")),
+        Mx + 26.f, RowY, FgPalette::AquaAccent, 12, FallbackFont, true);
+
+    const EEvolutionMutation EquippedMut = Mode->GetEquippedMutation(SelectedSp);
+    if (EquippedMut != EEvolutionMutation::None)
+    {
+        DrawClickButton(Mx + ModalW - 188.f, RowY - 4.f, 166.f, 22.f,
+            FgPalette::Loc(bThai, TEXT("RESET NATURAL"), TEXT("กลับเป็นสีธรรมชาติ")), TEXT(""),
+            FName("UnequipMutation"), 0, false, FgPalette::RimLight, FallbackFont, 10);
+    }
+
+    struct FMutCardDef
+    {
+        EEvolutionMutation Mut;
+        const TCHAR* NameEn;
+        const TCHAR* NameTh;
+        const TCHAR* CosmeticEn;
+        const TCHAR* CosmeticTh;
+        const TCHAR* PerkEn;
+        const TCHAR* PerkTh;
+        FLinearColor Accent;
+    };
+    static const FMutCardDef MutDefs[3] = {
+        { EEvolutionMutation::BioLuminous, TEXT("BIO-LUMINOUS"), TEXT("เรืองแสงชีวภาพ"),
+          TEXT("Electric cyan veins + Dive Headlamp"), TEXT("ลายเส้นไฟฟ้าเรืองแสง + ไฟฉายใต้น้ำ"),
+          TEXT("+12% Bite · -25% Skill CD · Shock Recoil"), TEXT("กัดแรง +12% · สกิลไว 25% · ช็อตกระเด็น"),
+          FgPalette::AquaAccent },
+        { EEvolutionMutation::ArmoredBone, TEXT("ARMORED BONE"), TEXT("เกราะกระดูกปะการัง"),
+          TEXT("Calcified ivory-gold dermal plating"), TEXT("เกล็ดเกราะกระดูกสีทอง-งาช้าง"),
+          TEXT("+15% Max HP · -28% Incoming Damage"), TEXT("เลือดสูงสุด +15% · ลดดาเมจที่โดน 28%"),
+          FgPalette::GoldAccent },
+        { EEvolutionMutation::AbyssShadow, TEXT("ABYSS SHADOW"), TEXT("เงามืดหุบเหว"),
+          TEXT("Obsidian scales + crimson-violet aura"), TEXT("เกล็ดนิลมืด + ออร่าม่วงแดงเรืองแสง"),
+          TEXT("+14% Speed · +8% Kill Heal · Stealth"), TEXT("ว่ายเร็ว +14% · ฆ่าดูดเลือด 8% · พรางตัว"),
+          FLinearColor(0.78f, 0.34f, 1.0f, 1.f) }
+    };
+
+    const float MutY = RowY + 22.f;
+    const float MutCardW = (RowW - 24.f) / 3.f;
+    const float MutCardH = 148.f;
+    for (int32 m = 0; m < 3; ++m)
+    {
+        const FMutCardDef& MD = MutDefs[m];
+        const float Cx = Mx + 22.f + m * (MutCardW + 12.f);
+        const bool bUnlocked = Mode->IsMutationUnlocked(SelectedSp, MD.Mut);
+        const bool bEquipped = EquippedMut == MD.Mut;
+        const int32 Cost = Mode->GetMutationCost(MD.Mut);
+        const bool bCanAfford = Mode->GetPearls() >= Cost;
+
+        DrawChamferPanel(Cx, MutY, MutCardW, MutCardH, 8.f,
+            bEquipped ? FLinearColor(0.04f, 0.14f, 0.20f, 0.96f) : FgPalette::DarkCard,
+            bEquipped ? FgPalette::MorayEmerald : FgPalette::WithAlpha(MD.Accent, 0.75f), bEquipped ? 0.08f : 0.04f);
+
+        DrawVecText(FgPalette::Loc(bThai, MD.NameEn, MD.NameTh), Cx + 12.f, MutY + 10.f, MD.Accent, 14, FallbackFont, true);
+        DrawVecText(FgPalette::Loc(bThai, MD.CosmeticEn, MD.CosmeticTh), Cx + 12.f, MutY + 34.f, FgPalette::TextWhite, 10, FallbackFont, false);
+        DrawVecText(FgPalette::Loc(bThai, MD.PerkEn, MD.PerkTh), Cx + 12.f, MutY + 54.f, FgPalette::GoldAccent, 10, FallbackFont, true);
+
+        const float BtnY = MutY + MutCardH - 46.f;
+        if (bEquipped)
+        {
+            DrawChamferPanel(Cx + 10.f, BtnY, MutCardW - 20.f, 36.f, 6.f,
+                FLinearColor(0.05f, 0.22f, 0.14f, 0.92f), FgPalette::MorayEmerald, 0.06f);
+            const FString EqStr = FgPalette::Loc(bThai, TEXT("EQUIPPED  [ACTIVE]"), TEXT("สวมใส่อยู่  [ใช้งาน]"));
+            const FVector2D Esz = MeasureVecText(EqStr, 12, FallbackFont);
+            DrawVecText(EqStr, Cx + (MutCardW - Esz.X) * 0.5f, BtnY + 10.f, FgPalette::MorayEmerald, 12, FallbackFont, true);
+        }
+        else if (bUnlocked)
+        {
+            DrawClickButton(Cx + 10.f, BtnY, MutCardW - 20.f, 36.f,
+                FgPalette::Loc(bThai, TEXT("EQUIP MUTATION"), TEXT("สวมใส่ชุดนี้")), TEXT(""),
+                FName("SelectMutation"), static_cast<int32>(MD.Mut), true, MD.Accent, FallbackFont, 12);
+        }
+        else
+        {
+            const FString UnlTitle = FgPalette::Loc(bThai, TEXT("UNLOCK & EQUIP"), TEXT("ปลดล็อก & สวมใส่"));
+            const FString UnlSub = FString::Printf(TEXT("%d %s"), Cost, FgPalette::Loc(bThai, TEXT("PEARLS"), TEXT("ไข่มุก")));
+            DrawClickButton(Cx + 10.f, BtnY, MutCardW - 20.f, 36.f, UnlTitle, UnlSub,
+                FName("SelectMutation"), static_cast<int32>(MD.Mut), bCanAfford,
+                bCanAfford ? MD.Accent : FLinearColor(0.35f, 0.42f, 0.48f, 0.8f), FallbackFont, 11);
+        }
     }
 
     // Bottom Navigation
-    const float FootY = My + ModalH - 56.f;
-    DrawClickButton(Mx + 22.f, FootY, 224.f, 40.f,
+    const float FootY = My + ModalH - 52.f;
+    DrawClickButton(Mx + 22.f, FootY, 224.f, 38.f,
         FgPalette::Loc(bThai, TEXT("<  BACK TO SANCTUARY"), TEXT("<  กลับหน้าหลัก")), TEXT(""),
         FName("BackToHome"), 0, false, FgPalette::AquaAccent, FallbackFont, 14);
-    DrawClickButton(Mx + ModalW - 246.f, FootY, 224.f, 40.f,
+    DrawClickButton(Mx + ModalW - 246.f, FootY, 224.f, 38.f,
         FgPalette::Loc(bThai, TEXT("FISH & REEF PREP  >"), TEXT("ไปเตรียมตัวลงน้ำ  >")), TEXT(""),
         FName("OpenLoadout"), 0, true, FgPalette::GoldAccent, FallbackFont, 14);
 }
@@ -1536,10 +1681,9 @@ void ANurseryHUD::DrawDiveReportModal(ANurseryPreviewMode* Mode, UFont* Fallback
     const TCHAR* SpStr = R.Species == EPlayerSpecies::Clownfish ? FgPalette::Loc(bThai, TEXT("Clownfish"), TEXT("ปลาการ์ตูน"))
         : (R.Species == EPlayerSpecies::MorayEel ? FgPalette::Loc(bThai, TEXT("Giant Moray"), TEXT("มอเรย์ยักษ์"))
                                                  : FgPalette::Loc(bThai, TEXT("Coral Hind"), TEXT("ปลากะรัง")));
-    const TCHAR* MapStr = R.Map == ENurseryMap::AbyssalDropOff ? FgPalette::Loc(bThai, TEXT("Abyssal Drop-Off"), TEXT("ร่องน้ำลึก"))
-        : FgPalette::Loc(bThai, TEXT("Andaman Lagoon"), TEXT("อ่าวปะการัง"));
+    const FString MapStr = ANurseryPreviewMode::GetMapDisplayName(R.Map, bThai);
     const FString SubStr = FString::Printf(TEXT("%s  ·  %s  ·  %s %d"),
-        SpStr, MapStr, FgPalette::Loc(bThai, TEXT("Total Dives:"), TEXT("ดำน้ำสะสม:")), Mode->GetTotalDivesCompleted());
+        SpStr, *MapStr, FgPalette::Loc(bThai, TEXT("Total Dives:"), TEXT("ดำน้ำสะสม:")), Mode->GetTotalDivesCompleted());
     const FVector2D Ssz = MeasureVecText(SubStr, 12, FallbackFont);
     DrawVecText(SubStr, Mx + (ModalW - Ssz.X) * 0.5f, My + 46.f, FgPalette::TextMuted, 12, FallbackFont, false);
 
@@ -1594,15 +1738,19 @@ void ANurseryHUD::DrawDiveReportModal(ANurseryPreviewMode* Mode, UFont* Fallback
         DrawVecText(VStr, RightX + RightW - 18.f - Vsz.X, Y, ValCol, 14, FallbackFont, true);
     };
 
-    float Ly = TopY + 48.f;
-    DrawLedgerRow(Ly, FgPalette::Loc(bThai, TEXT("Hunting & Kills"), TEXT("การล่าเหยื่อ")), R.HuntPearls, FgPalette::FoodGreen); Ly += 26.f;
-    DrawLedgerRow(Ly, FgPalette::Loc(bThai, TEXT("Growth & Stage Bonus"), TEXT("การเติบโต & ชัยชนะ")), R.GrowthPearls, FgPalette::AquaAccent); Ly += 26.f;
-    DrawLedgerRow(Ly, FgPalette::Loc(bThai, TEXT("Combo & Frenzy Bonus"), TEXT("โบนัสคอมโบ & คลั่ง")), R.ComboPearls, FgPalette::AmberWarn); Ly += 26.f;
-    DrawLedgerRow(Ly, bThai ? FString::Printf(TEXT("ภารกิจ (%d/3)"), R.ContractsCompleted) : FString::Printf(TEXT("Contracts (%d/3)"), R.ContractsCompleted), R.ContractPearls, FgPalette::GoldAccent); Ly += 26.f;
-    DrawLedgerRow(Ly, FgPalette::Loc(bThai, TEXT("Codex Discoveries"), TEXT("สแกนสัตว์ทะเลใหม่")), R.DiscoveryPearls, FgPalette::MorayEmerald); Ly += 26.f;
+    float Ly = TopY + 46.f;
+    DrawLedgerRow(Ly, FgPalette::Loc(bThai, TEXT("Hunting & Kills"), TEXT("การล่าเหยื่อ")), R.HuntPearls, FgPalette::FoodGreen); Ly += 23.f;
+    DrawLedgerRow(Ly, FgPalette::Loc(bThai, TEXT("Growth & Stage Bonus"), TEXT("การเติบโต & ชัยชนะ")), R.GrowthPearls, FgPalette::AquaAccent); Ly += 23.f;
+    DrawLedgerRow(Ly, FgPalette::Loc(bThai, TEXT("Combo & Frenzy Bonus"), TEXT("โบนัสคอมโบ & คลั่ง")), R.ComboPearls, FgPalette::AmberWarn); Ly += 23.f;
+    DrawLedgerRow(Ly, bThai ? FString::Printf(TEXT("ภารกิจ (%d/3)"), R.ContractsCompleted) : FString::Printf(TEXT("Contracts (%d/3)"), R.ContractsCompleted), R.ContractPearls, FgPalette::GoldAccent); Ly += 23.f;
+    DrawLedgerRow(Ly, FgPalette::Loc(bThai, TEXT("Codex Discoveries"), TEXT("สแกนสัตว์ทะเลใหม่")), R.DiscoveryPearls, FgPalette::MorayEmerald); Ly += 23.f;
+    if (R.BountyPearls > 0)
+    {
+        DrawLedgerRow(Ly, FgPalette::Loc(bThai, TEXT("Apex Bounty Boss Slain!"), TEXT("สังหารบอสค่าหัว Apex!")), R.BountyPearls, FgPalette::HealthRed); Ly += 23.f;
+    }
     if (R.NightBonusPearls > 0)
     {
-        DrawLedgerRow(Ly, FgPalette::Loc(bThai, TEXT("Biolum Night Bonus (+25%)"), TEXT("โบนัสดำกลางคืน (+25%)")), R.NightBonusPearls, FgPalette::AquaAccent); Ly += 26.f;
+        DrawLedgerRow(Ly, FgPalette::Loc(bThai, TEXT("Biolum Night Bonus (+25%)"), TEXT("โบนัสดำกลางคืน (+25%)")), R.NightBonusPearls, FgPalette::AquaAccent); Ly += 23.f;
     }
     if (R.TutorialPearls > 0)
     {
@@ -2342,12 +2490,10 @@ void ANurseryHUD::DrawHUD()
             : (Player->IsMoray() ? ENurserySpecies::Moray : ENurserySpecies::CoralHind);
         const float BaseCm = Player->IsMoray() ? 150.f : NurseryRules::GetProfile(SpecKind).BodyLengthCm;
         const float SizeCm = BaseCm * (Player->GetCurrentScale() / NurseryRules::StageScale(1, PlayerSpecies));
-        const TCHAR* MapTag = Mode->GetActiveMap() == ENurseryMap::AbyssalDropOff
-            ? FgPalette::Loc(bThai, TEXT("Abyssal Drop-Off"), TEXT("ร่องน้ำลึก"))
-            : FgPalette::Loc(bThai, TEXT("Andaman Lagoon"), TEXT("อ่าวปะการัง"));
+        const FString MapTag = ANurseryPreviewMode::GetMapDisplayName(Mode->GetActiveMap(), bThai);
         DrawVecText(FString::Printf(TEXT("%s: %.0f cm   ·   %s: %.1fm   ·   %s   ·   %s   ·   [%s] %s"),
             FgPalette::Loc(bThai, TEXT("Size"), TEXT("ขนาด")), SizeCm,
-            FgPalette::Loc(bThai, TEXT("Depth"), TEXT("ลึก")), DepthM, MapTag,
+            FgPalette::Loc(bThai, TEXT("Depth"), TEXT("ลึก")), DepthM, *MapTag,
             *Mode->GetTimeOfDayLabel(bThai),
             *PauseKey, FgPalette::Loc(bThai, TEXT("Menu"), TEXT("เมนู"))),
             20.f, 14.f, Mode->IsNightDiveActive() ? FgPalette::AquaAccent : FgPalette::TextWhite, 14, FallbackFont, true);
@@ -2458,6 +2604,67 @@ void ANurseryHUD::DrawHUD()
                 DrawVecText(Prog, Cx + Cw - Psz.X - 10.f, Cy + 5.f, C.bCompleted ? FgPalette::GoldAccent : FgPalette::AquaAccent, 11, FallbackFont, true);
                 Cy += 30.f;
             }
+        }
+    }
+
+    // 4B. #146 AAA Top-Center Named Apex Boss HP Bar & Apex Bounty Slain Celebration Banner!
+    if (Session == ENurserySessionState::Playing)
+    {
+        FString BossName, BossTitle;
+        int32 BossCurHp = 0, BossMaxHp = 1;
+        bool bBossEnraged = false;
+        EApexBossId BossId = EApexBossId::None;
+        if (Mode->HasActiveBossNearby(Player, BossName, BossTitle, BossCurHp, BossMaxHp, bBossEnraged, BossId))
+        {
+            const float Bw = FMath::Min(530.f, Canvas->SizeX - 560.f);
+            const float Bh = 58.f;
+            const float Bx = (Canvas->SizeX - Bw) * 0.5f;
+            const float By = 68.f;
+            const float Frac = FMath::Clamp(static_cast<float>(BossCurHp) / static_cast<float>(FMath::Max(1, BossMaxHp)), 0.f, 1.f);
+            const float Pulse = 0.65f + 0.35f * FMath::Sin(TimeSec * (bBossEnraged ? 11.f : 4.f));
+            const FLinearColor BorderCol = bBossEnraged
+                ? FLinearColor(1.0f, 0.16f + 0.25f * Pulse, 0.14f, 1.f)
+                : FgPalette::GoldAccent;
+
+            DrawChamferPanel(Bx, By, Bw, Bh, 8.f,
+                FLinearColor(0.06f, 0.014f, 0.020f, 0.90f), BorderCol, bBossEnraged ? 0.12f : 0.06f);
+
+            const FString HeadLine = bBossEnraged
+                ? FString::Printf(TEXT("%s  ·  %s"), *BossName, FgPalette::Loc(bThai, TEXT("ENRAGED!"), TEXT("คลั่งดุเดือด!")))
+                : FString::Printf(TEXT("%s  ·  %s"), *BossName, *BossTitle);
+            DrawVecText(HeadLine, Bx + 14.f, By + 8.f, bBossEnraged ? FgPalette::HealthRed : FgPalette::GoldAccent, 12, FallbackFont, true);
+
+            const FString HpStr = FString::Printf(TEXT("%d / %d HP"), BossCurHp, BossMaxHp);
+            const FVector2D Hpsz = MeasureVecText(HpStr, 12, FallbackFont);
+            DrawVecText(HpStr, Bx + Bw - Hpsz.X - 14.f, By + 8.f, FgPalette::TextWhite, 12, FallbackFont, true);
+
+            const float BarX = Bx + 14.f;
+            const float BarY = By + 30.f;
+            const float BarW = Bw - 28.f;
+            const float BarH = 16.f;
+            DrawRect(FLinearColor(0.03f, 0.02f, 0.03f, 0.96f), BarX, BarY, BarW, BarH);
+            const FLinearColor FillCol = bBossEnraged
+                ? FLinearColor(1.0f, 0.22f, 0.14f, 1.f)
+                : FLinearColor(0.88f, 0.16f, 0.20f, 1.f);
+            DrawRect(FillCol, BarX + 1.f, BarY + 1.f, (BarW - 2.f) * Frac, BarH - 2.f);
+            DrawRect(FLinearColor(1.f, 0.72f, 0.45f, 0.35f), BarX + 1.f, BarY + 1.f, (BarW - 2.f) * Frac, 4.f);
+            // 50% Enrage Phase notch marker!
+            Canvas->K2_DrawLine(FVector2D(BarX + BarW * 0.5f, BarY - 2.f), FVector2D(BarX + BarW * 0.5f, BarY + BarH + 2.f),
+                2.f, FgPalette::GoldAccent);
+        }
+
+        if (Mode->GetBossBannerTime() > 0.f)
+        {
+            const float Alpha = FMath::Clamp(Mode->GetBossBannerTime() / 0.8f, 0.f, 1.f);
+            const FString BText = Mode->GetBossBannerText();
+            const FVector2D Bsz = MeasureVecText(BText, 18, FallbackFont);
+            const float Pw = Bsz.X + 46.f;
+            const float Px = (Canvas->SizeX - Pw) * 0.5f;
+            const float Py = 136.f;
+            DrawChamferPanel(Px, Py, Pw, 44.f, 9.f,
+                FLinearColor(0.14f, 0.04f, 0.02f, 0.94f * Alpha),
+                FgPalette::WithAlpha(FgPalette::GoldAccent, Alpha), 0.10f * Alpha);
+            DrawVecText(BText, Px + 23.f, Py + 11.f, FgPalette::WithAlpha(FgPalette::GoldAccent, Alpha), 18, FallbackFont, true);
         }
     }
 
