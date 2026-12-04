@@ -41,7 +41,8 @@ bool ANurseryPreviewMode::AdvancePredatorHunt(FReefFish& Predator, float DeltaSe
 
     const FVector PlayerPos = Player ? Player->GetActorLocation() : Position;
     const double DistanceSq = FVector::DistSquared(Position, PlayerPos);
-    const bool bSheltered = Player && Player->IsClownfish() && IsPlayerInShelter(PlayerPos);
+    const bool bWhaleRefuge = Player && Player->IsInWhaleSlipstream();
+    const bool bSheltered = bWhaleRefuge || (Player && Player->IsClownfish() && IsPlayerInShelter(PlayerPos));
     const bool bVisible = Player && !bSheltered && DistanceSq <= FMath::Square(DetectionRange)
         && !BlocksSight(Position, PlayerPos);
     const float Length = Player ? PlayerLength(*Player) : 0.f;

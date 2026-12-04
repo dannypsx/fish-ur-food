@@ -53,6 +53,11 @@ public:
     bool HasAmbushLunge() const { return Species == EPlayerSpecies::CoralHind && IsAbilityActive(); }
     bool HasCoilStrike() const { return IsMoray() && IsAbilityActive(); }
     bool IsInCreviceAmbush() const { return IsMoray() && bCreviceAmbush; }
+    bool IsInWhaleSlipstream() const { return bInWhaleSlipstream; }
+    void SetWhaleSlipstream(bool bActive) { bInWhaleSlipstream = bActive; }
+    float GetLeviathanDeflectTime() const { return LeviathanDeflectTime; }
+    void TriggerLeviathanDeflect() { LeviathanDeflectTime = 1.9f; BitePunch = 0.70f; }
+    float GetCapsuleRadius() const;
     bool IsUsingSkeletalMesh() const { return bUsingSkeletalMesh; }
     int32 GetLoadedSkeletalClipCount() const
     {
@@ -147,11 +152,14 @@ private:
     int32 Kills = 0;
     int32 BiomassScore = 0;
     bool bCreviceAmbush = false;
+    bool bInWhaleSlipstream = false;
+    float LeviathanDeflectTime = 0.f;
     float CurrentScale = 1.02f;
     float BaseMeshScale = 1.f;
     float BaseMeshYaw = 0.f;
     float SwimPace = 0.f;
     float SwimPhase = 0.f;
+    float HoverTime = 0.f;
     float TurnBend = 0.f;
     float VisualPitch = 0.f;
     float VisualRoll = 0.f;

@@ -120,10 +120,12 @@ private:
     void AdvanceTimedClock(float DeltaSeconds, ANurserySwimmer* Player);
     void BuildMarineSnow();
     void BuildBubbleVents();
+    void BuildGodRays();
     void BuildShelterSwimThrough();
     void BuildWhaleShark();
     void BuildMapLandmarkProps();
     void AdvanceWhaleShark(float DeltaSeconds);
+    void EnforceBigFishCollisions(float DeltaSeconds, ANurserySwimmer* Player);
     void AdvanceBubbleVents(float DeltaSeconds);
     void AdvanceMarineSnow(float DeltaSeconds, const ANurserySwimmer* Player);
     void AdvanceHeldPrey(float DeltaSeconds, ANurserySwimmer* Player);
@@ -168,6 +170,8 @@ private:
     bool bMorayCleared = false;
     TWeakObjectPtr<AStaticMeshActor> WhaleSharkActor;
     float WhaleSharkPhase = 0.f;
+    FVector WhaleSharkForward = FVector::ForwardVector;
+    float WhaleKrillTimer = 4.f;
     FVector HideoutLocation = FVector::ZeroVector;
     FVector DenLocation = FVector::ZeroVector;
     FVector PrimaryNestLocation = FVector::ZeroVector;
@@ -200,6 +204,7 @@ private:
     TArray<FVector> BubbleVentOrigins;
     TArray<FTransform> BubbleVentTransforms;
     float BubbleVentTime = 0.f;
+    int32 CaptureFrameCount = 0;
     TWeakObjectPtr<UDirectionalLightComponent> SunLightComp;
     TWeakObjectPtr<USkyLightComponent> SkyLightComp;
     TWeakObjectPtr<UExponentialHeightFogComponent> FogComp;

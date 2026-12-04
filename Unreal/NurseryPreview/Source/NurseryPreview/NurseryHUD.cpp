@@ -680,6 +680,13 @@ void ANurseryHUD::DrawHUD()
                 TEXT("ซุ่มซอกหิน  ·  พลังกัด +35% · ฟื้นสตามินา 2×")),
                 20.f, 62.f, FgPalette::MorayEmerald, 14, FallbackFont, true);
         }
+        else if (Player->IsInWhaleSlipstream())
+        {
+            DrawVecText(FgPalette::Loc(bThai,
+                TEXT("WHALE SHARK SLIPSTREAM  ·  +28% SPEED · SAFE REFUGE"),
+                TEXT("เกาะกระแสน้ำฉลามวาฬ  ·  เร็วขึ้น +28% · ปลอดภัยจากนักล่า")),
+                20.f, 62.f, FgPalette::AquaAccent, 14, FallbackFont, true);
+        }
         else if (Mode->IsWhaleSharkOverhead(Player))
         {
             DrawVecText(FgPalette::Loc(bThai, TEXT("WHALE SHARK GLIDING OVERHEAD"), TEXT("ฉลามวาฬยักษ์กำลังว่ายผ่านด้านบน")),
@@ -838,6 +845,14 @@ void ANurseryHUD::DrawHUD()
         const FString Warn = FgPalette::Loc(bThai, TEXT("LOW HEALTH — EAT OR RETREAT"), TEXT("เลือดต่ำมาก — รีบหาอาหารหรือหนี!"));
         const FVector2D Tsz = MeasureVecText(Warn, 18, FallbackFont);
         DrawVecText(Warn, (Canvas->SizeX - Tsz.X) * 0.5f, 44.f, FgPalette::HealthRed, 18, FallbackFont, true);
+    }
+    else if (Player->GetLeviathanDeflectTime() > 0.f)
+    {
+        const FString Warn = FgPalette::Loc(bThai,
+            TEXT("WHALE SHARK TOO MASSIVE TO BITE! RIDE ITS SLIPSTREAM INSTEAD"),
+            TEXT("ฉลามวาฬตัวใหญ่เกินกว่าจะกัดได้! ว่ายเกาะกระแสน้ำด้านข้างเพื่อเร่งความเร็ว"));
+        const FVector2D Tsz = MeasureVecText(Warn, 16, FallbackFont);
+        DrawVecText(Warn, (Canvas->SizeX - Tsz.X) * 0.5f, 44.f, FgPalette::AquaAccent, 16, FallbackFont, true);
     }
     else if (Mode->IsPlayerThreatened() && !Mode->IsRoundWon())
     {

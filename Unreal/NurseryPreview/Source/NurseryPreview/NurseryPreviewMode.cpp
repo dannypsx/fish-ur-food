@@ -105,14 +105,25 @@ namespace
     constexpr TCHAR DenBeaconMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryDenBeacon.M_NurseryDenBeacon");
     constexpr TCHAR PlanktonMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryPlankton.M_NurseryPlankton");
     constexpr TCHAR EggMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryEgg.M_NurseryEgg");
+    constexpr TCHAR BubbleMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryBubble.M_NurseryBubble");
+    constexpr TCHAR BloodMistMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryBloodMist.M_NurseryBloodMist");
+    constexpr TCHAR MarineSnowMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryMarineSnow.M_NurseryMarineSnow");
+    constexpr TCHAR GodRayMaterialPath[] = TEXT("/Game/Imported/Materials/M_NurseryGodRay.M_NurseryGodRay");
+    constexpr TCHAR PlanktonMeshPath[] = TEXT("/Game/Imported/Reef/plankton_cluster.plankton_cluster");
+    constexpr TCHAR SunbeamMeshPath[] = TEXT("/Game/Imported/Reef/sunbeam_shaft.sunbeam_shaft");
 
     double Seabed(double Forward, double Across)
     {
         const double Z = Forward * .01;
         const double X = Across * .01;
-        const double Drop = FMath::Clamp((Z - 4) / 26, 0., 1.);
-        return 100 * (-7 + 1.4 * FMath::Sin(.135 * X) + 1.2 * FMath::Cos(.17 * Z)
-            - 5 * Drop * Drop * (3 - 2 * Drop));
+        const double Drop = FMath::Clamp((Z - 4.0) / 26.0, 0.0, 1.0);
+        // Multi-octave organic Andaman sand dunes + reef hollows + distant perimeter ridge (hides map edges naturally).
+        const double Macro = 1.4 * FMath::Sin(.135 * X) + 1.2 * FMath::Cos(.17 * Z);
+        const double Dunes = 0.28 * FMath::Sin(.41 * X + .32 * Z) * FMath::Cos(.29 * Z - .24 * X)
+            + 0.14 * FMath::Sin(.85 * X - .73 * Z);
+        const double EdgeDist = FMath::Sqrt(Forward * Forward + Across * Across);
+        const double Rim = FMath::SmoothStep(3300.0, 4800.0, EdgeDist) * 3.8;
+        return 100.0 * (-7.0 + Macro + Dunes - 5.0 * Drop * Drop * (3.0 - 2.0 * Drop) + Rim);
     }
 
     UStaticMesh* FindMesh(const TCHAR* Path, const TCHAR* Fallback = TEXT("/Engine/BasicShapes/Cube.Cube"))
@@ -206,8 +217,8 @@ namespace
         Surface->RegisterComponent();
         Surface->SetCollisionProfileName(TEXT("BlockAll"));
         Surface->SetCollisionObjectType(ECC_WorldStatic);
-        constexpr int32 Side = 113;
-        constexpr double Step = 76.;
+        constexpr int32 Side = 145;
+        constexpr double Step = 74.;
         TArray<FVector> Vertices, Normals;
         TArray<int32> Indices;
         TArray<FVector2D> UV;
@@ -670,6 +681,11 @@ void ANurserySwimmer::ApplyPredatorDamage(float Amount)
     }
 }
 
+float ANurserySwimmer::GetCapsuleRadius() const
+{
+    return Body ? Body->GetScaledCapsuleRadius() : 30.f;
+}
+
 void ANurserySwimmer::ResetToStart(const FVector& StartLocation, EPlayerSpecies NewSpecies)
 {
     Species = NewSpecies;
@@ -678,6 +694,8 @@ void ANurserySwimmer::ResetToStart(const FVector& StartLocation, EPlayerSpecies 
     Health = MaxHealth;
     Stamina = 100.f;
     bCreviceAmbush = false;
+    bInWhaleSlipstream = false;
+    LeviathanDeflectTime = 0.f;
     BiomassScore = 0;
     AbilityTime = 0.f;
     AbilityCooldownRemaining = 0.f;
@@ -689,6 +707,10 @@ void ANurserySwimmer::ResetToStart(const FVector& StartLocation, EPlayerSpecies 
     Stage = 1;
     Kills = 0;
     SwimPace = 0.f;
+    HoverTime = 0.f;
+    VisualPitch = 0.f;
+    VisualRoll = 0.f;
+    TurnBend = 0.f;
     BiteElapsed = -1.f;
     BiteRecovery = 0.f;
     BiteOpening = 0.f;
@@ -699,6 +721,7 @@ void ANurserySwimmer::ResetToStart(const FVector& StartLocation, EPlayerSpecies 
     CurrentScale = NurseryRules::StageScale(1, Species);
     ApplyGrowthScale();
     Fish->SetScalarParameterValueOnMaterials(TEXT("JawOpen"), 0.f);
+    Fish->SetScalarParameterValueOnMaterials(TEXT("PecRow"), IsClownfish() ? 1.f : 0.6f);
     SwimPhase = 0.f;
     AdvanceSwimPhase(0.f, 0.f);
 }
@@ -748,13 +771,14 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     bActiveSprint = bSprinting && SwimInput.X > 0.f && !bSprintExhausted;
     const FVector NowPos = GetActorLocation();
     bCreviceAmbush = IsMoray() && NowPos.Z <= Seabed(NowPos.X, NowPos.Y) + 145.0;
-    const float RecoveryMult = bCreviceAmbush ? 2.0f : 1.0f;
+    const float RecoveryMult = (bCreviceAmbush ? 2.0f : 1.0f) * (bInWhaleSlipstream ? 2.2f : 1.0f);
     const float StaminaRate = bActiveSprint ? -SprintDrainPerSecond : (bInBite ? 0.f : StaminaRecoveryPerSecond * RecoveryMult);
     Stamina = FMath::Clamp(Stamina + StaminaRate * DeltaSeconds, 0.f, 100.f);
     BitePunch = FMath::Max(0.f, BitePunch - DeltaSeconds * 5.f);
     OuchTime = FMath::Max(0.f, OuchTime - DeltaSeconds);
+    LeviathanDeflectTime = FMath::Max(0.f, LeviathanDeflectTime - DeltaSeconds);
     GrowthBannerTime = FMath::Max(0.f, GrowthBannerTime - DeltaSeconds);
-    Camera->FieldOfView = 76.f - BitePunch * 3.4f + (HasCoilStrike() ? 5.5f : 0.f);
+    Camera->FieldOfView = 76.f - BitePunch * 3.4f + (HasCoilStrike() ? 5.5f : 0.f) + (bInWhaleSlipstream ? 3.5f : 0.f);
 
     // Advance Unity-matching BiteResolver cycle (Windup 0.14s, Contact 0.14..0.25s, Finish 0.49s, Recovery 0.32s).
     float LungeSpeed = 0.f;
@@ -809,67 +833,102 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     if (!FMath::IsNearlyZero(SwimInput.Y))
     {
         AddControllerYawInput(SwimInput.Y * 1.45f * DeltaSeconds * 60.f * 0.025f);
-        TurnBend = FMath::Clamp(TurnBend + SwimInput.Y * 3.8f * DeltaSeconds, -1.f, 1.f);
+        TurnBend = FMath::Clamp(TurnBend + SwimInput.Y * 4.2f * DeltaSeconds, -1.f, 1.f);
     }
 
-    // Smoothly turn the fish's 3D body toward camera aim (snappy & fluid like Unity PlayerController).
+    // Smooth organic turning speed tuned per species (Clownfish agile darting, Moray sinuous, Hind weighted ambush).
+    const float BodyTurnInterp = IsClownfish() ? 8.8f : (IsMoray() ? 7.2f : 6.8f);
     const FRotator TargetBodyRot(0.f, Aim.Yaw, 0.f);
     const FRotator CurrentBodyRot = GetActorRotation();
     const float YawDelta = FRotator::NormalizeAxis(TargetBodyRot.Yaw - CurrentBodyRot.Yaw);
-    const FRotator SmoothedBodyRot = FMath::RInterpTo(CurrentBodyRot, TargetBodyRot, DeltaSeconds, 10.5f);
+    const FRotator SmoothedBodyRot = FMath::RInterpTo(CurrentBodyRot, TargetBodyRot, DeltaSeconds, BodyTurnInterp);
     SetActorRotation(SmoothedBodyRot);
 
-    // Drive body curve (TurnBend) and true lateral bank (Roll) from actual yaw turn difference!
-    const float TargetBend = FMath::Clamp(YawDelta / 26.f, -1.f, 1.f);
-    TurnBend = FMath::FInterpTo(TurnBend, TargetBend, DeltaSeconds, 9.f);
+    // Expressive living spine C-curve driven by actual yaw turn difference!
+    const float TargetBend = FMath::Clamp(YawDelta / 22.f, -1.f, 1.f);
+    TurnBend = FMath::FInterpTo(TurnBend, TargetBend, DeltaSeconds, 7.5f);
 
-    // Thrust strictly along the fish's nose direction (forward W / gentle back-paddle S).
-    const float ClampedPitch = FMath::Clamp(FRotator::NormalizeAxis(Aim.Pitch), -58.f, 58.f);
+    // Hydrodynamic thrust & water drag (smooth coasting glide on release + subtle tail-stroke propulsion surge!).
+    const float ClampedPitch = FMath::Clamp(FRotator::NormalizeAxis(Aim.Pitch), -56.f, 56.f);
     const FVector SwimForward = FRotator(ClampedPitch, SmoothedBodyRot.Yaw, 0.f).Vector();
+    const float SlipstreamMult = bInWhaleSlipstream ? 1.28f : 1.0f;
     const float TargetPace = SwimInput.X > 0.f
-        ? SwimInput.X * (bActiveSprint ? 700.f : 370.f)
-        : SwimInput.X * 150.f;
-    SwimPace = FMath::FInterpConstantTo(SwimPace, TargetPace, DeltaSeconds, 800.f);
+        ? SwimInput.X * (bActiveSprint ? 700.f : 370.f) * SlipstreamMult
+        : SwimInput.X * 135.f;
+    // Accelerating into water uses tail thrust; releasing W glides smoothly under hydrodynamic drag!
+    const float AccelRate = FMath::Abs(TargetPace) > FMath::Abs(SwimPace) ? 6.2f : 2.85f;
+    SwimPace = FMath::FInterpTo(SwimPace, TargetPace, DeltaSeconds, AccelRate);
+    // Subtle biological kick-stroke modulation while actively cruising forward (never sterile robotic constant speed!).
+    const float KickPulse = SwimInput.X > 0.05f
+        ? (1.0f + (IsClownfish() ? 0.13f : 0.09f) * FMath::Sin(SwimPhase * 2.0f))
+        : 1.0f;
     const FVector AbilityMove = AdvanceAbility(DeltaSeconds);
-    const FVector Velocity = SwimForward * (SwimPace + LungeSpeed);
+    const FVector Velocity = SwimForward * (SwimPace * KickPulse + LungeSpeed);
 
     FVector Move = Velocity * DeltaSeconds + AbilityMove;
     const FVector Position = GetActorLocation();
     Move.X = FMath::Clamp(Position.X + Move.X, -3900., 3900.) - Position.X;
     Move.Y = FMath::Clamp(Position.Y + Move.Y, -3900., 3900.) - Position.Y;
-    Move.Z = FMath::Clamp(Position.Z + Move.Z, Seabed(Position.X + Move.X, Position.Y + Move.Y) + 60., -55.) - Position.Z;
+    Move.Z = FMath::Clamp(Position.Z + Move.Z, Seabed(Position.X + Move.X, Position.Y + Move.Y) + 52., -55.) - Position.Z;
     AddActorWorldOffset(Move, true);
 
-    // Properly composed quaternion: Pitch ALWAYS tilts nose up/down, Roll ALWAYS banks left/right!
+    // Natural buoyancy hover bob + auto-leveling pitch when stationary (fish NEVER nose-dives awkwardly while hovering!).
     SuctionTimer = FMath::Max(0.f, SuctionTimer - DeltaSeconds);
+    HoverTime += DeltaSeconds;
     const float ScaleRatio = CurrentScale / NurseryRules::StageScale(1, Species);
     Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength, DesiredArmLength * FMath::Lerp(1.f, ScaleRatio, 0.55f), DeltaSeconds, 8.f);
 
     const float SpeedFrac = FMath::Clamp(FMath::Abs(SwimPace) / 700.f, 0.f, 1.f);
-    VisualPitch = FMath::FInterpTo(VisualPitch, ClampedPitch, DeltaSeconds, 11.f);
-    const float TargetRoll = TurnBend * 18.f;
-    VisualRoll = FMath::FInterpTo(VisualRoll, TargetRoll, DeltaSeconds, 9.f);
-    Fish->SetRelativeLocation(FVector::ZeroVector);
-    Fish->SetRelativeRotation(FishWorldQuat(FRotator(VisualPitch, 0.f, VisualRoll), BaseMeshYaw));
+    const bool bForceAimPitch = IsBiteActive() || IsAbilityActive() || SwimInput.X > 0.05f;
+    const float PitchAuthority = bForceAimPitch ? 1.f : FMath::SmoothStep(0.04f, 0.34f, SpeedFrac);
+    const float IdlePitchBob = 3.2f * FMath::Sin(HoverTime * 1.45f) * (1.f - PitchAuthority);
+    const float DesiredPitch = FMath::Lerp(IdlePitchBob, ClampedPitch, PitchAuthority);
+    VisualPitch = FMath::FInterpTo(VisualPitch, DesiredPitch, DeltaSeconds, 7.5f);
+
+    // Authentic species roll banking + Clownfish iconic Labriform waddle yaw & buoyant bob!
+    const float MaxBank = IsMoray() ? 28.f : (IsClownfish() ? 22.f : 20.f);
+    const float TargetRoll = TurnBend * MaxBank * FMath::Lerp(0.45f, 1.0f, SpeedFrac)
+        + (IsClownfish() ? 3.5f * FMath::Sin(SwimPhase) * (0.4f + 0.6f * SpeedFrac) : 0.f);
+    VisualRoll = FMath::FInterpTo(VisualRoll, TargetRoll, DeltaSeconds, 7.2f);
+
+    const float WaddleYaw = IsClownfish()
+        ? (5.2f * FMath::Sin(SwimPhase) * FMath::Lerp(0.65f, 0.25f, SpeedFrac))
+        : (IsMoray() ? 2.4f * FMath::Sin(SwimPhase) : 1.8f * FMath::Sin(SwimPhase) * SpeedFrac);
+    const float BuoyancyZ = (1.f - SpeedFrac) * (IsClownfish() ? 3.4f : 2.1f) * FMath::Sin(HoverTime * 2.1f);
+    const FVector VisualOffset(0.0, 0.0, BuoyancyZ);
+    const FRotator VisualPose(VisualPitch, WaddleYaw, VisualRoll);
+
+    Fish->SetRelativeLocation(VisualOffset);
+    Fish->SetRelativeRotation(FishWorldQuat(VisualPose, BaseMeshYaw));
     if (bUsingSkeletalMesh && SkeletalFish)
     {
-        SkeletalFish->SetRelativeLocation(FVector::ZeroVector);
-        SkeletalFish->SetRelativeRotation(FRotator(VisualPitch, 0.f, VisualRoll).Quaternion() * SkelBaseRot);
+        SkeletalFish->SetRelativeLocation(VisualOffset);
+        SkeletalFish->SetRelativeRotation(VisualPose.Quaternion() * SkelBaseRot);
         UpdateSkeletalAnimation(false, SpeedFrac, bActiveSprint);
     }
 
     const ANurseryPreviewMode* ModeForJaw = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
     const float VisualJaw = (ModeForJaw && ModeForJaw->IsHoldingPrey()) ? FMath::Max(BiteOpening, 0.48f) : BiteOpening;
-    // Per-species motion_spec.json cadence: Coral Hind 0.75 Hz cruise / 1.5 Hz burst, Clownfish agile high-beat.
+    // Biological per-species cadence:
+    // - Clownfish: lively Labriform pectoral sculling (high PecRow when hovering) + quick tail flutter
+    // - Coral Hind: calm hovering fin feathering -> deep powerful Subcarangiform strokes when lunging
+    // - Moray Eel: hypnotic continuous Anguilliform S-wave
+    const float TurnBoost = FMath::Abs(TurnBend) * 0.35f;
     const float TailAmp = IsClownfish()
-        ? (bActiveSprint ? 1.45f : (SpeedFrac > 0.08f ? FMath::Lerp(0.55f, 1.05f, SpeedFrac) : 0.28f))
-        : (bActiveSprint ? 0.92f : (SpeedFrac > 0.08f ? FMath::Lerp(0.45f, 0.72f, SpeedFrac) : 0.24f));
+        ? (bActiveSprint ? 1.38f : FMath::Lerp(0.38f, 1.05f, SpeedFrac) + TurnBoost)
+        : (IsMoray() ? FMath::Lerp(0.42f, 1.35f, SpeedFrac) + TurnBoost
+                     : (bActiveSprint ? 1.15f : FMath::Lerp(0.28f, 0.85f, SpeedFrac) + TurnBoost));
     const float TailRate = IsClownfish()
-        ? (bActiveSprint ? 15.0f : (SpeedFrac > 0.08f ? FMath::Lerp(6.2f, 10.5f, SpeedFrac) : 3.2f))
-        : (bActiveSprint ? 9.42f : (SpeedFrac > 0.08f ? FMath::Lerp(4.71f, 7.2f, SpeedFrac) : 2.8f));
+        ? (bActiveSprint ? 14.5f : FMath::Lerp(4.2f, 10.8f, SpeedFrac))
+        : (IsMoray() ? FMath::Lerp(3.2f, 9.8f, SpeedFrac)
+                     : (bActiveSprint ? 10.2f : FMath::Lerp(2.9f, 7.6f, SpeedFrac)));
+    const float PecRow = IsClownfish()
+        ? FMath::Lerp(1.05f, 0.30f, SpeedFrac)
+        : (IsMoray() ? 0.f : FMath::Lerp(0.75f, 0.15f, SpeedFrac));
     Fish->SetScalarParameterValueOnMaterials(TEXT("JawOpen"), VisualJaw);
     Fish->SetScalarParameterValueOnMaterials(TEXT("TurnBend"), TurnBend);
     Fish->SetScalarParameterValueOnMaterials(TEXT("SwimAmp"), TailAmp);
+    Fish->SetScalarParameterValueOnMaterials(TEXT("PecRow"), PecRow);
     AdvanceSwimPhase(DeltaSeconds, TailRate);
 
     AdvanceDigestion(DeltaSeconds, bActiveSprint);
@@ -996,16 +1055,22 @@ int32 ANurseryPreviewMode::SpawnFish(ENurserySpecies Species, const FVector& Loc
     Entry.BaseScale = MeshScale;
     Entry.bScavenger = bScavenger;
     Entry.bDenGuard = bDenGuard;
+    Entry.SwimPhase = Phase;
+    Entry.KickCycle = Phase * 1.73f;
+    Entry.SmoothedSpeed = Profile.SwimSpeedCm;
     return ReefFish.Add(Entry);
 }
 
 void ANurseryPreviewMode::SpawnMorsel(const FVector& Location, EFoodKind Kind, int32 SourceFishIndex)
 {
-    UStaticMesh* Sphere = FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
     const bool bPlankton = Kind == EFoodKind::Plankton;
-    const FVector Scale = bPlankton ? FVector(0.24f, 0.24f, 0.24f) : FVector(0.19f, 0.14f, 0.12f);
-    AStaticMeshActor* Actor = PlaceMesh(GetWorld(), Sphere, Location, Scale,
+    UStaticMesh* Mesh = bPlankton
+        ? FindMesh(PlanktonMeshPath, TEXT("/Engine/BasicShapes/Sphere.Sphere"))
+        : FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+    const FVector Scale = bPlankton ? FVector(0.95f) : FVector(0.18f, 0.13f, 0.11f);
+    AStaticMeshActor* Actor = PlaceMesh(GetWorld(), Mesh, Location, Scale,
         FRotator(0.f, FMath::FRandRange(0.f, 360.f), 0.f), false);
+    Actor->GetStaticMeshComponent()->SetCastShadow(false);
     ApplyMaterial(Actor, bPlankton ? PlanktonMaterialPath : FleshMaterialPath);
 
     FEdibleMorsel Morsel;
@@ -1046,22 +1111,26 @@ void ANurseryPreviewMode::SpawnBloodPlume(const FVector& Location)
     UStaticMesh* Sphere = FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
     for (int32 Count = 0; Count < 4; ++Count)
     {
-        const FVector Offset(FMath::FRandRange(-12.f, 12.f), FMath::FRandRange(-12.f, 12.f), FMath::FRandRange(-8.f, 10.f));
-        AStaticMeshActor* Drop = PlaceMesh(GetWorld(), Sphere, Location + Offset, FVector(0.10f), FRotator::ZeroRotator, false);
-        ApplyMaterial(Drop, FleshMaterialPath);
-        BloodPlumes.Add({Drop, Offset * 2.2f + FVector(0.f, 0.f, 14.f), 0.f, 0.65f});
+        const FVector Offset(FMath::FRandRange(-14.f, 14.f), FMath::FRandRange(-14.f, 14.f), FMath::FRandRange(-10.f, 10.f));
+        const float InitScale = FMath::FRandRange(0.16f, 0.26f);
+        AStaticMeshActor* Drop = PlaceMesh(GetWorld(), Sphere, Location + Offset, FVector(InitScale), FRotator::ZeroRotator, false);
+        Drop->GetStaticMeshComponent()->SetCastShadow(false);
+        ApplyMaterial(Drop, BloodMistMaterialPath);
+        BloodPlumes.Add({Drop, Offset * 1.9f + FVector(0.f, 0.f, 12.f), 0.f, 0.85f, InitScale, false});
     }
 }
 
 void ANurseryPreviewMode::SpawnSprintBubble(const FVector& Location)
 {
-    if (BloodPlumes.Num() >= 36)
+    if (BloodPlumes.Num() >= 42)
         return;
     UStaticMesh* Sphere = FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
-    const FVector Jitter(FMath::FRandRange(-10.f, 10.f), FMath::FRandRange(-10.f, 10.f), FMath::FRandRange(-6.f, 6.f));
-    AStaticMeshActor* Bubble = PlaceMesh(GetWorld(), Sphere, Location + Jitter, FVector(0.06f), FRotator::ZeroRotator, false);
-    ApplyMaterial(Bubble, BeaconMaterialPath);
-    BloodPlumes.Add({Bubble, FVector(Jitter.X * 0.8f, Jitter.Y * 0.8f, 68.f), 0.f, 0.95f});
+    const FVector Jitter(FMath::FRandRange(-14.f, 14.f), FMath::FRandRange(-14.f, 14.f), FMath::FRandRange(-8.f, 8.f));
+    const float BubbleScale = FMath::FRandRange(0.018f, 0.038f);
+    AStaticMeshActor* Bubble = PlaceMesh(GetWorld(), Sphere, Location + Jitter, FVector(BubbleScale), FRotator::ZeroRotator, false);
+    Bubble->GetStaticMeshComponent()->SetCastShadow(false);
+    ApplyMaterial(Bubble, BubbleMaterialPath);
+    BloodPlumes.Add({Bubble, FVector(Jitter.X * 0.9f, Jitter.Y * 0.9f, FMath::FRandRange(62.f, 92.f)), 0.f, 1.15f, BubbleScale, true});
 }
 
 void ANurseryPreviewMode::RemoveFish(int32 Index)
@@ -1197,30 +1266,36 @@ void ANurseryPreviewMode::UpdateUnderwaterAtmosphere(const ANurserySwimmer* Play
 
     if (UExponentialHeightFogComponent* Fog = FogComp.Get())
     {
-        const FLinearColor Shallows = bAbyssMap ? FLinearColor(.004f, .026f, .072f) : FLinearColor(.011f, .086f, .115f);
-        const FLinearColor Sapphire = bAbyssMap ? FLinearColor(.002f, .012f, .052f) : FLinearColor(.004f, .022f, .075f);
-        const FLinearColor Navy(.001f, .005f, .024f);
+        // Luminous Subnautica-2 underwater scatter veil: rich turquoise shallows -> cobalt twilight -> deep sapphire abyss.
+        const FLinearColor Shallows = bAbyssMap ? FLinearColor(.010f, .062f, .145f) : FLinearColor(.032f, .215f, .275f);
+        const FLinearColor Sapphire = bAbyssMap ? FLinearColor(.005f, .026f, .095f) : FLinearColor(.012f, .092f, .165f);
+        const FLinearColor Navy(.003f, .012f, .048f);
         Fog->SetFogInscatteringColor(FMath::Lerp(FMath::Lerp(Shallows, Sapphire, Twilight), Navy, Abyss));
-        Fog->SetFogDensity(FMath::Lerp(bAbyssMap ? .034f : .027f, .056f, Depth));
-        Fog->SetVolumetricFogExtinctionScale(FMath::Lerp(bAbyssMap ? 1.25f : 1.10f, 1.50f, Depth));
+        Fog->SetFogDensity(FMath::Lerp(bAbyssMap ? .042f : .034f, .064f, Depth));
+        Fog->SetStartDistance(bAbyssMap ? 190.f : 260.f);
+        Fog->SetVolumetricFogExtinctionScale(FMath::Lerp(bAbyssMap ? 1.35f : 1.15f, 1.65f, Depth));
 
         const FLinearColor Albedo = bAbyssMap
-            ? FMath::Lerp(FLinearColor(.08f, .34f, .64f), FLinearColor(.03f, .09f, .28f), Depth)
-            : FMath::Lerp(FLinearColor(.19f, .52f, .63f), FLinearColor(.045f, .12f, .29f), Depth);
+            ? FMath::Lerp(FLinearColor(.12f, .44f, .78f), FLinearColor(.04f, .14f, .38f), Depth)
+            : FMath::Lerp(FLinearColor(.26f, .70f, .78f), FLinearColor(.08f, .26f, .46f), Depth);
         Fog->SetVolumetricFogAlbedo(Albedo.ToFColor(true));
     }
 
     if (UDirectionalLightComponent* Sun = SunLightComp.Get())
     {
-        Sun->SetIntensity(FMath::Lerp(bAbyssMap ? 6.8f : 10.5f, 3.0f, Depth));
+        Sun->SetIntensity(FMath::Lerp(bAbyssMap ? 7.6f : 12.2f, 3.6f, Depth));
         Sun->SetLightColor(bAbyssMap
-            ? FMath::Lerp(FLinearColor(.42f, .76f, 1.f), FLinearColor(.20f, .40f, .92f), Depth)
-            : FMath::Lerp(FLinearColor(1.f, .91f, .78f), FLinearColor(.29f, .51f, .94f), Depth));
-        Sun->SetVolumetricScatteringIntensity(FMath::Lerp(bAbyssMap ? 4.8f : 4.1f, 1.2f, Depth));
+            ? FMath::Lerp(FLinearColor(.48f, .82f, 1.f), FLinearColor(.24f, .48f, .96f), Depth)
+            : FMath::Lerp(FLinearColor(1.f, .95f, .84f), FLinearColor(.36f, .64f, .96f), Depth));
+        Sun->SetVolumetricScatteringIntensity(FMath::Lerp(bAbyssMap ? 5.2f : 4.6f, 1.5f, Depth));
     }
 
     if (USkyLightComponent* Sky = SkyLightComp.Get())
-        Sky->SetIntensity(FMath::Lerp(bAbyssMap ? .24f : .39f, .09f, Depth));
+    {
+        // Generous turquoise ambient scatter so shadows on seabed sand glow naturally instead of turning pitch black!
+        Sky->SetIntensity(FMath::Lerp(bAbyssMap ? .85f : 1.65f, .48f, Depth));
+        Sky->SetLightColor(bAbyssMap ? FLinearColor(.26f, .58f, .96f) : FLinearColor(.42f, .88f, .96f));
+    }
 }
 
 bool ANurseryPreviewMode::ResolvePlayerBite(ANurserySwimmer* Player, const FVector& Origin, const FVector& Aim)
@@ -1250,28 +1325,54 @@ bool ANurseryPreviewMode::ResolvePlayerBite(ANurserySwimmer* Player, const FVect
         if (Candidate.bDead && (Candidate.Portions <= 0 || Profile.bSwallowAfterDeath))
             continue;
 
-        const FVector TargetPos = Candidate.Actor->GetActorLocation();
-        const float MaxReach = BaseReach + Profile.BodyWidthCm;
-        const FVector ToTarget = TargetPos - Origin;
+        // Oriented 3D spine-segment hit check so biting large fish (Sharks, Barracudas, Morays, Groupers)
+        // connects cleanly along their head, flank, or tail instead of missing when away from the center pivot!
+        const FVector CenterPos = Candidate.Actor->GetActorLocation();
+        const FVector SpineDir = Candidate.Heading.GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+        const float HalfSpine = FMath::Max(0.f, Profile.BodyLengthCm * 0.42f);
+        const FVector TailPt = CenterPos - SpineDir * HalfSpine;
+        const FVector HeadPt = CenterPos + SpineDir * HalfSpine;
+        const FVector ClosestPt = HalfSpine > 10.f
+            ? FMath::ClosestPointOnSegment(Origin, TailPt, HeadPt)
+            : CenterPos;
+
+        const float MaxReach = BaseReach + Profile.BodyWidthCm * 1.15f;
+        const FVector ToTarget = ClosestPt - Origin;
         const float DistSq = ToTarget.SizeSquared();
         if (DistSq > FMath::Square(MaxReach) || DistSq >= BestDistSq)
             continue;
 
-        const FVector FromPlayer = TargetPos - PlayerPos;
-        const float AimThreshold = bWideStrike ? 0.18f : 0.35f;
-        if (FVector::DotProduct(FromPlayer.GetSafeNormal(), Aim) < AimThreshold)
+        const FVector FromPlayer = ClosestPt - PlayerPos;
+        const float AimThreshold = bWideStrike ? 0.14f : 0.30f;
+        if (DistSq > FMath::Square(28.f) && FVector::DotProduct(FromPlayer.GetSafeNormal(), Aim) < AimThreshold)
             continue;
 
-        if (BlocksSight(Origin, TargetPos))
+        if (BlocksSight(Origin, ClosestPt))
             continue;
 
         BestDistSq = DistSq;
         BestIndex = Index;
-        BestContact = (Origin + TargetPos) * 0.5f;
+        BestContact = FMath::Lerp(Origin, ClosestPt, 0.55f);
     }
 
     if (BestIndex == INDEX_NONE)
+    {
+        // Tactile interaction if the player tries to bite the colossal 8.8m Whale Shark!
+        if (const AStaticMeshActor* Shark = WhaleSharkActor.Get())
+        {
+            const FVector SharkCenter = Shark->GetActorLocation();
+            const FVector Fwd = WhaleSharkForward.GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+            const FVector ClosestOnShark = FMath::ClosestPointOnSegment(Origin, SharkCenter - Fwd * 390.0, SharkCenter + Fwd * 390.0);
+            if (FVector::DistSquared(Origin, ClosestOnShark) <= FMath::Square(BaseReach + 145.f))
+            {
+                const FVector Bounce = (PlayerPos - ClosestOnShark).GetSafeNormal(UE_SMALL_NUMBER, FVector::DownVector);
+                Player->AddActorWorldOffset(Bounce * 28.f, true);
+                Player->TriggerLeviathanDeflect();
+                NurseryAudio::PlayBiteMiss(GetWorld());
+            }
+        }
         return false;
+    }
 
     FReefFish& Target = ReefFish[BestIndex];
     const FSpeciesProfile& Profile = NurseryRules::GetProfile(Target.Species);
@@ -1972,6 +2073,7 @@ void ANurseryPreviewMode::BuildBubbleVents()
     Bubbles->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Bubbles->SetCanEverAffectNavigation(false);
     Bubbles->SetCastShadow(false);
+    ApplyMaterialToComponent(Bubbles, BubbleMaterialPath);
 
     const FVector2D Crevices[] = {{-1310.0, -810.0}, {-910.0, 535.0}, {1690.0, -1570.0}};
     for (const FVector2D& Crevice : Crevices)
@@ -1981,6 +2083,33 @@ void ANurseryPreviewMode::BuildBubbleVents()
     Bubbles->AddInstances(BubbleVentTransforms, false, false, false);
     BubbleVentMesh = Bubbles;
     AdvanceBubbleVents(0.f);
+}
+
+void ANurseryPreviewMode::BuildGodRays()
+{
+    UWorld* World = GetWorld();
+    UStaticMesh* BeamMesh = LoadObject<UStaticMesh>(nullptr, SunbeamMeshPath);
+    if (!World || !BeamMesh)
+        return;
+
+    // Graceful Subnautica-2 crepuscular sunbeams slicing down diagonally along the sun angle (Pitch -46, Yaw -32).
+    const FVector2D BeamSites[] = {
+        {-1150, -320}, {-620, -480}, {-280, 260}, {180, -680}, {640, 420},
+        {-960, 620}, {1120, -240}, {1650, 740}, {-1480, -960}, {320, -1380},
+        {1920, -880}, {-420, 1240}, {980, 1340}, {2450, 180}
+    };
+    FRandomStream Rng(808);
+    for (int32 i = 0; i < UE_ARRAY_COUNT(BeamSites); ++i)
+    {
+        const double X = BeamSites[i].X;
+        const double Y = BeamSites[i].Y;
+        const float W = Rng.FRandRange(0.75f, 1.45f);
+        const float H = Rng.FRandRange(0.95f, 1.35f);
+        AStaticMeshActor* Beam = PlaceMesh(World, BeamMesh, FVector(X, Y, 92.0),
+            FVector(W, W, H), FRotator(22.f, -32.f + Rng.FRandRange(-5.f, 5.f), Rng.FRandRange(-8.f, 8.f)), false);
+        Beam->GetStaticMeshComponent()->SetCastShadow(false);
+        ApplyMaterial(Beam, GodRayMaterialPath);
+    }
 }
 
 void ANurseryPreviewMode::AdvanceBubbleVents(float DeltaSeconds)
@@ -2004,7 +2133,7 @@ void ANurseryPreviewMode::AdvanceBubbleVents(float DeltaSeconds)
             const FVector Position = Origin + FVector(FMath::Sin(Curve) * Spread + 38.0 * Phase,
                 FMath::Cos(Curve * .83) * Spread, Height * Phase);
             const double Fade = FMath::SmoothStep(0.f, .12f, Phase) * (1.f - FMath::SmoothStep(.84f, 1.f, Phase));
-            const double Size = FMath::Max(.001, (.031 + .009 * (Index % 4) + .013 * Phase) * Fade);
+            const double Size = FMath::Max(.001, (.020 + .007 * (Index % 4) + .009 * Phase) * Fade);
             BubbleVentTransforms[Index] = FTransform(FQuat::Identity, Position, FVector(Size, Size, Size * (1.10 + .14 * Phase)));
         }
     }
@@ -2020,7 +2149,7 @@ void ANurseryPreviewMode::BuildMarineSnow()
     ISM->SetStaticMesh(FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere")));
     ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     ISM->SetCastShadow(false);
-    ApplyMaterialToComponent(ISM, PlanktonMaterialPath);
+    ApplyMaterialToComponent(ISM, MarineSnowMaterialPath);
 
     FRandomStream Random(194);
     SnowOffsets.Reset(160);
@@ -2031,7 +2160,7 @@ void ANurseryPreviewMode::BuildMarineSnow()
             Random.FRandRange(-900.f, 900.f),
             Random.FRandRange(-350.f, 350.f));
         SnowOffsets.Add(Offset);
-        const float Size = Random.FRandRange(0.014f, 0.032f);
+        const float Size = Random.FRandRange(0.008f, 0.017f);
         ISM->AddInstance(FTransform(FRotator::ZeroRotator, Offset, FVector(Size)));
     }
     MarineSnowMesh = ISM;
@@ -2054,7 +2183,7 @@ void ANurseryPreviewMode::AdvanceMarineSnow(float DeltaSeconds, const ANurserySw
         if (Offset.Z < -350.f) Offset.Z += 700.f;
 
         const FVector WorldPos = Center + Offset + FVector(0.f, FMath::Sin(Time * 0.7f + Index) * 12.f, 0.f);
-        const float Size = 0.016f + (Index % 4) * 0.004f;
+        const float Size = 0.009f + (Index % 4) * 0.0025f;
         ISM->UpdateInstanceTransform(Index, FTransform(FRotator::ZeroRotator, WorldPos, FVector(Size)), true, false, true);
     }
     ISM->MarkRenderStateDirty();
@@ -2071,7 +2200,7 @@ void ANurseryPreviewMode::UpdateBeacons(const ANurserySwimmer* Player)
     }
     if (AStaticMeshActor* Nest = NestBeacon.Get())
     {
-        const bool bShowNest = Player && Player->IsClownfish() && !bRoundWon;
+        const bool bShowNest = DiveMode == ENurseryDiveMode::Nursery && Player && Player->IsClownfish() && !bRoundWon;
         Nest->SetActorLocation(ActiveNestLocation);
         Nest->SetActorHiddenInGame(!bShowNest);
     }
@@ -2137,20 +2266,31 @@ void ANurseryPreviewMode::BeginPlay()
     UWorld* World = GetWorld();
     BuildSeabed(World);
 
-    UStaticMesh* Rock = FindMesh(TEXT("/Game/Imported/Reef/LimestoneBoulder.LimestoneBoulder"),
-        TEXT("/Engine/BasicShapes/Sphere.Sphere"));
-    UStaticMesh* Coral = FindMesh(TEXT("/Game/Imported/Reef/Staghorn.Staghorn"),
-        TEXT("/Engine/BasicShapes/Cone.Cone"));
-    UStaticMesh* Shelf = FindMesh(TEXT("/Game/Imported/Reef/LimestoneShelf.LimestoneShelf"));
-    UStaticMesh* Plate = FindMesh(TEXT("/Game/Imported/Reef/PlateCoral.PlateCoral"));
-    UStaticMesh* Sponge = FindMesh(TEXT("/Game/Imported/Reef/TubeSponges.TubeSponges"));
-    UStaticMesh* Grass = FindMesh(TEXT("/Game/Imported/Reef/Seagrass.Seagrass"));
-    UStaticMesh* Kelp = FindMesh(TEXT("/Game/Imported/Reef/Kelp.Kelp"));
+    // Load high-detail sculpted Subnautica-2 Nanite reef kit (replacing lumpy low-poly placeholders!).
+    UStaticMesh* Rock = FindMesh(TEXT("/Game/Imported/Reef/reef_boulder_craggy.reef_boulder_craggy"),
+        TEXT("/Game/Imported/Reef/LimestoneBoulder.LimestoneBoulder"));
+    UStaticMesh* Shelf = FindMesh(TEXT("/Game/Imported/Reef/reef_shelf_overhang.reef_shelf_overhang"),
+        TEXT("/Game/Imported/Reef/LimestoneShelf.LimestoneShelf"));
+    UStaticMesh* Arch = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Imported/Reef/reef_arch_karst.reef_arch_karst"));
+    UStaticMesh* Coral = FindMesh(TEXT("/Game/Imported/Reef/coral_staghorn_lush.coral_staghorn_lush"),
+        TEXT("/Game/Imported/Reef/Staghorn.Staghorn"));
+    UStaticMesh* Plate = FindMesh(TEXT("/Game/Imported/Reef/coral_table_tiered.coral_table_tiered"),
+        TEXT("/Game/Imported/Reef/PlateCoral.PlateCoral"));
+    UStaticMesh* Brain = FindMesh(TEXT("/Game/Imported/Reef/coral_brain_ribbed.coral_brain_ribbed"),
+        TEXT("/Game/Imported/Reef/PlateCoral.PlateCoral"));
+    UStaticMesh* Sponge = FindMesh(TEXT("/Game/Imported/Reef/coral_tube_cluster.coral_tube_cluster"),
+        TEXT("/Game/Imported/Reef/TubeSponges.TubeSponges"));
+    UStaticMesh* Grass = FindMesh(TEXT("/Game/Imported/Reef/seagrass_tuft.seagrass_tuft"),
+        TEXT("/Game/Imported/Reef/Seagrass.Seagrass"));
+    UStaticMesh* Kelp = FindMesh(TEXT("/Game/Imported/Reef/kelp_frond_stalk.kelp_frond_stalk"),
+        TEXT("/Game/Imported/Reef/Kelp.Kelp"));
+    UStaticMesh* Pebbles = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Imported/Reef/pebble_cluster.pebble_cluster"));
 
     const TCHAR* CoralColors[] = {
         TEXT("/Game/Imported/Materials/M_NurseryCoralWarm.M_NurseryCoralWarm"),
         TEXT("/Game/Imported/Materials/M_NurseryCoralViolet.M_NurseryCoralViolet"),
-        TEXT("/Game/Imported/Materials/M_NurseryCoralAqua.M_NurseryCoralAqua")
+        TEXT("/Game/Imported/Materials/M_NurseryCoralAqua.M_NurseryCoralAqua"),
+        TEXT("/Game/Imported/Materials/M_NurseryCoralGold.M_NurseryCoralGold")
     };
     const TCHAR* Green = TEXT("/Game/Imported/Materials/M_NurseryKelp.M_NurseryKelp");
     const TCHAR* Limestone = TEXT("/Game/Imported/Materials/M_NurseryLimestone.M_NurseryLimestone");
@@ -2160,41 +2300,137 @@ void ANurseryPreviewMode::BeginPlay()
         {-1400,-2200},{-1100,2400},{500,-2700},{500,2700},{2300,-2600},
         {2300,2900},{-2700,-1600},{-2600,1600}
     };
+
+    // Instanced seagrass meadows & rocky rubble/cobble skirts (1 draw call each — grounds rocks naturally into sand!).
+    UInstancedStaticMeshComponent* MeadowISM = nullptr;
+    if (Grass)
+    {
+        AActor* MeadowActor = World->SpawnActor<AActor>();
+        MeadowISM = NewObject<UInstancedStaticMeshComponent>(MeadowActor);
+        MeadowActor->SetRootComponent(MeadowISM);
+        MeadowISM->RegisterComponent();
+        MeadowISM->SetStaticMesh(Grass);
+        MeadowISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        MeadowISM->SetCastShadow(false);
+        ApplyMaterialToComponent(MeadowISM, Green);
+    }
+    UInstancedStaticMeshComponent* RubbleISM = nullptr;
+    if (Pebbles)
+    {
+        AActor* RubbleActor = World->SpawnActor<AActor>();
+        RubbleISM = NewObject<UInstancedStaticMeshComponent>(RubbleActor);
+        RubbleActor->SetRootComponent(RubbleISM);
+        RubbleISM->RegisterComponent();
+        RubbleISM->SetStaticMesh(Pebbles);
+        RubbleISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        ApplyMaterialToComponent(RubbleISM, Limestone);
+    }
+
     FRandomStream Random(731);
     for (int32 Index = 0; Index < UE_ARRAY_COUNT(Formations); ++Index)
     {
         const FVector2D Centre = Formations[Index];
-        const double Scale = Index < 4 ? 1. : 1.6;
+        const double Scale = Index < 4 ? 1.08 : 1.65;
         UStaticMesh* Base = Index % 2 ? Rock : Shelf;
-        const FVector Crest(Centre.X, Centre.Y, Seabed(Centre.X, Centre.Y) - 22);
-        ApplyMaterial(PlaceMesh(World, Base, Crest, ScaleToSize(Base, FVector(290, 250, 185) * Scale),
+        const FVector Crest(Centre.X, Centre.Y, Seabed(Centre.X, Centre.Y) - 24);
+        ApplyMaterial(PlaceMesh(World, Base, Crest, ScaleToSize(Base, FVector(325, 285, 205) * Scale),
             FRotator(0, Random.FRandRange(0, 360), 0)), Limestone);
 
-        for (int32 Patch = 0; Patch < 12; ++Patch)
+        // Crown each formation's upper terrace with lush overlapping table coral or brain coral!
+        UStaticMesh* CrownCoral = (Index % 2 == 0) ? Plate : Brain;
+        ApplyMaterial(PlaceMesh(World, CrownCoral,
+            FVector(Centre.X + Random.FRandRange(-45, 45), Centre.Y + Random.FRandRange(-45, 45), Seabed(Centre.X, Centre.Y) + 125 * Scale),
+            ScaleToSize(CrownCoral, FVector(135, 135, 92) * FMath::Sqrt(Scale)),
+            FRotator(Random.FRandRange(-6, 6), Random.FRandRange(0, 360), Random.FRandRange(-6, 6)), false),
+            CoralColors[Index % 4]);
+
+        for (int32 Patch = 0; Patch < 14; ++Patch)
         {
-            const double Angle = (Patch + Random.FRandRange(-.32f, .32f)) * UE_TWO_PI / 12;
-            const double Distance = Random.FRandRange(130, 335) * Scale;
+            const double Angle = (Patch + Random.FRandRange(-.32f, .32f)) * UE_TWO_PI / 14;
+            const double Distance = Random.FRandRange(125, 365) * Scale;
             const double X = Centre.X + FMath::Cos(Angle) * Distance;
             const double Y = Centre.Y + FMath::Sin(Angle) * Distance;
-            const FVector Soil(X, Y, Seabed(X, Y) - 10);
-            UStaticMesh* Types[] = {Rock, Shelf, Coral, Plate, Sponge, Grass};
+            const FVector Soil(X, Y, Seabed(X, Y) - 12);
+            UStaticMesh* Types[] = {Rock, Shelf, Coral, Plate, Brain, Sponge, Grass};
             const int32 Type = (Patch + 2 * Index) % UE_ARRAY_COUNT(Types);
             UStaticMesh* Mesh = Types[Type];
-            const double Size = Random.FRandRange(58, 146) * FMath::Sqrt(Scale);
-            ApplyMaterial(PlaceMesh(World, Mesh, Soil, ScaleToSize(Mesh, FVector(Size, Size, Size * (Type == 5 ? .67 : 1.05))),
-                FRotator(0, Random.FRandRange(0, 360), 0), Type != 5),
-                Type < 2 ? Limestone : Type == 5 ? Green : CoralColors[(Index + Patch) % 3]);
+            const double Size = Random.FRandRange(64, 158) * FMath::Sqrt(Scale);
+            ApplyMaterial(PlaceMesh(World, Mesh, Soil, ScaleToSize(Mesh, FVector(Size, Size, Size * (Type == 6 ? .72 : 1.05))),
+                FRotator(Random.FRandRange(-5, 5), Random.FRandRange(0, 360), Random.FRandRange(-5, 5)), Type < 2),
+                Type < 2 ? Limestone : Type == 6 ? Green : CoralColors[(Index + Patch) % 4]);
+        }
+
+        // Ground-blending pebble/rubble skirts + waving seagrass clumps hugging the formation perimeter!
+        if (RubbleISM)
+        {
+            for (int32 R = 0; R < 5; ++R)
+            {
+                const double Ang = Random.FRandRange(0.f, UE_TWO_PI);
+                const double Dist = Random.FRandRange(145.f, 340.f) * Scale;
+                const double RX = Centre.X + FMath::Cos(Ang) * Dist;
+                const double RY = Centre.Y + FMath::Sin(Ang) * Dist;
+                const float RS = Random.FRandRange(0.95f, 1.85f);
+                RubbleISM->AddInstance(FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f),
+                    FVector(RX, RY, Seabed(RX, RY) - 8.0), FVector(RS, RS, RS * 0.72f)));
+            }
+        }
+        if (MeadowISM)
+        {
+            for (int32 G = 0; G < 9; ++G)
+            {
+                const double Ang = Random.FRandRange(0.f, UE_TWO_PI);
+                const double Dist = Random.FRandRange(180.f, 490.f) * Scale;
+                const double GX = Centre.X + FMath::Cos(Ang) * Dist;
+                const double GY = Centre.Y + FMath::Sin(Ang) * Dist;
+                const float GS = Random.FRandRange(0.85f, 1.65f);
+                MeadowISM->AddInstance(FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f),
+                    FVector(GX, GY, Seabed(GX, GY) - 6.0), FVector(GS, GS, GS * Random.FRandRange(0.8f, 1.35f))));
+            }
         }
 
         if (Index % 2 == 0)
         {
             const FVector2D Site = Centre + FVector2D(140, 150);
-            ApplyMaterial(PlaceMesh(World, Kelp, FVector(Site.X, Site.Y, Seabed(Site.X, Site.Y) - 6),
-                ScaleToSize(Kelp, FVector(130, 120, 225) * Scale), FRotator(0, Index * 19, 0), false), Green);
+            ApplyMaterial(PlaceMesh(World, Kelp, FVector(Site.X, Site.Y, Seabed(Site.X, Site.Y) - 8),
+                ScaleToSize(Kelp, FVector(155, 145, 290) * Scale), FRotator(0, Index * 19, 0), false), Green);
         }
     }
 
-    // Glowing bioluminescent reef motes clustered around the 19 formations (1 draw call, matching Unity BuildReefGlow).
+    // Lush open-lagoon seagrass meadow bands & scattered coral rubble so the sandy seabed never looks sterile!
+    if (MeadowISM)
+    {
+        for (int32 M = 0; M < 130; ++M)
+        {
+            const double MX = Random.FRandRange(-2500.f, 2900.f);
+            const double MY = Random.FRandRange(-2300.f, 2300.f);
+            const float MS = Random.FRandRange(0.8f, 1.75f);
+            MeadowISM->AddInstance(FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f),
+                FVector(MX, MY, Seabed(MX, MY) - 6.0), FVector(MS, MS, MS * Random.FRandRange(0.75f, 1.25f))));
+        }
+    }
+
+    // Dramatic Sculpted Karst Limestone Swim-Through Reef Arches framing the Andaman reef vista!
+    if (Arch)
+    {
+        const struct { double X; double Y; float Yaw; float Scale; } Arches[] = {
+            {-180.0, 190.0, 28.f, 1.12f},
+            {1180.0, -340.0, -42.f, 1.35f},
+            {620.0, 920.0, 74.f, 1.25f},
+            {-1680.0, -280.0, -18.f, 1.18f},
+        };
+        for (const auto& A : Arches)
+        {
+            const double AZ = Seabed(A.X, A.Y) - 18.0;
+            ApplyMaterial(PlaceMesh(World, Arch, FVector(A.X, A.Y, AZ),
+                FVector(A.Scale), FRotator(0.f, A.Yaw, 0.f), true), Limestone);
+            // Adorn arch keystone with glowing coral fan!
+            ApplyMaterial(PlaceMesh(World, Coral, FVector(A.X, A.Y, AZ + 285.0 * A.Scale),
+                ScaleToSize(Coral, FVector(105, 105, 115)), FRotator(0.f, A.Yaw + 45.f, 0.f), false),
+                CoralColors[FMath::Abs(static_cast<int32>(A.X)) % 4]);
+        }
+    }
+
+    // Delicate glowing bioluminescent reef spores clustered softly around coral formations (NO giant plastic balls!).
     {
         AActor* GlowActor = World->SpawnActor<AActor>();
         UInstancedStaticMeshComponent* GlowISM = NewObject<UInstancedStaticMeshComponent>(GlowActor);
@@ -2203,7 +2439,7 @@ void ANurseryPreviewMode::BeginPlay()
         GlowISM->SetStaticMesh(FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere")));
         GlowISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         GlowISM->SetCastShadow(false);
-        ApplyMaterialToComponent(GlowISM, BeaconMaterialPath);
+        ApplyMaterialToComponent(GlowISM, PlanktonMaterialPath);
         FRandomStream GlowRand(483);
         for (int32 Group = 0; Group < UE_ARRAY_COUNT(Formations); ++Group)
         {
@@ -2214,7 +2450,7 @@ void ANurseryPreviewMode::BeginPlay()
                 const double X = Formations[Group].X + FMath::Cos(Angle) * Offset;
                 const double Y = Formations[Group].Y + FMath::Sin(Angle) * Offset;
                 const double Z = Seabed(X, Y) + GlowRand.FRandRange(45.f, 195.f);
-                const float Size = GlowRand.FRandRange(0.032f, 0.072f);
+                const float Size = GlowRand.FRandRange(0.012f, 0.025f);
                 GlowISM->AddInstance(FTransform(FRotator::ZeroRotator, FVector(X, Y, Z), FVector(Size)));
             }
         }
@@ -2227,12 +2463,14 @@ void ANurseryPreviewMode::BeginPlay()
     for (int32 Index = 0; Index < UE_ARRAY_COUNT(Cliffs); ++Index)
     {
         const FVector2D Site = Cliffs[Index];
-        const double Height = 395 + Index * 53;
+        const double Height = 420 + Index * 56;
         const double Bed = Seabed(Site.X, Site.Y);
         ApplyMaterial(PlaceMesh(World, Rock, FVector(Site.X, Site.Y, Bed - 42),
-            ScaleToSize(Rock, FVector(470, 420, Height)), FRotator(0, Index * 71, 0)), Limestone);
-        ApplyMaterial(PlaceMesh(World, Shelf, FVector(Site.X - 43, Site.Y + 25, Bed + Height * .42),
-            ScaleToSize(Shelf, FVector(390, 270, 110)), FRotator(0, Index * 33, 0)), Limestone);
+            ScaleToSize(Rock, FVector(490, 440, Height)), FRotator(0, Index * 71, 0)), Limestone);
+        ApplyMaterial(PlaceMesh(World, Shelf, FVector(Site.X - 43, Site.Y + 25, Bed + Height * .45),
+            ScaleToSize(Shelf, FVector(430, 310, 125)), FRotator(0, Index * 33, 0)), Limestone);
+        ApplyMaterial(PlaceMesh(World, Plate, FVector(Site.X - 65, Site.Y + 55, Bed + Height * .62),
+            ScaleToSize(Plate, FVector(165, 165, 95)), FRotator(0, Index * 49, 0), false), CoralColors[Index % 4]);
     }
 
     // Hideout behind the southwest reef formation (matches Unity hideout (-11.2, -7.15, -11.3)).
@@ -2255,21 +2493,24 @@ void ANurseryPreviewMode::BeginPlay()
     PrimaryNestLocation = FVector(-1040.0, -75.0, FMath::Max(Seabed(-1040.0, -75.0) + 75.0, -445.0));
     ReserveNestLocation = FVector(-1360.0, -460.0, FMath::Max(Seabed(-1360.0, -460.0) + 75.0, -465.0));
     ActiveNestLocation = PrimaryNestLocation;
-    AStaticMeshActor* NestMarker = PlaceMesh(World, FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere")),
-        ActiveNestLocation, FVector(0.48f), FRotator::ZeroRotator, false);
-    ApplyMaterial(NestMarker, BeaconMaterialPath);
+    AStaticMeshActor* NestMarker = PlaceMesh(World, FindMesh(PlanktonMeshPath, TEXT("/Engine/BasicShapes/Sphere.Sphere")),
+        ActiveNestLocation, FVector(0.85f), FRotator::ZeroRotator, false);
+    NestMarker->GetStaticMeshComponent()->SetCastShadow(false);
+    ApplyMaterial(NestMarker, PlanktonMaterialPath);
     NestMarker->SetActorHiddenInGame(true);
     NestBeacon = NestMarker;
 
     PopulateCreatures();
     BuildMarineSnow();
     BuildBubbleVents();
+    BuildGodRays();
     BuildShelterSwimThrough();
     BuildWhaleShark();
     BuildMapLandmarkProps();
 
+    // Expansive Snell's Window water surface overhead blending smoothly into underwater fog.
     AStaticMeshActor* Water = PlaceMesh(World, FindMesh(TEXT("/Engine/BasicShapes/Plane.Plane")),
-        FVector(0, 0, 100), FVector(130, 130, 1), FRotator(180, 0, 0), false);
+        FVector(0, 0, 100), FVector(210, 210, 1), FRotator(180, 0, 0), false);
     Water->GetStaticMeshComponent()->SetCastShadow(false);
     ApplyMaterial(Water, WaterPath);
 
@@ -2277,36 +2518,43 @@ void ANurseryPreviewMode::BeginPlay()
     ADirectionalLight* Sun = World->SpawnActor<ADirectionalLight>(FVector::ZeroVector, FRotator(-46, -32, 0));
     auto* SunLight = CastChecked<UDirectionalLightComponent>(Sun->GetLightComponent());
     SunLight->SetMobility(EComponentMobility::Movable);
-    SunLight->SetIntensity(10.5f);
-    SunLight->SetLightColor(FLinearColor(1.f, .91f, .78f));
+    SunLight->SetIntensity(12.2f);
+    SunLight->SetLightColor(FLinearColor(1.f, .95f, .84f));
     SunLight->SetAtmosphereSunLight(true);
     SunLight->SetCastVolumetricShadow(true);
-    SunLight->SetVolumetricScatteringIntensity(4.1f);
+    SunLight->SetVolumetricScatteringIntensity(4.6f);
     SunLight->SetEnableLightShaftOcclusion(true);
     SunLight->SetEnableLightShaftBloom(true);
-    SunLight->SetOcclusionMaskDarkness(.28f);
-    SunLight->SetOcclusionDepthRange(1500.f);
-    SunLight->SetBloomScale(.30f);
-    SunLight->SetBloomThreshold(1.4f);
-    SunLight->SetBloomMaxBrightness(5.f);
-    SunLight->SetBloomTint(FColor(186, 229, 240));
+    SunLight->SetOcclusionMaskDarkness(.22f);
+    SunLight->SetOcclusionDepthRange(1800.f);
+    SunLight->SetBloomScale(.34f);
+    SunLight->SetBloomThreshold(1.2f);
+    SunLight->SetBloomMaxBrightness(5.5f);
+    SunLight->SetBloomTint(FColor(186, 238, 248));
     SunLightComp = SunLight;
 
     ASkyLight* Sky = World->SpawnActor<ASkyLight>();
-    Sky->GetLightComponent()->SetMobility(EComponentMobility::Movable);
-    Sky->GetLightComponent()->SetIntensity(.39f);
-    SkyLightComp = Sky->GetLightComponent();
+    USkyLightComponent* SkyComp = Sky->GetLightComponent();
+    SkyComp->SetMobility(EComponentMobility::Movable);
+    SkyComp->bRealTimeCapture = true;
+    SkyComp->SetIntensity(1.65f);
+    SkyComp->SetLightColor(FLinearColor(.42f, .88f, .96f));
+    SkyComp->bLowerHemisphereIsBlack = false;
+    SkyComp->LowerHemisphereColor = FLinearColor(.06f, .30f, .40f);
+    SkyComp->RecaptureSky();
+    SkyLightComp = SkyComp;
 
     AExponentialHeightFog* FogActor = World->SpawnActor<AExponentialHeightFog>(FVector(0, 0, 100), FRotator::ZeroRotator);
     UExponentialHeightFogComponent* Fog = FogActor->GetComponent();
-    Fog->SetFogDensity(.027f);
-    Fog->SetFogHeightFalloff(.065f);
-    Fog->SetFogInscatteringColor(FLinearColor(.011f, .086f, .115f));
+    Fog->SetFogDensity(.034f);
+    Fog->SetStartDistance(260.f);
+    Fog->SetFogHeightFalloff(.055f);
+    Fog->SetFogInscatteringColor(FLinearColor(.032f, .215f, .275f));
     Fog->SetVolumetricFog(true);
-    Fog->SetVolumetricFogAlbedo(FLinearColor(.19f, .52f, .63f).ToFColor(true));
-    Fog->SetVolumetricFogScatteringDistribution(.70f);
-    Fog->SetVolumetricFogExtinctionScale(1.10f);
-    Fog->SetVolumetricFogDistance(7200.f);
+    Fog->SetVolumetricFogAlbedo(FLinearColor(.26f, .70f, .78f).ToFColor(true));
+    Fog->SetVolumetricFogScatteringDistribution(.74f);
+    Fog->SetVolumetricFogExtinctionScale(1.15f);
+    Fog->SetVolumetricFogDistance(7800.f);
     FogComp = Fog;
 
     if (FParse::Param(FCommandLine::Get(), TEXT("NurserySmoke")))
@@ -2461,6 +2709,23 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
     UpdateUnderwaterAtmosphere(Player);
     AdvanceBubbleVents(Dt);
     AdvanceWhaleShark(Dt);
+
+    if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCapture")))
+    {
+        if (SessionState == ENurserySessionState::Title && Player)
+            StartDive(Player);
+        if (CaptureFrameCount == 50)
+        {
+            if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
+                PC->ConsoleCommand(TEXT("HighResShot 1280x720"));
+        }
+        else if (CaptureFrameCount >= 75)
+        {
+            FPlatformMisc::RequestExitWithStatus(false, 0);
+            return;
+        }
+        ++CaptureFrameCount;
+    }
     if (SessionState == ENurserySessionState::Title)
     {
         AdvanceSchool(Dt, nullptr);
@@ -2469,6 +2734,7 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
     }
 
     AdvanceSchool(Dt, Player);
+    EnforceBigFishCollisions(Dt, Player);
     AdvanceHeldPrey(Dt, Player);
     PullSuctionFood(Dt, Player);
     AdvanceMorsels(Dt);
@@ -2506,6 +2772,7 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
 
 void ANurseryPreviewMode::AdvanceBloodPlumes(float DeltaSeconds)
 {
+    const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
     for (int32 Index = BloodPlumes.Num() - 1; Index >= 0; --Index)
     {
         FBloodPlume& Plume = BloodPlumes[Index];
@@ -2518,8 +2785,25 @@ void ANurseryPreviewMode::AdvanceBloodPlumes(float DeltaSeconds)
             continue;
         }
         const float T = Plume.Age / Plume.Lifetime;
-        Actor->AddActorWorldOffset(Plume.Drift * DeltaSeconds * (1.f - T * 0.6f));
-        Actor->SetActorScale3D(FVector(FMath::Lerp(0.10f, 0.28f, T) * (1.f - T * 0.65f)));
+        if (Plume.bIsBubble)
+        {
+            // Delicate glassy water bubbles wobble smoothly upward and pop gently (NEVER grow into huge spheres!).
+            const FVector Wobble(
+                FMath::Sin(Now * 7.5f + Index * 1.9f) * 18.f,
+                FMath::Cos(Now * 6.8f + Index * 2.3f) * 18.f,
+                0.f);
+            Actor->AddActorWorldOffset((Plume.Drift + Wobble) * DeltaSeconds);
+            const float Fade = 1.f - FMath::SmoothStep(0.72f, 1.f, T);
+            const float S = FMath::Max(0.002f, Plume.BaseScale * (1.f + 0.25f * T) * Fade);
+            Actor->SetActorScale3D(FVector(S, S, S * 1.12f));
+        }
+        else
+        {
+            // Soft diffusing translucent crimson blood mist in water!
+            Actor->AddActorWorldOffset(Plume.Drift * DeltaSeconds * (1.f - T * 0.72f));
+            const float S = FMath::Max(0.01f, Plume.BaseScale * FMath::Lerp(0.85f, 2.35f, T) * (1.f - T * 0.55f));
+            Actor->SetActorScale3D(FVector(S));
+        }
     }
 }
 
@@ -2648,6 +2932,7 @@ void ANurseryPreviewMode::MoveReefFish(FReefFish& Fish, const FVector& DesiredHe
 {
     AStaticMeshActor* Actor = Fish.Actor.Get();
     const FVector Position = Actor->GetActorLocation();
+    const FSpeciesProfile& Profile = NurseryRules::GetProfile(Fish.Species);
     FCollisionQueryParams Query(SCENE_QUERY_STAT(NurseryFishAvoid), false, Actor);
     if (AttackTarget)
         Query.AddIgnoredActor(AttackTarget);
@@ -2662,7 +2947,7 @@ void ANurseryPreviewMode::MoveReefFish(FReefFish& Fish, const FVector& DesiredHe
 
     FVector Direction = DesiredHeading;
     FHitResult Hit;
-    const FVector LookAhead = ClampToReef(Position + Direction * FMath::Clamp(Speed * 0.45f, 80.f, 180.f));
+    const FVector LookAhead = ClampToReef(Position + Direction * FMath::Clamp(Speed * 0.48f, 85.f, 210.f));
     if (GetWorld()->SweepSingleByChannel(Hit, Position, LookAhead, FQuat::Identity, ECC_WorldStatic, Shape, Query))
     {
         FVector Tangent = FVector::VectorPlaneProject(Direction, Hit.Normal).GetSafeNormal();
@@ -2675,12 +2960,30 @@ void ANurseryPreviewMode::MoveReefFish(FReefFish& Fish, const FVector& DesiredHe
 
     if (Direction.IsNearlyZero())
         Direction = Fish.Heading;
+
+    const float YawBefore = Fish.Heading.Rotation().Yaw;
     // A normalized vector lerp can never turn when the desired direction is exactly opposite.
     const FQuat Turn = FQuat::FindBetweenNormals(Fish.Heading, Direction);
     const double TurnFraction = FMath::Clamp(DeltaSeconds * TurnRate, 0.f, 1.f);
     Fish.Heading = FQuat::Slerp(FQuat::Identity, Turn, TurnFraction).RotateVector(Fish.Heading).GetSafeNormal();
+    const float YawAfter = Fish.Heading.Rotation().Yaw;
+    const float YawRateDeg = FRotator::NormalizeAxis(YawAfter - YawBefore) / FMath::Max(DeltaSeconds, 0.005f);
 
-    const FVector Next = ClampToReef(Position + (Fish.Heading * Speed + Fish.Recoil) * DeltaSeconds);
+    // Biological Burst-and-Coast (Kick-and-Glide) locomotion during calm cruising!
+    // Keeps full un-modulated burst speed during flee/chase/strike so predators & prey feel razor-sharp.
+    const bool bSharkOrCuda = Fish.Species == ENurserySpecies::ReefShark || Fish.Species == ENurserySpecies::Barracuda;
+    const bool bHighIntensity = Speed > Profile.SwimSpeedCm * 1.12f || Fish.Fear > 0.f || Fish.StrikeTime > 0.f || AttackTarget != nullptr;
+    const float CycleRate = bHighIntensity ? 2.6f : (bSharkOrCuda ? 0.85f : 1.35f);
+    Fish.KickCycle = FMath::Fmod(Fish.KickCycle + DeltaSeconds * CycleRate, UE_TWO_PI);
+    const float KickPulse = FMath::Pow(0.5f + 0.5f * FMath::Sin(Fish.KickCycle + Fish.Phase), 2.1f);
+    const float TargetSpeed = bHighIntensity
+        ? Speed
+        : Speed * (bSharkOrCuda ? FMath::Lerp(0.88f, 1.12f, KickPulse) : FMath::Lerp(0.76f, 1.24f, KickPulse));
+    Fish.SmoothedSpeed = bHighIntensity
+        ? TargetSpeed
+        : FMath::FInterpTo(Fish.SmoothedSpeed > 1.f ? Fish.SmoothedSpeed : TargetSpeed, TargetSpeed, DeltaSeconds, 5.5f);
+
+    const FVector Next = ClampToReef(Position + (Fish.Heading * Fish.SmoothedSpeed + Fish.Recoil) * DeltaSeconds);
     Fish.Recoil = FMath::VInterpTo(Fish.Recoil, FVector::ZeroVector, DeltaSeconds, RecoilDecay);
 
     if (!GetWorld()->SweepSingleByChannel(Hit, Position, Next, FQuat::Identity, ECC_WorldStatic, Shape, Query))
@@ -2695,20 +2998,37 @@ void ANurseryPreviewMode::MoveReefFish(FReefFish& Fish, const FVector& DesiredHe
             Actor->SetActorLocation(Hit.Location);
     }
 
+    // Smooth living spine C-curve (TurnBend) and aerodynamic banking roll into turns!
+    const float TargetBend = FMath::Clamp(YawRateDeg / 72.f, -1.f, 1.f);
+    Fish.TurnBend = FMath::FInterpTo(Fish.TurnBend, TargetBend, DeltaSeconds, 6.8f);
+    const float MaxBank = bSharkOrCuda ? 28.f : 22.f;
+    const float TargetRoll = Fish.TurnBend * MaxBank;
+    Fish.BankRoll = FMath::FInterpTo(Fish.BankRoll, TargetRoll, DeltaSeconds, 6.2f);
+
     FRotator Facing = Fish.Heading.Rotation();
-    Facing.Pitch = FMath::Clamp(FRotator::NormalizeAxis(Facing.Pitch), -40.f, 40.f);
-    Facing.Roll = 0.f;
+    Facing.Pitch = FMath::Clamp(FRotator::NormalizeAxis(Facing.Pitch), -38.f, 38.f);
+    Facing.Roll = Fish.BankRoll;
     const float MeshYaw = static_cast<float>(FishYaw(Actor->GetStaticMeshComponent()->GetStaticMesh()));
     Actor->SetActorRotation(FishWorldQuat(Facing, MeshYaw));
 
-    // Apply per-species motion_spec.json cadence on AI Coral Hinds (0.75 Hz cruise -> 1.5 Hz chase).
-    if (Fish.Species == ENurserySpecies::CoralHind)
-    {
-        const FSpeciesProfile& HindProfile = NurseryRules::GetProfile(ENurserySpecies::CoralHind);
-        const bool bBurst = Speed > HindProfile.SwimSpeedCm * 1.15f;
-        Actor->GetStaticMeshComponent()->SetScalarParameterValueOnMaterials(TEXT("SwimRate"), bBurst ? 9.42f : 4.71f);
-        Actor->GetStaticMeshComponent()->SetScalarParameterValueOnMaterials(TEXT("SwimAmp"), bBurst ? 0.90f : 0.55f);
-    }
+    // Continuous integrated tail-beat phase (NEVER snaps when switching from cruise to chase!).
+    const float SpeedNorm = FMath::Clamp(Fish.SmoothedSpeed / FMath::Max(1.f, Profile.FleeSpeedCm), 0.f, 1.4f);
+    const float BaseRate = bSharkOrCuda ? 3.8f : (Fish.Species == ENurserySpecies::Moray ? 4.4f : 5.2f);
+    const float TailRate = FMath::Lerp(BaseRate, BaseRate * 2.45f, FMath::Clamp(SpeedNorm, 0.f, 1.f))
+        * (bHighIntensity ? 1.15f : FMath::Lerp(0.75f, 1.25f, KickPulse));
+    Fish.SwimPhase = FMath::Fmod(Fish.SwimPhase + DeltaSeconds * TailRate, UE_TWO_PI);
+
+    const float BaseAmp = bSharkOrCuda ? 0.62f : (Fish.Species == ENurserySpecies::Moray ? 0.72f : 0.56f);
+    const float TailAmp = BaseAmp * (bHighIntensity ? 1.55f : FMath::Lerp(0.55f, 1.30f, KickPulse))
+        + FMath::Abs(Fish.TurnBend) * 0.28f;
+    const float PecRow = (bSharkOrCuda || Fish.Species == ENurserySpecies::Moray)
+        ? 0.f : FMath::Lerp(0.85f, 0.15f, FMath::Clamp(SpeedNorm, 0.f, 1.f));
+
+    UStaticMeshComponent* MeshComp = Actor->GetStaticMeshComponent();
+    MeshComp->SetScalarParameterValueOnMaterials(TEXT("SwimPhase"), Fish.SwimPhase);
+    MeshComp->SetScalarParameterValueOnMaterials(TEXT("SwimAmp"), TailAmp);
+    MeshComp->SetScalarParameterValueOnMaterials(TEXT("TurnBend"), Fish.TurnBend);
+    MeshComp->SetScalarParameterValueOnMaterials(TEXT("PecRow"), PecRow);
 }
 
 void ANurseryPreviewMode::SpawnKillBurst(const FVector& Location)
@@ -2737,7 +3057,14 @@ void ANurseryPreviewMode::BuildWhaleShark()
     const FVector StartPos(FMath::Cos(WhaleSharkPhase) * 2350.0, FMath::Sin(WhaleSharkPhase) * 1850.0, -195.0);
     AStaticMeshActor* Shark = PlaceMesh(World, Mesh, StartPos, FVector(Scale),
         FishWorldQuat(FRotator::ZeroRotator, MeshYaw).Rotator(), false);
-    Shark->GetStaticMeshComponent()->SetCastShadow(true);
+    UStaticMeshComponent* Comp = Shark->GetStaticMeshComponent();
+    Comp->SetCastShadow(true);
+    // Block camera spring arm so the camera NEVER clips inside the Whale Shark's hollow mesh,
+    // while using ECC_Pawn object type so BlocksSight (WorldStatic/WorldDynamic) never treats it as a rock wall!
+    Comp->SetCollisionObjectType(ECC_Pawn);
+    Comp->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+    Comp->SetCollisionResponseToAllChannels(ECR_Ignore);
+    Comp->SetCollisionResponseToChannel(ECC_Camera, ECR_Block);
     WhaleSharkActor = Shark;
 }
 
@@ -2758,11 +3085,110 @@ void ANurseryPreviewMode::AdvanceWhaleShark(float DeltaSeconds)
         -FMath::Sin(WhaleSharkPhase) * Rx,
         FMath::Cos(WhaleSharkPhase) * Ry,
         76.0 * FMath::Cos(WhaleSharkPhase * 2.0));
-    FRotator Facing = Tangent.GetSafeNormal().Rotation();
+    WhaleSharkForward = Tangent.GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+    FRotator Facing = WhaleSharkForward.Rotation();
     Facing.Pitch = FMath::Clamp(FRotator::NormalizeAxis(Facing.Pitch), -12.f, 12.f);
-    Facing.Roll = -6.5f;
+    Facing.Roll = -8.5f;
     const float MeshYaw = static_cast<float>(FishYaw(Shark->GetStaticMeshComponent()->GetStaticMesh()));
     Shark->SetActorLocationAndRotation(Pos, FishWorldQuat(Facing, MeshYaw));
+
+    // Ecological detail: the gentle Whale Shark trails delicate glowing krill/zooplankton behind its gills!
+    WhaleKrillTimer -= DeltaSeconds;
+    if (WhaleKrillTimer <= 0.f)
+    {
+        WhaleKrillTimer = 8.5f;
+        if (Morsels.Num() < 14)
+        {
+            FVector WakeSpot = Pos - WhaleSharkForward * 460.0 + FVector(
+                FMath::FRandRange(-90.f, 90.f), FMath::FRandRange(-90.f, 90.f), FMath::FRandRange(-70.f, -20.f));
+            WakeSpot.Z = FMath::Clamp(WakeSpot.Z, Seabed(WakeSpot.X, WakeSpot.Y) + 75.0, -90.0);
+            SpawnMorsel(WakeSpot, EFoodKind::Plankton);
+        }
+    }
+}
+
+void ANurseryPreviewMode::EnforceBigFishCollisions(float DeltaSeconds, ANurserySwimmer* Player)
+{
+    if (!Player)
+        return;
+
+    const float PlayerRadius = Player->GetCapsuleRadius();
+    bool bSlipstream = false;
+
+    // 1. Solid 3D Ellipsoid Deflection + Interactive Hydrodynamic Slipstream for the 8.8m Whale Shark!
+    if (const AStaticMeshActor* Shark = WhaleSharkActor.Get())
+    {
+        const FVector SharkCenter = Shark->GetActorLocation();
+        const FVector Fwd = WhaleSharkForward.GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+        const FVector Right = FVector::CrossProduct(FVector::UpVector, Fwd).GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector);
+        const FVector Up = FVector::CrossProduct(Fwd, Right).GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
+
+        const FVector Rel = Player->GetActorLocation() - SharkCenter;
+        const double Lx = FVector::DotProduct(Rel, Fwd);
+        const double Ly = FVector::DotProduct(Rel, Right);
+        const double Lz = FVector::DotProduct(Rel, Up);
+
+        // Semi-axes of Whale Shark's physical body hull expanded by player radius
+        const double Rx = 435.0 + PlayerRadius;
+        const double Ry = 148.0 + PlayerRadius;
+        const double Rz = 112.0 + PlayerRadius;
+
+        const double EllipNorm = FMath::Sqrt(FMath::Square(Lx / Rx) + FMath::Square(Ly / Ry) + FMath::Square(Lz / Rz));
+        if (EllipNorm < 1.0)
+        {
+            // Push player smoothly right outside the Whale Shark's flank/belly — NEVER allow clipping inside!
+            const FVector LocalNormal = EllipNorm > 0.01
+                ? FVector(Lx / (Rx * Rx), Ly / (Ry * Ry), Lz / (Rz * Rz)).GetSafeNormal()
+                : FVector(0.0, 0.0, -1.0);
+            const FVector WorldNormal = (Fwd * LocalNormal.X + Right * LocalNormal.Y + Up * LocalNormal.Z).GetSafeNormal();
+            const double PushMag = FMath::Max(12.0, (1.03 - EllipNorm) * FMath::Min3(Rx, Ry, Rz));
+            Player->AddActorWorldOffset(WorldNormal * PushMag, true);
+            bSlipstream = true;
+        }
+        else if (EllipNorm < 1.65)
+        {
+            // Riding smoothly beside/underneath the Whale Shark's massive flank grants a Hydrodynamic Slipstream!
+            bSlipstream = true;
+            if (DeltaSeconds > 0.f)
+                Player->AddActorWorldOffset(Fwd * (95.0 * DeltaSeconds), true);
+        }
+    }
+    Player->SetWhaleSlipstream(bSlipstream);
+
+    // 2. Solid 3D Oriented Spine-Capsule Push-Out for ALL Medium & Large AI Fish (Sharks, Barracudas, Morays, Groupers)!
+    const FVector PlayerPos = Player->GetActorLocation();
+    const float PlayerScale = Player->GetCurrentScale();
+    for (int32 i = 0; i < ReefFish.Num(); ++i)
+    {
+        FReefFish& Fish = ReefFish[i];
+        if (Fish.bRemoved || Fish.bDead || Fish.bHeldByPlayer || !Fish.Actor.IsValid())
+            continue;
+
+        const FSpeciesProfile& Profile = NurseryRules::GetProfile(Fish.Species);
+        // Apply solid body collision to all sizeable fish (big predators or fish >= 70% player scale)
+        if (Profile.BodyLengthCm < 110.f && Profile.SpawnScale < PlayerScale * 0.70f)
+            continue;
+
+        AStaticMeshActor* FishActor = Fish.Actor.Get();
+        const FVector FishCenter = FishActor->GetActorLocation();
+        const FVector Spine = Fish.Heading.GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+        const float HalfSpine = Profile.BodyLengthCm * 0.42f;
+        const FVector ClosestPt = FMath::ClosestPointOnSegment(PlayerPos, FishCenter - Spine * HalfSpine, FishCenter + Spine * HalfSpine);
+        const FVector Delta = PlayerPos - ClosestPt;
+        const float MinSep = Profile.BodyWidthCm * 0.78f + PlayerRadius;
+        const float DistSq = Delta.SizeSquared();
+        if (DistSq < FMath::Square(MinSep))
+        {
+            const float Dist = FMath::Sqrt(FMath::Max(DistSq, 1.f));
+            const FVector PushDir = DistSq > 1.f ? (Delta / Dist) : FVector::CrossProduct(FVector::UpVector, Spine).GetSafeNormal();
+            const float Overlap = (MinSep - Dist) + 2.f;
+            // Weight push by relative body mass so bigger sharks shove smaller fish firmly aside!
+            const float MassRatio = FMath::Clamp(Profile.SpawnScale / FMath::Max(0.4f, PlayerScale), 0.35f, 2.5f);
+            const float PlayerShare = MassRatio / (1.0f + MassRatio);
+            Player->AddActorWorldOffset(PushDir * (Overlap * PlayerShare), true);
+            Fish.Recoil -= PushDir * (Overlap * (1.f - PlayerShare) * 4.f);
+        }
+    }
 }
 
 bool ANurseryPreviewMode::IsWhaleSharkOverhead(const ANurserySwimmer* Player) const
@@ -2784,12 +3210,16 @@ void ANurseryPreviewMode::BuildMapLandmarkProps()
     if (ActiveMap != ENurseryMap::AbyssalDropOff || !GetWorld())
         return;
 
-    // Dramatic Subnautica-style Abyssal Drop-Off volcanic basalt monolith spires + towering bioluminescent corals & kelp!
+    // Dramatic Subnautica-2 Abyssal Drop-Off volcanic basalt monolith spires + glowing bioluminescent corals & kelp!
     UWorld* World = GetWorld();
-    UStaticMesh* Boulder = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Imported/Reef/LimestoneBoulder.LimestoneBoulder"));
-    UStaticMesh* Stag = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Imported/Reef/Staghorn.Staghorn"));
-    UStaticMesh* Plate = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Imported/Reef/PlateCoral.PlateCoral"));
-    UStaticMesh* Kelp = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Imported/Reef/Kelp.Kelp"));
+    UStaticMesh* Boulder = FindMesh(TEXT("/Game/Imported/Reef/reef_boulder_craggy.reef_boulder_craggy"),
+        TEXT("/Game/Imported/Reef/LimestoneBoulder.LimestoneBoulder"));
+    UStaticMesh* Stag = FindMesh(TEXT("/Game/Imported/Reef/coral_staghorn_lush.coral_staghorn_lush"),
+        TEXT("/Game/Imported/Reef/Staghorn.Staghorn"));
+    UStaticMesh* Plate = FindMesh(TEXT("/Game/Imported/Reef/coral_table_tiered.coral_table_tiered"),
+        TEXT("/Game/Imported/Reef/PlateCoral.PlateCoral"));
+    UStaticMesh* Kelp = FindMesh(TEXT("/Game/Imported/Reef/kelp_frond_stalk.kelp_frond_stalk"),
+        TEXT("/Game/Imported/Reef/Kelp.Kelp"));
     const TCHAR* RockMat = TEXT("/Game/Imported/Materials/M_NurseryLimestone.M_NurseryLimestone");
     const TCHAR* VioletMat = TEXT("/Game/Imported/Materials/M_NurseryCoralViolet.M_NurseryCoralViolet");
     const TCHAR* AquaMat = TEXT("/Game/Imported/Materials/M_NurseryCoralAqua.M_NurseryCoralAqua");
@@ -2806,30 +3236,29 @@ void ANurseryPreviewMode::BuildMapLandmarkProps()
         const double BaseZ = Seabed(X, Y);
         if (Boulder)
         {
-            // Tall monolithic basalt canyon pillar rising toward the twilight canopy.
-            AStaticMeshActor* Pillar = PlaceMesh(World, Boulder, FVector(X, Y, BaseZ + 90.0),
-                FVector(1.8f, 1.8f, 4.4f), FRotator(0.f, i * 47.f, 0.f), true);
+            AStaticMeshActor* Pillar = PlaceMesh(World, Boulder, FVector(X, Y, BaseZ - 35.0),
+                ScaleToSize(Boulder, FVector(340, 310, 620)), FRotator(0.f, i * 47.f, 0.f), true);
             ApplyMaterial(Pillar, RockMat);
             AbyssPropActors.Add(Pillar);
         }
         if (Stag)
         {
-            AStaticMeshActor* BioCrown = PlaceMesh(World, Stag, FVector(X, Y, BaseZ + 420.0),
-                FVector(1.45f), FRotator(0.f, i * 62.f, 0.f), false);
+            AStaticMeshActor* BioCrown = PlaceMesh(World, Stag, FVector(X, Y, BaseZ + 485.0),
+                ScaleToSize(Stag, FVector(190, 190, 210)), FRotator(0.f, i * 62.f, 0.f), false);
             ApplyMaterial(BioCrown, (i % 2 == 0) ? VioletMat : AquaMat);
             AbyssPropActors.Add(BioCrown);
         }
         if (Plate)
         {
-            AStaticMeshActor* Shelf = PlaceMesh(World, Plate, FVector(X + 95.0, Y - 70.0, BaseZ + 220.0),
-                FVector(1.35f), FRotator(0.f, i * 35.f, 0.f), false);
+            AStaticMeshActor* Shelf = PlaceMesh(World, Plate, FVector(X + 125.0, Y - 85.0, BaseZ + 250.0),
+                ScaleToSize(Plate, FVector(210, 210, 130)), FRotator(0.f, i * 35.f, 0.f), false);
             ApplyMaterial(Shelf, (i % 2 == 0) ? AquaMat : VioletMat);
             AbyssPropActors.Add(Shelf);
         }
         if (Kelp)
         {
-            AStaticMeshActor* TallKelp = PlaceMesh(World, Kelp, FVector(X - 110.0, Y + 85.0, BaseZ - 15.0),
-                FVector(1.4f, 1.4f, 2.5f), FRotator(0.f, i * 29.f, 0.f), false);
+            AStaticMeshActor* TallKelp = PlaceMesh(World, Kelp, FVector(X - 135.0, Y + 95.0, BaseZ - 15.0),
+                ScaleToSize(Kelp, FVector(180, 180, 420)), FRotator(0.f, i * 29.f, 0.f), false);
             ApplyMaterial(TallKelp, KelpMat);
             AbyssPropActors.Add(TallKelp);
         }
@@ -3145,34 +3574,44 @@ void ANurseryPreviewMode::AdvanceSchool(float DeltaSeconds, ANurserySwimmer* Pla
                 continue;
             const FVector Offset = Other.Position - Position;
             const double Distance = Offset.SizeSquared();
-            if (Distance > FMath::Square(265.))
+            if (Distance > FMath::Square(320.))
                 continue;
             Centre += Offset;
             Alignment += Other.Heading;
             ++Neighbours;
-            if (Distance < FMath::Square(68.))
-                Separation -= Offset.GetSafeNormal() * (1.0 - FMath::Sqrt(Distance) / 68.0);
+            // Wider, breathable natural school spacing (104cm) so fish fan out into liquid ribbons instead of clumping!
+            if (Distance < FMath::Square(104.))
+                Separation -= Offset.GetSafeNormal() * FMath::Square(1.0 - FMath::Sqrt(Distance) / 104.0) * 1.45;
         }
 
-        const float Phase = Time * .29f + Fish.School;
-        const double OrbitScale = Fish.Species == ENurserySpecies::JuvenileChromis ? 0.35 : 1.0;
-        const FVector Lure = Fish.Home + FVector(
-            154 * OrbitScale * FMath::Sin(Phase),
-            132 * OrbitScale * FMath::Cos(Phase),
-            39 * OrbitScale * FMath::Sin(Phase * 1.3f + Fish.Phase));
+        // Part smoothly around the 8.8m Whale Shark if the Leviathan glides through the school!
+        if (const AStaticMeshActor* Giant = WhaleSharkActor.Get())
+        {
+            const FVector FromGiant = Position - Giant->GetActorLocation();
+            if (FromGiant.SizeSquared() < FMath::Square(560.0))
+                Separation += FromGiant.GetSafeNormal() * 1.6;
+        }
 
-        FVector Direction = (Lure - Position).GetSafeNormal() + Separation * .82;
+        // Natural figure-8 reef cruising arc with individual vertical layering!
+        const float Phase = Time * .24f + Fish.School * 1.3f;
+        const double OrbitScale = Fish.Species == ENurserySpecies::JuvenileChromis ? 0.35 : 1.15;
+        const FVector Lure = Fish.Home + FVector(
+            210 * OrbitScale * FMath::Sin(Phase),
+            165 * OrbitScale * FMath::Sin(Phase * 2.0f) * 0.65 + 90 * OrbitScale * FMath::Cos(Phase),
+            48 * OrbitScale * FMath::Sin(Phase * 1.1f + Fish.Phase));
+
+        FVector Direction = (Lure - Position).GetSafeNormal() * 0.85 + Separation * 1.05;
         if (Neighbours > 0)
-            Direction += (Centre / Neighbours).GetSafeNormal() * .42 + Alignment.GetSafeNormal() * .48;
+            Direction += (Centre / Neighbours).GetSafeNormal() * .38 + Alignment.GetSafeNormal() * .68;
 
         if (bFlee)
         {
             const FVector Escape = (Position - Fish.LastThreatPosition).GetSafeNormal();
             if (!Escape.IsNearlyZero())
-                Direction = Escape * 2.2 + Separation * .5;
+                Direction = Escape * 2.4 + Separation * .6;
         }
         MoveReefFish(Fish, Direction.GetSafeNormal(), bFlee ? Profile.FleeSpeedCm : Profile.SwimSpeedCm,
-            DeltaSeconds, bFlee ? 7.f : 3.f, 12.f, 56.0, -91.0, 6.f);
+            DeltaSeconds, bFlee ? 6.5f : 2.6f, 12.f, 56.0, -91.0, 6.f);
     }
 }
 
@@ -3467,7 +3906,74 @@ void ANurseryPreviewMode::RunSmokeTest()
     UE_LOG(LogTemp, Display, TEXT("NURSERY_MAP2_APEX_FONT (assets=%d, map2=%d, sharks=%d, barracudas=%d, thai=%d)"),
         bHasApexAssets, bMap2Ok, SharkCount, BarracudaCount, bThaiToggleOk);
 
-    const bool bReady = bMap2Apex && bMorayLeviathan && bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
+    // 15. Verify Subnautica-2 PBR Assets, Natural Biomechanics, Big-Fish Solid Push-Out, Oriented Bite & Whale Shark Ecology!
+    const bool bHasSubnauticaAssets =
+        LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Imported/Reef/reef_boulder_craggy.reef_boulder_craggy")) != nullptr
+        && LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Imported/Reef/reef_arch_karst.reef_arch_karst")) != nullptr
+        && LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Imported/Reef/coral_table_tiered.coral_table_tiered")) != nullptr
+        && LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Imported/Reef/coral_brain_ribbed.coral_brain_ribbed")) != nullptr
+        && LoadObject<UStaticMesh>(nullptr, PlanktonMeshPath) != nullptr
+        && LoadObject<UStaticMesh>(nullptr, SunbeamMeshPath) != nullptr
+        && LoadObject<UMaterialInterface>(nullptr, BubbleMaterialPath) != nullptr
+        && LoadObject<UMaterialInterface>(nullptr, GodRayMaterialPath) != nullptr;
+
+    // Whale Shark solid body deflection + slipstream + bite deflection!
+    bool bWhaleSolid = false, bWhaleSlip = false, bWhaleDeflect = false;
+    if (AStaticMeshActor* Giant = WhaleSharkActor.Get())
+    {
+        const FVector SavedGiantPos = Giant->GetActorLocation();
+        const FVector GiantCenter(-2800.0, 2900.0, -320.0);
+        Giant->SetActorLocation(GiantCenter);
+        TestPlayer->ResetToStart(GiantCenter + FVector(0.0, 20.0, -10.0), EPlayerSpecies::Clownfish);
+        EnforceBigFishCollisions(0.05f, TestPlayer);
+        bWhaleSolid = FVector::Dist(TestPlayer->GetActorLocation(), GiantCenter) > 45.0;
+        bWhaleSlip = TestPlayer->IsInWhaleSlipstream();
+        const FVector RightOfGiant = FVector::CrossProduct(FVector::UpVector, WhaleSharkForward).GetSafeNormal();
+        TestPlayer->SetActorLocation(GiantCenter + RightOfGiant * 210.0);
+        ResolvePlayerBite(TestPlayer, GiantCenter + RightOfGiant * 170.0, -RightOfGiant);
+        bWhaleDeflect = TestPlayer->GetLeviathanDeflectTime() > 0.f;
+        Giant->SetActorLocation(SavedGiantPos);
+    }
+
+    // Blacktip Reef Shark solid push-out + oriented head-segment bite hit + AI natural TurnBend/BankRoll!
+    bool bBigFishSolid = false, bBigFishHeadBite = false, bNaturalKinematics = false;
+    for (int32 idx = 0; idx < ReefFish.Num(); ++idx)
+    {
+        if (ReefFish[idx].Species == ENurserySpecies::ReefShark && ReefFish[idx].Actor.IsValid())
+        {
+            FReefFish& SharkFish = ReefFish[idx];
+            const FVector OpenTest(-2600.0, 2900.0, -320.0);
+            SharkFish.Actor->SetActorLocation(OpenTest);
+            SharkFish.Heading = FVector::ForwardVector;
+            SharkFish.TurnBend = 0.f;
+            SharkFish.BankRoll = 0.f;
+            // Turn 90 deg right -> verify natural spine TurnBend, banking Roll, and integrated SwimPhase!
+            MoveReefFish(SharkFish, FVector::RightVector, 220.f, 0.05f, 3.2f, 32.f, 110.0, -105.0, 4.5f);
+            bNaturalKinematics = FMath::Abs(SharkFish.TurnBend) > 0.05f && FMath::Abs(SharkFish.BankRoll) > 0.5f;
+
+            // Place player overlapping shark flank -> EnforceBigFishCollisions must push player outside!
+            const FVector SPos = SharkFish.Actor->GetActorLocation();
+            TestPlayer->ResetToStart(SPos + FVector(0.0, 12.0, 0.0), EPlayerSpecies::CoralHind);
+            EnforceBigFishCollisions(0.05f, TestPlayer);
+            bBigFishSolid = FVector::Dist(TestPlayer->GetActorLocation(), SPos) > 25.0;
+
+            // Bite shark right near its HEAD (+90cm forward of center pivot) -> oriented spine check must connect!
+            const FVector HeadPos = SPos + SharkFish.Heading.GetSafeNormal() * 90.0;
+            const FVector RightOfHead = FVector::CrossProduct(FVector::UpVector, SharkFish.Heading).GetSafeNormal();
+            TestPlayer->SetActorLocation(HeadPos + RightOfHead * 115.0);
+            const int32 HpBefore = SharkFish.Health;
+            bBigFishHeadBite = ResolvePlayerBite(TestPlayer, HeadPos + RightOfHead * 75.0, -RightOfHead)
+                && SharkFish.Health < HpBefore;
+            break;
+        }
+    }
+    const bool bSubnauticaBiomech = bHasSubnauticaAssets && bWhaleSolid && bWhaleSlip && bWhaleDeflect
+        && bBigFishSolid && bBigFishHeadBite && bNaturalKinematics;
+    UE_LOG(LogTemp, Display,
+        TEXT("NURSERY_SUBNAUTICA_BIOMECHANICS (assets=%d, whaleSolid=%d, slipstream=%d, deflect=%d, bigSolid=%d, headBite=%d, kinematics=%d)"),
+        bHasSubnauticaAssets, bWhaleSolid, bWhaleSlip, bWhaleDeflect, bBigFishSolid, bBigFishHeadBite, bNaturalKinematics);
+
+    const bool bReady = bSubnauticaBiomech && bMap2Apex && bMorayLeviathan && bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
         && bOpenWaterMiss && bRockBlocksSight && bKilledJuvenile && bSwallowedJuvenile
         && bHit1 && bHit2 && bTear1 && bRivalAlerted && bEat1 && bTear2 && bEat2
         && bFirstMealGutOk && bGrewToStage2 && bGrewToStage3 && bSwallowedLiveChromis

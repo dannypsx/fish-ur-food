@@ -119,6 +119,12 @@ struct FReefFish
     bool bGuardRetreated = false;
     bool bHeldByPlayer = false;
     float CarcassRoll = 0.f;
+    // Biological swimming kinematics (continuous phase, spine C-curve, banking roll, kick-and-glide cycle).
+    float SwimPhase = 0.f;
+    float TurnBend = 0.f;
+    float BankRoll = 0.f;
+    float KickCycle = 0.f;
+    float SmoothedSpeed = 0.f;
 };
 
 struct FBloodPlume
@@ -127,6 +133,8 @@ struct FBloodPlume
     FVector Drift = FVector::ZeroVector;
     float Age = 0.f;
     float Lifetime = 0.65f;
+    float BaseScale = 0.14f;
+    bool bIsBubble = false;
 };
 
 struct FEdibleMorsel

@@ -1,0 +1,726 @@
+"""Generates high-detail Subnautica-2-grade craggy Nanite reef meshes, corals, kelp, plankton clusters, and sunbeams."""
+
+from pathlib import Path
+import math
+import numpy as np
+
+OUT_DIR = Path(__file__).resolve().parent / "Meshes"
+OUT_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def hash3(x, y, z):
+    n = np.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453123
+    return n - np.floor(n)
+
+
+def value_noise3(x, y, z):
+    ix, iy, iz = np.floor(x), np.floor(y), np.floor(z)
+    fx, fy, fz = x - ix, y - iy, z - iz
+    ux = fx * fx * (3.0 - 2.0 * fx)
+    uy = fy * fy * (3.0 - 2.0 * fy)
+    uz = fz * fz * (3.0 - 2.0 * fz)
+
+    c000 = hash3(ix, iy, iz)
+    c100 = hash3(ix + 1, iy, iz)
+    c010 = hash3(ix, iy + 1, iz)
+    c110 = hash3(ix + 1, iy + 1, iz)
+    c001 = hash3(ix, iy, iz + 1)
+    c101 = hash3(ix + 1, iy, iz + 1)
+    c011 = hash3(ix, iy + 1, iz + 1)
+    c111 = hash3(ix + 1, iy + 1, iz + 1)
+
+    x00 = c000 + (c100 - c000) * ux
+    x10 = c010 + (c110 - c010) * ux
+    x01 = c001 + (c101 - c001) * ux
+    x11 = c011 + (c111 - c011) * ux
+    y0 = x00 + (x10 - x00) * uy
+    y1 = x01 + (x11 - x01) * uy
+    return y0 + (y1 - y0) * uz
+
+
+def fbm3(x, y, z, octaves=4):
+    val = np.zeros_like(x, dtype=np.float64)
+    amp = 0.5
+    freq = 1.0
+    for _ in range(octaves):
+        val += amp * (value_noise3(x * freq, y * freq, z * freq) * 2.0 - 1.0)
+        freq *= 2.07
+        amp *= 0.5
+    return val
+
+
+def ridged3(x, y, z, octaves=4):
+    val = np.zeros_like(x, dtype=np.float64)
+    amp = 0.55
+    freq = 1.0
+    for _ in range(octaves):
+        n = 1.0 - np.abs(value_noise3(x * freq, y * freq, z * freq) * 2.0 - 1.0)
+        val += amp * (n * n)
+        freq *= 2.13
+        amp *= 0.48
+    return val
+
+
+def compute_normals(verts, tris):
+    v0 = verts[tris[:, 0]]
+    v1 = verts[tris[:, 1]]
+    v2 = verts[tris[:, 2]]
+    fn = np.cross(v1 - v0, v2 - v0)
+    norms = np.zeros_like(verts)
+    np.add.at(norms, tris[:, 0], fn)
+    np.add.at(norms, tris[:, 1], fn)
+    np.add.at(norms, tris[:, 2], fn)
+    lens = np.linalg.norm(norms, axis=1, keepdims=True)
+    return norms / np.maximum(lens, 1e-8)
+
+
+def write_obj(path, verts, uvs, tris, group_name="ReefMesh"):
+    verts = np.asarray(verts, dtype=np.float64)
+    uvs = np.asarray(uvs, dtype=np.float64)
+    tris = np.asarray(tris, dtype=np.int32)
+    norms = compute_normals(verts, tris)
+
+    lines = [f"# Subnautica-2 grade Nanite mesh: {group_name}\n", f"o {group_name}\n"]
+    lines.extend(f"v {v[0]:.4f} {v[1]:.4f} {v[2]:.4f}\n" for v in verts)
+    lines.extend(f"vt {uv[0]:.5f} {uv[1]:.5f}\n" for uv in uvs)
+    lines.extend(f"vn {n[0]:.5f} {n[1]:.5f} {n[2]:.5f}\n" for n in norms)
+    lines.append(f"g {group_name}\nusemtl {group_name}_Mat\ns 1\n")
+    t1 = tris + 1
+    lines.extend(
+        f"f {a}/{a}/{a} {b}/{b}/{b} {c}/{c}/{c}\n"
+        for a, b, c in t1
+    )
+    path.write_text("".join(lines), encoding="ascii")
+    print(f"Wrote {path.name}: {len(verts)} verts, {len(tris)} tris")
+
+
+def grid_mesh(nu, nv, wrap_u=True):
+    """Creates outward-facing triangle indices for an (nu x nv) parametric grid."""
+    u_idx = np.arange(nu - 1 if not wrap_u else nu)
+    v_idx = np.arange(nv - 1)
+    uu, vv = np.meshgrid(u_idx, v_idx, indexing="ij")
+    uu = uu.ravel()
+    vv = vv.ravel()
+    u_next = (uu + 1) % nu if wrap_u else uu + 1
+    i00 = uu * nv + vv
+    i10 = u_next * nv + vv
+    i01 = uu * nv + (vv + 1)
+    i11 = u_next * nv + (vv + 1)
+    # Outward-facing CCW winding: (+v) x (+u) = +radial!
+    t1 = np.stack([i00, i01, i11], axis=1)
+    t2 = np.stack([i00, i11, i10], axis=1)
+    return np.concatenate([t1, t2], axis=0)
+
+
+def combine_parts(parts):
+    all_v, all_uv, all_t = [], [], []
+    offset = 0
+    for v, uv, t in parts:
+        all_v.append(v)
+        all_uv.append(uv)
+        all_t.append(t + offset)
+        offset += len(v)
+    return np.vstack(all_v), np.vstack(all_uv), np.vstack(all_t)
+
+
+def make_tube(spine_pts, radii, sides=16, cap_start=True, cap_end=True,
+              rib_amp=0.0, rib_freq=8.0, ring_amp=0.0, ring_freq=10.0,
+              hollow_end_depth=0.0):
+    """Builds a smooth organic tube along a 3D spine with optional fluted ribs and hollow osculum rim."""
+    pts = np.asarray(spine_pts, dtype=np.float64)
+    radii = np.asarray(radii, dtype=np.float64)
+    n = len(pts)
+
+    tangents = np.zeros_like(pts)
+    tangents[1:-1] = pts[2:] - pts[:-2]
+    tangents[0] = pts[1] - pts[0]
+    tangents[-1] = pts[-1] - pts[-2]
+    tangents /= np.maximum(np.linalg.norm(tangents, axis=1, keepdims=True), 1e-8)
+
+    # Parallel transport frame to avoid twist flips
+    normals = np.zeros_like(pts)
+    ref = np.array([0.0, 0.0, 1.0])
+    if abs(np.dot(tangents[0], ref)) > 0.9:
+        ref = np.array([1.0, 0.0, 0.0])
+    n0 = np.cross(tangents[0], ref)
+    normals[0] = n0 / np.maximum(np.linalg.norm(n0), 1e-8)
+    for i in range(1, n):
+        v = normals[i - 1] - tangents[i] * np.dot(normals[i - 1], tangents[i])
+        ln = np.linalg.norm(v)
+        normals[i] = v / ln if ln > 1e-6 else normals[i - 1]
+    binormals = np.cross(tangents, normals)
+
+    thetas = np.linspace(0.0, 2.0 * np.pi, sides, endpoint=False)
+    cos_t = np.cos(thetas)
+    sin_t = np.sin(thetas)
+
+    rings = []
+    uvs = []
+    for i in range(n):
+        t = i / max(1, n - 1)
+        r = radii[i]
+        for j in range(sides):
+            ang = thetas[j]
+            mod = 1.0 + rib_amp * math.sin(ang * rib_freq + t * 1.8) + ring_amp * math.sin(t * ring_freq * math.pi)
+            rr = max(0.002, r * mod)
+            p = pts[i] + (normals[i] * cos_t[j] + binormals[i] * sin_t[j]) * rr
+            rings.append(p)
+            uvs.append([j / sides, t * 2.0])
+
+    # Optional hollow recessed interior cup for tube sponges!
+    extra_rings = 0
+    if hollow_end_depth > 0.0:
+        for frac, r_mul, z_off in ((1.02, 0.72, 0.0), (0.95, 0.58, -hollow_end_depth * 0.45),
+                                   (0.85, 0.25, -hollow_end_depth)):
+            p_base = pts[-1] + tangents[-1] * z_off
+            rr_base = radii[-1] * r_mul
+            for j in range(sides):
+                p = p_base + (normals[-1] * cos_t[j] + binormals[-1] * sin_t[j]) * rr_base
+                rings.append(p)
+                uvs.append([j / sides, 2.0 + frac * 0.3])
+            extra_rings += 1
+
+    verts = np.array(rings, dtype=np.float64)
+    uvs = np.array(uvs, dtype=np.float64)
+    total_rings = n + extra_rings
+    tris = []
+    for i in range(total_rings - 1):
+        for j in range(sides):
+            jn = (j + 1) % sides
+            a = i * sides + j
+            b = i * sides + jn
+            c = (i + 1) * sides + jn
+            d = (i + 1) * sides + j
+            tris.append([a, b, c])
+            tris.append([a, c, d])
+
+    if cap_start:
+        ci = len(verts)
+        verts = np.vstack([verts, [pts[0]]])
+        uvs = np.vstack([uvs, [[0.5, 0.0]]])
+        for j in range(sides):
+            jn = (j + 1) % sides
+            tris.append([ci, jn, j])
+
+    if cap_end and hollow_end_depth <= 0.0:
+        ci = len(verts)
+        tip = pts[-1] + tangents[-1] * (radii[-1] * 0.55)
+        verts = np.vstack([verts, [tip]])
+        uvs = np.vstack([uvs, [[0.5, 1.0]]])
+        base = (total_rings - 1) * sides
+        for j in range(sides):
+            jn = (j + 1) % sides
+            tris.append([ci, base + j, base + jn])
+
+    return verts, uvs, np.array(tris, dtype=np.int32)
+
+
+def gen_craggy_boulder():
+    """Stratified jagged Andaman karst limestone outcrop (NOT a lumpy potato)."""
+    nu, nv = 72, 54
+    u = np.linspace(0.0, 2.0 * np.pi, nu, endpoint=False)
+    v = np.linspace(0.04, np.pi - 0.04, nv)
+    uu, vv = np.meshgrid(u, v, indexing="ij")
+
+    sx = np.sin(vv) * np.cos(uu)
+    sy = np.sin(vv) * np.sin(uu)
+    sz = np.cos(vv)
+
+    # Asymmetric craggy base profile: broad flared footing, stepped middle cliff, weathered plateau top
+    rx = 1.18 * (1.0 + 0.18 * np.cos(2.0 * uu + 0.7) + 0.10 * np.sin(3.0 * uu - 0.4))
+    ry = 0.96 * (1.0 + 0.16 * np.sin(2.0 * uu - 0.5) + 0.09 * np.cos(4.0 * uu))
+    rz = 0.88
+
+    x = sx * rx
+    y = sy * ry
+    z = sz * rz
+
+    # Flatten weathered upper reef terrace slightly and widen root skirt
+    z = np.where(z > 0.42, 0.42 + (z - 0.42) * 0.48, z)
+    skirt = np.clip(-sz, 0.0, 1.0)
+    x *= (1.0 + 0.24 * skirt * skirt)
+    y *= (1.0 + 0.24 * skirt * skirt)
+
+    # Sharp karst limestone strata ledges + vertical fissure cracks + coarse angular crags
+    ridge_macro = ridged3(x * 1.45 + 3.1, y * 1.45 - 1.7, z * 1.65 + 0.9, octaves=4)
+    cracks = ridged3(x * 3.8 + 7.2, y * 3.8 - 4.1, z * 1.1, octaves=3)
+    strata = np.sin(z * 14.0 + fbm3(x * 1.8, y * 1.8, z * 1.2, 3) * 2.4)
+    terrace = np.tanh(strata * 2.2) * 0.075
+    fine = fbm3(x * 7.5 + 1.3, y * 7.5 - 2.9, z * 7.5 + 5.1, octaves=3)
+
+    disp = 1.0 + (ridge_macro - 0.55) * 0.42 + terrace - (1.0 - cracks) * 0.14 + fine * 0.055
+    verts = np.stack([x * disp, y * disp, z * disp], axis=-1).reshape(-1, 3)
+    # Seat bottom cleanly at Z = 0, scale to ~240cm wide x 180cm tall
+    verts[:, 2] -= verts[:, 2].min()
+    verts *= 105.0
+
+    # Triplanar-friendly spherical UVs
+    uvs = np.stack([(uu / (2.0 * np.pi)) * 3.0, (vv / np.pi) * 2.0], axis=-1).reshape(-1, 2)
+    tris = grid_mesh(nu, nv, wrap_u=True)
+    write_obj(OUT_DIR / "reef_boulder_craggy.obj", verts, uvs, tris, "ReefBoulderCraggy")
+
+
+def gen_limestone_shelf():
+    """Sweeping sculpted Andaman karst overhang/shelf terrace with undercut cave lip."""
+    nu, nv = 76, 52
+    u = np.linspace(0.0, 2.0 * np.pi, nu, endpoint=False)
+    v = np.linspace(0.05, np.pi - 0.05, nv)
+    uu, vv = np.meshgrid(u, v, indexing="ij")
+
+    sx = np.sin(vv) * np.cos(uu)
+    sy = np.sin(vv) * np.sin(uu)
+    sz = np.cos(vv)
+
+    # Broad mushrooming overhang ledge: narrow root pedestal, sweeping cantilevered upper shelf!
+    cantilever = 0.55 + 0.72 * np.clip((sz + 0.35) / 0.85, 0.0, 1.0) ** 1.35
+    lobe = 1.0 + 0.24 * np.cos(uu * 2.0 + 0.5) + 0.14 * np.sin(uu * 3.0 - 0.8) + 0.08 * np.cos(uu * 5.0)
+    x = sx * 1.45 * cantilever * lobe
+    y = sy * 1.08 * cantilever * lobe
+    z = sz * 0.56
+    # Flatten top shelf table for corals to perch naturally
+    z = np.where(sz > 0.30, 0.18 + (sz - 0.30) * 0.32, z)
+
+    # Stratified eroded overhang ridges & pocked karst underside
+    strata = np.tanh(np.sin(z * 22.0 + fbm3(x * 1.5, y * 1.5, z * 1.5, 3) * 2.2) * 2.6) * 0.09
+    crag = (ridged3(x * 1.6 + 5.2, y * 1.6 - 3.3, z * 2.4, octaves=4) - 0.5) * 0.32
+    micro = fbm3(x * 6.5, y * 6.5, z * 8.0, 3) * 0.05
+    d = 1.0 + strata + crag + micro
+
+    verts = np.stack([x * d, y * d, z * (1.0 + crag * 0.4 + micro)], axis=-1).reshape(-1, 3)
+    verts[:, 2] -= verts[:, 2].min()
+    verts *= 112.0
+    uvs = np.stack([(uu / (2.0 * np.pi)) * 3.0, (vv / np.pi) * 2.0], axis=-1).reshape(-1, 2)
+    tris = grid_mesh(nu, nv, wrap_u=True)
+    write_obj(OUT_DIR / "reef_shelf_overhang.obj", verts, uvs, tris, "ReefShelfOverhang")
+
+
+def gen_karst_arch():
+    """Dramatic eroded underwater karst limestone arch (fish & sharks glide right through!)."""
+    nu, nv = 64, 36
+    s = np.linspace(0.0, 1.0, nu)
+    t = np.linspace(0.0, 2.0 * np.pi, nv, endpoint=False)
+    ss, tt = np.meshgrid(s, t, indexing="ij")
+
+    # Sweeping horseshoe arch curve from (-240, 0, -25) over (0, 25, 290) to (+240, 0, -25)
+    ang = (1.0 - ss) * np.pi
+    cx = 235.0 * np.cos(ang)
+    cy = 32.0 * np.sin(ang * 2.0)
+    cz = 275.0 * np.sin(ang) - 20.0
+
+    # Tangent along arch
+    tx = 235.0 * np.sin(ang) * np.pi
+    ty = 64.0 * np.cos(ang * 2.0) * np.pi
+    tz = -275.0 * np.cos(ang) * np.pi
+    tlen = np.sqrt(tx * tx + ty * ty + tz * tz) + 1e-8
+    tx, ty, tz = tx / tlen, ty / tlen, tz / tlen
+
+    # Cross-section frame: binormal roughly along Y, normal radial in XZ
+    bx, by, bz = np.zeros_like(tx), np.ones_like(ty), np.zeros_like(tz)
+    nx = by * tz - bz * ty
+    ny = bz * tx - bx * tz
+    nz = bx * ty - by * tx
+    nlen = np.sqrt(nx * nx + ny * ny + nz * nz) + 1e-8
+    nx, ny, nz = nx / nlen, ny / nlen, nz / nlen
+    bx = ty * nz - tz * ny
+    by = tz * nx - tx * nz
+    bz = tx * ny - ty * nx
+
+    # Thick flaring rock legs, narrower weathered keystone bridge at top
+    leg_flare = 1.0 + 0.95 * np.power(np.abs(ss - 0.5) * 2.0, 2.1)
+    rad_n = 58.0 * leg_flare
+    rad_b = 82.0 * leg_flare
+
+    px = cx + (nx * np.cos(tt) * rad_n + bx * np.sin(tt) * rad_b)
+    py = cy + (ny * np.cos(tt) * rad_n + by * np.sin(tt) * rad_b)
+    pz = cz + (nz * np.cos(tt) * rad_n + bz * np.sin(tt) * rad_b)
+
+    # Apply sharp craggy karst rock strata & vertical cracks in 3D world-ish space
+    strata = np.tanh(np.sin(pz * 0.085 + fbm3(px * 0.015, py * 0.015, pz * 0.015, 3) * 2.5) * 2.4) * 14.0
+    ridge = (ridged3(px * 0.012 + 2.1, py * 0.012 - 1.4, pz * 0.012 + 4.3, 4) - 0.5) * 44.0
+    micro = fbm3(px * 0.055, py * 0.055, pz * 0.055, 3) * 9.0
+    offset = ridge + strata + micro
+
+    dx = nx * np.cos(tt) + bx * np.sin(tt)
+    dy = ny * np.cos(tt) + by * np.sin(tt)
+    dz = nz * np.cos(tt) + bz * np.sin(tt)
+    verts = np.stack([px + dx * offset, py + dy * offset, pz + dz * offset], axis=-1).reshape(-1, 3)
+    uvs = np.stack([ss * 4.0, (tt / (2.0 * np.pi)) * 2.0], axis=-1).reshape(-1, 2)
+    tris = grid_mesh(nu, nv, wrap_u=False)
+    # Close along V seamlessly (grid_mesh wraps U; here V wraps around the tube!)
+    u_idx = np.arange(nu - 1)
+    v_idx = np.arange(nv)
+    uu, vv = np.meshgrid(u_idx, v_idx, indexing="ij")
+    uu, vv = uu.ravel(), vv.ravel()
+    v_next = (vv + 1) % nv
+    i00 = uu * nv + vv
+    i10 = (uu + 1) * nv + vv
+    i01 = uu * nv + v_next
+    i11 = (uu + 1) * nv + v_next
+    tris = np.concatenate([np.stack([i00, i11, i10], axis=1), np.stack([i00, i01, i11], axis=1)], axis=0)
+    write_obj(OUT_DIR / "reef_arch_karst.obj", verts, uvs, tris, "ReefArchKarst")
+
+
+def gen_table_coral():
+    """Lush multi-tiered Acropora plate/table coral with ruffled wavy rims & coralite nodules."""
+    parts = []
+    # Central stout reef stem
+    stem_pts = [[0.0, 0.0, 0.0], [3.0, -2.0, 22.0], [-2.0, 3.0, 48.0], [1.0, 1.0, 72.0]]
+    parts.append(make_tube(stem_pts, [24.0, 17.0, 14.0, 11.0], sides=14, rib_amp=0.14, rib_freq=6.0))
+
+    tiers = [
+        (0.0, 0.0, 72.0, 88.0, 0.0, 0.08, 0.0),
+        (36.0, -28.0, 50.0, 62.0, 0.14, -0.10, 1.4),
+        (-38.0, 24.0, 36.0, 56.0, -0.12, 0.12, 2.7),
+        (-16.0, -34.0, 22.0, 44.0, 0.10, 0.14, 4.1),
+    ]
+    for cx, cy, cz, rad, tilt_x, tilt_y, seed in tiers:
+        nu, nv = 52, 20
+        th = np.linspace(0.0, 2.0 * np.pi, nu, endpoint=False)
+        # Closed disk cross-section: top center -> rim -> bottom center
+        prof = np.linspace(0.0, np.pi, nv)
+        tt, pp = np.meshgrid(th, prof, indexing="ij")
+        r_frac = np.sin(pp)
+        side = np.cos(pp)  # +1 on top, -1 on underside
+
+        # Organic ruffled floral lobe outline
+        lobe = (1.0
+                + 0.14 * np.sin(tt * 5.0 + seed)
+                + 0.09 * np.cos(tt * 9.0 - seed * 1.7)
+                + 0.05 * np.sin(tt * 15.0 + seed * 2.3))
+        rr = rad * r_frac * (0.25 + 0.75 * lobe)
+
+        # Curved shallow bowl + ruffled outer edge + coralite surface bumps on top + radial ribs under
+        cup = (r_frac ** 1.7) * 14.0
+        ruffle = (r_frac ** 2.4) * (5.5 * np.sin(tt * 7.0 + seed) + 3.0 * np.cos(tt * 13.0 - seed))
+        thickness = (7.5 * (1.0 - 0.68 * r_frac) + 1.8) * side
+        bumps = np.where(side > 0.0,
+                         2.4 * ridged3(rr * 0.09 + seed, np.sin(tt) * r_frac * 5.0, np.cos(tt) * r_frac * 5.0, 3),
+                         1.6 * np.sin(tt * 24.0) * r_frac)
+
+        lx = rr * np.cos(tt)
+        ly = rr * np.sin(tt)
+        lz = cup + ruffle + thickness + bumps + lx * tilt_x + ly * tilt_y
+        verts = np.stack([lx + cx, ly + cy, lz + cz], axis=-1).reshape(-1, 3)
+        uvs = np.stack([0.5 + 0.48 * r_frac * np.cos(tt), 0.5 + 0.48 * r_frac * np.sin(tt)], axis=-1).reshape(-1, 2)
+        tris = grid_mesh(nu, nv, wrap_u=True)
+        parts.append((verts, uvs, tris))
+
+    v, uv, t = combine_parts(parts)
+    write_obj(OUT_DIR / "coral_table_tiered.obj", v, uv, t, "CoralTableTiered")
+
+
+def gen_staghorn_coral():
+    """Organic multi-generation branching Acropora staghorn antler coral thicket."""
+    rng = np.random.default_rng(42)
+    parts = []
+
+    def add_branch(origin, direction, length, r0, r1, depth):
+        steps = 8 if depth == 0 else 6
+        pts = [origin.copy()]
+        cur = origin.copy()
+        d = direction / max(np.linalg.norm(direction), 1e-8)
+        for i in range(1, steps + 1):
+            t = i / steps
+            # Gently curve upward toward sunlight like real branching reef corals!
+            d = d + np.array([rng.uniform(-0.14, 0.14), rng.uniform(-0.14, 0.14), 0.24])
+            d /= np.linalg.norm(d)
+            cur = cur + d * (length / steps)
+            pts.append(cur.copy())
+        radii = np.linspace(r0, r1, len(pts))
+        parts.append(make_tube(pts, radii, sides=10 if depth == 0 else 8,
+                               cap_start=(depth == 0), cap_end=True,
+                               rib_amp=0.10, rib_freq=5.0, ring_amp=0.07, ring_freq=6.0))
+        if depth < 2:
+            num_kids = 3 if depth == 0 else 2
+            for k in range(num_kids):
+                idx = int(len(pts) * rng.uniform(0.38, 0.82))
+                ang = rng.uniform(0.0, 2.0 * np.pi)
+                spread = rng.uniform(0.45, 0.85)
+                child_dir = d + np.array([math.cos(ang) * spread, math.sin(ang) * spread, rng.uniform(0.25, 0.65)])
+                child_r0 = radii[idx] * 0.78
+                add_branch(pts[idx], child_dir, length * rng.uniform(0.55, 0.72),
+                           child_r0, max(2.2, child_r0 * 0.42), depth + 1)
+
+    # 8 main trunks fanning out from rocky reef holdfast
+    for i in range(8):
+        ang = i * (2.0 * np.pi / 8.0) + rng.uniform(-0.22, 0.22)
+        base = np.array([math.cos(ang) * rng.uniform(8.0, 24.0),
+                         math.sin(ang) * rng.uniform(8.0, 24.0), 0.0])
+        dir0 = np.array([math.cos(ang) * rng.uniform(0.35, 0.75),
+                         math.sin(ang) * rng.uniform(0.35, 0.75), rng.uniform(0.75, 1.15)])
+        add_branch(base, dir0, rng.uniform(68.0, 102.0), rng.uniform(7.5, 10.0), 3.6, 0)
+
+    v, uv, t = combine_parts(parts)
+    write_obj(OUT_DIR / "coral_staghorn_lush.obj", v, uv, t, "CoralStaghornLush")
+
+
+def gen_brain_coral():
+    """Sculpted labyrinthine grooved brain coral dome (Diploria) with deep winding ridges."""
+    nu, nv = 72, 48
+    u = np.linspace(0.0, 2.0 * np.pi, nu, endpoint=False)
+    v = np.linspace(0.03, np.pi * 0.62, nv)
+    uu, vv = np.meshgrid(u, v, indexing="ij")
+
+    sx = np.sin(vv) * np.cos(uu)
+    sy = np.sin(vv) * np.sin(uu)
+    sz = np.cos(vv)
+
+    # Organic slightly lobed dome silhouette
+    lobe = 1.0 + 0.12 * np.cos(2.0 * uu + 0.6) + 0.08 * np.sin(3.0 * uu - 1.1)
+    x, y, z = sx * lobe, sy * lobe, sz * 0.82
+
+    # Winding labyrinth meandroid brain grooves via domain-warped sine ridges!
+    wx = fbm3(x * 2.6 + 1.1, y * 2.6 - 2.3, z * 2.6 + 0.7, 3)
+    wy = fbm3(x * 2.6 - 3.7, y * 2.6 + 4.1, z * 2.6 - 1.5, 3)
+    wz = fbm3(x * 2.6 + 5.2, y * 2.6 + 0.9, z * 2.6 + 2.8, 3)
+    groove = np.sin((x + wx * 0.42) * 20.0 + np.cos((y + wy * 0.42) * 18.0 + (z + wz * 0.42) * 16.0) * 2.1)
+    # Deep U-shaped valleys, rounded puffed ridges
+    ridge_disp = np.power(0.5 + 0.5 * groove, 0.55) * 0.11 - 0.055
+    fine_septa = np.sin((x * 55.0 + y * 55.0)) * 0.012
+    d = 1.0 + ridge_disp + fine_septa
+
+    verts = np.stack([x * d, y * d, z * d], axis=-1).reshape(-1, 3)
+    verts[:, 2] -= verts[:, 2].min()
+    verts *= 76.0
+    uvs = np.stack([(uu / (2.0 * np.pi)) * 3.0, (vv / (np.pi * 0.62)) * 2.0], axis=-1).reshape(-1, 2)
+    tris = grid_mesh(nu, nv, wrap_u=True)
+    write_obj(OUT_DIR / "coral_brain_ribbed.obj", verts, uvs, tris, "CoralBrainRibbed")
+
+
+def gen_tube_sponges():
+    """Clustered fluted hollow giant tube sponges with flared open osculum mouths."""
+    rng = np.random.default_rng(108)
+    parts = []
+    specs = [
+        (0.0, 0.0, 128.0, 17.0, 22.0, 0.0, 0.0),
+        (26.0, 12.0, 102.0, 14.0, 18.0, 0.25, 0.12),
+        (-24.0, 18.0, 94.0, 13.0, 17.0, -0.28, 0.18),
+        (14.0, -25.0, 82.0, 12.0, 15.0, 0.16, -0.26),
+        (-22.0, -18.0, 74.0, 11.0, 14.0, -0.24, -0.22),
+        (38.0, -8.0, 62.0, 9.5, 12.0, 0.36, -0.06),
+        (-34.0, -2.0, 56.0, 9.0, 11.5, -0.35, -0.02),
+    ]
+    for bx, by, h, r_base, r_top, lean_x, lean_y in specs:
+        steps = 14
+        pts = []
+        rads = []
+        for i in range(steps):
+            t = i / (steps - 1)
+            curve = math.sin(t * math.pi * 0.85)
+            pts.append([
+                bx + lean_x * h * (t ** 1.25) + math.sin(t * 4.0 + bx) * 3.5,
+                by + lean_y * h * (t ** 1.25) + math.cos(t * 3.5 + by) * 3.5,
+                t * h,
+            ])
+            # Organic bulbous middle + graceful flare near mouth rim
+            bulge = 1.0 + 0.18 * math.sin(t * math.pi) + 0.14 * max(0.0, (t - 0.78) / 0.22)
+            rads.append((r_base + (r_top - r_base) * t) * bulge)
+        parts.append(make_tube(
+            pts, rads, sides=18, cap_start=True, cap_end=False,
+            rib_amp=0.13, rib_freq=9.0, ring_amp=0.06, ring_freq=10.0,
+            hollow_end_depth=min(32.0, h * 0.34),
+        ))
+    v, uv, t = combine_parts(parts)
+    write_obj(OUT_DIR / "coral_tube_cluster.obj", v, uv, t, "CoralTubeCluster")
+
+
+def make_kelp_blade(root_pos, direction, up_vec, length, width, seed):
+    """Creates a corrugated undulating ribbon kelp leaf blade."""
+    nu, nv = 12, 5
+    s = np.linspace(0.0, 1.0, nu)
+    w = np.linspace(-1.0, 1.0, nv)
+    ss, ww = np.meshgrid(s, w, indexing="ij")
+
+    d = direction / max(np.linalg.norm(direction), 1e-8)
+    side = np.cross(d, up_vec)
+    if np.linalg.norm(side) < 1e-4:
+        side = np.array([1.0, 0.0, 0.0])
+    side /= np.linalg.norm(side)
+    norm = np.cross(side, d)
+
+    # Lanceolate leaf taper + ruffled wavy edge
+    taper = np.sin(np.power(ss, 0.72) * np.pi)
+    half_w = width * 0.5 * taper
+    droop = -ss * ss * length * 0.22
+    wave = np.sin(ss * 11.0 + seed) * 4.5 * ss + np.sin(ss * 20.0 + seed) * 1.8 * np.abs(ww)
+
+    pts = (root_pos[None, None, :]
+           + d[None, None, :] * (ss * length)[:, :, None]
+           + side[None, None, :] * (ww * half_w)[:, :, None]
+           + norm[None, None, :] * wave[:, :, None]
+           + np.array([0.0, 0.0, 1.0])[None, None, :] * droop[:, :, None])
+    verts = pts.reshape(-1, 3)
+    uvs = np.stack([(ww + 1.0) * 0.5, ss], axis=-1).reshape(-1, 2)
+    tris = grid_mesh(nu, nv, wrap_u=False)
+    return verts, uvs, tris
+
+
+def gen_kelp_stalk():
+    """Billowing multi-stalk giant underwater kelp cluster with flowing undulating leaf blades."""
+    rng = np.random.default_rng(77)
+    parts = []
+    for k in range(5):
+        ang = k * (2.0 * np.pi / 5.0) + rng.uniform(-0.3, 0.3)
+        ox, oy = math.cos(ang) * rng.uniform(5.0, 18.0), math.sin(ang) * rng.uniform(5.0, 18.0)
+        height = rng.uniform(185.0, 265.0)
+        steps = 16
+        pts = []
+        rads = []
+        for i in range(steps):
+            t = i / (steps - 1)
+            pts.append([
+                ox + math.sin(t * 4.2 + ang) * 14.0 * t,
+                oy + math.cos(t * 3.6 + ang) * 14.0 * t,
+                t * height,
+            ])
+            rads.append(3.6 * (1.0 - 0.55 * t))
+        parts.append(make_tube(pts, rads, sides=7, cap_start=True, cap_end=True))
+
+        # Attach lush spiraled fronds along each stipe
+        for b in range(7):
+            t_idx = int(3 + b * ((steps - 4) / 7.0))
+            t_idx = min(steps - 2, t_idx)
+            b_ang = ang + b * 2.15
+            b_dir = np.array([math.cos(b_ang), math.sin(b_ang), rng.uniform(0.18, 0.55)])
+            parts.append(make_kelp_blade(
+                np.array(pts[t_idx]), b_dir, np.array([0.0, 0.0, 1.0]),
+                length=rng.uniform(48.0, 76.0), width=rng.uniform(14.0, 22.0), seed=k * 5.0 + b
+            ))
+
+    v, uv, t = combine_parts(parts)
+    write_obj(OUT_DIR / "kelp_frond_stalk.obj", v, uv, t, "KelpFrondStalk")
+
+
+def gen_seagrass_tuft():
+    """Dense organic tropical seagrass meadow tuft with gracefully arched blades."""
+    rng = np.random.default_rng(314)
+    parts = []
+    for i in range(26):
+        ang = rng.uniform(0.0, 2.0 * np.pi)
+        rad = rng.uniform(0.0, 42.0)
+        root = np.array([math.cos(ang) * rad, math.sin(ang) * rad, 0.0])
+        lean_ang = ang + rng.uniform(-0.8, 0.8)
+        height = rng.uniform(44.0, 96.0)
+        width = rng.uniform(4.2, 6.8)
+        bend = rng.uniform(16.0, 38.0)
+
+        nu, nv = 8, 3
+        s = np.linspace(0.0, 1.0, nu)
+        w = np.linspace(-1.0, 1.0, nv)
+        ss, ww = np.meshgrid(s, w, indexing="ij")
+
+        dir_xy = np.array([math.cos(lean_ang), math.sin(lean_ang), 0.0])
+        side_xy = np.array([-math.sin(lean_ang), math.cos(lean_ang), 0.0])
+        taper = (1.0 - ss ** 1.45) * width * 0.5
+        arch_x = (ss ** 1.75) * bend
+        arch_z = ss * height - (ss ** 2.6) * (bend * 0.35)
+
+        pts = (root[None, None, :]
+               + dir_xy[None, None, :] * arch_x[:, :, None]
+               + side_xy[None, None, :] * (ww * taper)[:, :, None]
+               + np.array([0.0, 0.0, 1.0])[None, None, :] * arch_z[:, :, None])
+        uvs = np.stack([(ww + 1.0) * 0.5, ss], axis=-1).reshape(-1, 2)
+        parts.append((pts.reshape(-1, 3), uvs, grid_mesh(nu, nv, wrap_u=False)))
+
+    v, uv, t = combine_parts(parts)
+    write_obj(OUT_DIR / "seagrass_tuft.obj", v, uv, t, "SeagrassTuft")
+
+
+def gen_pebble_cluster():
+    """Natural scattered limestone cobbles & coral rubble to ground big rocks cleanly into sand."""
+    rng = np.random.default_rng(512)
+    parts = []
+    for i in range(10):
+        ang = i * (2.0 * np.pi / 10.0) + rng.uniform(-0.3, 0.3)
+        dist = rng.uniform(18.0, 95.0) if i > 0 else 0.0
+        cx, cy = math.cos(ang) * dist, math.sin(ang) * dist
+        rx = rng.uniform(14.0, 34.0)
+        ry = rng.uniform(11.0, 26.0)
+        rz = rng.uniform(7.0, 18.0)
+        rot = rng.uniform(0.0, 2.0 * np.pi)
+        nu, nv = 16, 10
+        u = np.linspace(0.0, 2.0 * np.pi, nu, endpoint=False)
+        v = np.linspace(0.08, np.pi - 0.08, nv)
+        uu, vv = np.meshgrid(u, v, indexing="ij")
+        sx = np.sin(vv) * np.cos(uu)
+        sy = np.sin(vv) * np.sin(uu)
+        sz = np.cos(vv)
+        crag = 0.85 + 0.32 * ridged3(sx * 2.2 + i, sy * 2.2 - i, sz * 2.2, 3)
+        lx = sx * rx * crag
+        ly = sy * ry * crag
+        lz = sz * rz * crag
+        wx = lx * math.cos(rot) - ly * math.sin(rot) + cx
+        wy = lx * math.sin(rot) + ly * math.cos(rot) + cy
+        wz = lz + rz * 0.45
+        verts = np.stack([wx, wy, wz], axis=-1).reshape(-1, 3)
+        uvs = np.stack([uu / (2.0 * np.pi), vv / np.pi], axis=-1).reshape(-1, 2)
+        parts.append((verts, uvs, grid_mesh(nu, nv, wrap_u=True)))
+
+    v, uv, t = combine_parts(parts)
+    write_obj(OUT_DIR / "pebble_cluster.obj", v, uv, t, "PebbleCluster")
+
+
+def gen_plankton_cluster():
+    """Delicate bioluminescent zooplankton swarm (20 tiny organic specks — replaces ugly giant marble!)."""
+    rng = np.random.default_rng(909)
+    parts = []
+    # Build 20 tiny faceted organic crystal/copepod motes scattered in a soft 18cm cloud
+    for i in range(20):
+        pos = rng.normal(0.0, 8.5, size=3)
+        pos[2] *= 0.72
+        rad = rng.uniform(1.1, 2.4)
+        stretch = rng.uniform(1.3, 2.1)
+        rot = rng.uniform(0.0, 2.0 * np.pi)
+        # Compact diamond/teardrop octahedron-like organic copepod mote (16 tris each)
+        nu, nv = 6, 5
+        u = np.linspace(0.0, 2.0 * np.pi, nu, endpoint=False)
+        v = np.linspace(0.12, np.pi - 0.12, nv)
+        uu, vv = np.meshgrid(u, v, indexing="ij")
+        lx = np.sin(vv) * np.cos(uu) * rad
+        ly = np.sin(vv) * np.sin(uu) * rad * stretch
+        lz = np.cos(vv) * rad * 0.85
+        wx = lx * math.cos(rot) - ly * math.sin(rot) + pos[0]
+        wy = lx * math.sin(rot) + ly * math.cos(rot) + pos[1]
+        wz = lz + pos[2]
+        verts = np.stack([wx, wy, wz], axis=-1).reshape(-1, 3)
+        uvs = np.stack([uu / (2.0 * np.pi), vv / np.pi], axis=-1).reshape(-1, 2)
+        parts.append((verts, uvs, grid_mesh(nu, nv, wrap_u=True)))
+
+    v, uv, t = combine_parts(parts)
+    write_obj(OUT_DIR / "plankton_cluster.obj", v, uv, t, "PlanktonCluster")
+
+
+def gen_sunbeam_shaft():
+    """Tapered volumetric underwater god-ray sunbeam cone descending from Snell's window."""
+    nu, nv = 24, 8
+    u = np.linspace(0.0, 2.0 * np.pi, nu, endpoint=False)
+    v = np.linspace(0.0, 1.0, nv)  # 0 = water surface, 1 = seabed fade
+    uu, vv = np.meshgrid(u, v, indexing="ij")
+    rad = 55.0 + 185.0 * vv
+    x = np.cos(uu) * rad
+    y = np.sin(uu) * rad
+    z = -vv * 880.0
+    verts = np.stack([x, y, z], axis=-1).reshape(-1, 3)
+    uvs = np.stack([uu / (2.0 * np.pi), vv], axis=-1).reshape(-1, 2)
+    tris = grid_mesh(nu, nv, wrap_u=True)
+    write_obj(OUT_DIR / "sunbeam_shaft.obj", verts, uvs, tris, "SunbeamShaft")
+
+
+def main():
+    gen_craggy_boulder()
+    gen_limestone_shelf()
+    gen_karst_arch()
+    gen_table_coral()
+    gen_staghorn_coral()
+    gen_brain_coral()
+    gen_tube_sponges()
+    gen_kelp_stalk()
+    gen_seagrass_tuft()
+    gen_pebble_cluster()
+    gen_plankton_cluster()
+    gen_sunbeam_shaft()
+    print("ALL SUBNAUTICA-2 NANITE REEF MESHES GENERATED!")
+
+
+if __name__ == "__main__":
+    main()
