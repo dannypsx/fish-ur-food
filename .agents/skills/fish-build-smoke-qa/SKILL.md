@@ -36,7 +36,7 @@ powershell -ExecutionPolicy Bypass -File ".agents/skills/fish-build-smoke-qa/scr
 ```
 
 ## Supported `-Captures` Targets
-`Hub`, `Loadout`, `Codex`, `Evolution`, `Mutation`, `Trophies`, `Access`, `Report`, `HUD`, `Pause`, `ReefNight`, `Shipwreck`, `Mangrove`.
+`Hub`, `Loadout`, `Codex`, `Evolution`, `Mutation`, `Trophies`, `Access`, `Report`, `ReefDay` (alias `HUD`), `Pause`, `ReefNight`, `Shipwreck`, `Mangrove`.
 
 ## Validation Criteria (All Must Pass Before Commit)
 1. **Build:** `BUILD_EXIT=0` (zero compile errors, zero `C4458` member-shadow errors).

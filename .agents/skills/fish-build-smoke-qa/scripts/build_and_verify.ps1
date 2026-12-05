@@ -82,12 +82,17 @@ $CaptureMap = @{
     'Trophies'  = 'NurseryCaptureTrophies'
     'Access'    = 'NurseryCaptureAccess'
     'Report'    = 'NurseryCaptureReport'
-    'HUD'       = 'NurseryCaptureHUD'
+    'ReefDay'   = 'NurseryCaptureReefDay'
+    'HUD'       = 'NurseryCaptureReefDay'
     'Pause'     = 'NurseryCapturePause'
     'ReefNight' = 'NurseryCaptureReefNight'
     'Shipwreck' = 'NurseryCaptureShipwreck'
     'Mangrove'  = 'NurseryCaptureMangrove'
 }
+
+# Normalize comma-separated args passed via powershell -File
+$Captures  = @($Captures  | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+$Languages = @($Languages | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 
 foreach ($cap in $Captures) {
     if (-not $CaptureMap.ContainsKey($cap)) {
