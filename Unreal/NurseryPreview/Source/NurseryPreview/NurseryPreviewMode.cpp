@@ -5016,6 +5016,8 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
         {
             if (FParse::Param(FCommandLine::Get(), TEXT("NurseryThai")))
                 Language = ENurseryLanguage::Thai;
+            else if (FParse::Param(FCommandLine::Get(), TEXT("NurseryEnglish")))
+                Language = ENurseryLanguage::English;
             if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureLoadout")))
                 HubView = ENurseryHubView::Loadout;
             else if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureCodex")))

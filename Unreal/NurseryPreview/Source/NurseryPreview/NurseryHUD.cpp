@@ -6,9 +6,11 @@
 #include "Engine/Font.h"
 #include "Engine/Texture2D.h"
 #include "Fonts/CompositeFont.h"
+#include "Fonts/FontCache.h"
 #include "Fonts/FontMeasure.h"
 #include "Fonts/SlateFontInfo.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Rendering/SlateRenderer.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
 #include "InputCoreTypes.h"
@@ -123,6 +125,15 @@ void ANurseryHUD::DrawVecText(const FString& Text, float X, float Y, const FLine
         {
             FontInfo.OutlineSettings.OutlineSize = FMath::Clamp(FMath::RoundToInt(EffPx * 0.085f), 1, 4);
             FontInfo.OutlineSettings.OutlineColor = FLinearColor(0.006f, 0.012f, 0.020f, Color.A * 0.96f);
+        }
+        if (FSlateRenderer* Renderer = FSlateApplication::Get().GetRenderer())
+        {
+            FShapedGlyphSequenceRef Shaped = Renderer->GetFontCache()->ShapeUnidirectionalText(
+                Text, FontInfo, 1.0f, TextBiDi::ETextDirection::LeftToRight, ETextShapingMethod::FullShaping);
+            FCanvasShapedTextItem Item(FVector2D(X, Y), Shaped, Color);
+            Item.EnableShadow(FLinearColor(0.f, 0.f, 0.f, Color.A * 0.68f), FVector2D(1.5f, 1.9f));
+            Canvas->DrawItem(Item);
+            return;
         }
         FCanvasTextItem Item(FVector2D(X, Y), FText::FromString(Text), FontInfo, Color);
         Item.EnableShadow(FLinearColor(0.f, 0.f, 0.f, Color.A * 0.68f), FVector2D(1.5f, 1.9f));
@@ -242,11 +253,145 @@ void ANurseryHUD::DrawFlatVecText(const FString& Text, float X, float Y, const F
     if (VectorFont && FSlateApplication::IsInitialized())
     {
         FSlateFontInfo FontInfo(VectorFont.Get(), EffPx);
+        if (FSlateRenderer* Renderer = FSlateApplication::Get().GetRenderer())
+        {
+            FShapedGlyphSequenceRef Shaped = Renderer->GetFontCache()->ShapeUnidirectionalText(
+                Text, FontInfo, 1.0f, TextBiDi::ETextDirection::LeftToRight, ETextShapingMethod::FullShaping);
+            FCanvasShapedTextItem Item(FVector2D(X, Y), Shaped, Color);
+            Canvas->DrawItem(Item);
+            return;
+        }
         FCanvasTextItem Item(FVector2D(X, Y), FText::FromString(Text), FontInfo, Color);
         Canvas->DrawItem(Item);
         return;
     }
     DrawText(Text, Color, X, Y, FallbackFont, FMath::Max(0.75f, EffPx / 13.f));
+}
+
+void ANurseryHUD::DrawSoftVecText(const FString& Text, float X, float Y, const FLinearColor& Color,
+    int32 PixelSize, UFont* FallbackFont, float ShadowAlpha)
+{
+    if (!Canvas || Text.IsEmpty() || Color.A <= 0.01f)
+        return;
+    const int32 EffPx = FMath::Clamp(FMath::RoundToInt(static_cast<float>(PixelSize) * CachedTextScale), 8, 42);
+    if (VectorFont && FSlateApplication::IsInitialized())
+    {
+        // Zero harsh black stroke — airy soft teal shadow + full HarfBuzz Thai shaping (Ori / ABZU / Endless Ocean!)
+        FSlateFontInfo FontInfo(VectorFont.Get(), EffPx);
+        if (FSlateRenderer* Renderer = FSlateApplication::Get().GetRenderer())
+        {
+            FShapedGlyphSequenceRef Shaped = Renderer->GetFontCache()->ShapeUnidirectionalText(
+                Text, FontInfo, 1.0f, TextBiDi::ETextDirection::LeftToRight, ETextShapingMethod::FullShaping);
+            FCanvasShapedTextItem Item(FVector2D(X, Y), Shaped, Color);
+            Item.EnableShadow(FLinearColor(0.006f, 0.026f, 0.042f, Color.A * ShadowAlpha), FVector2D(1.3f, 2.0f));
+            Canvas->DrawItem(Item);
+            return;
+        }
+        FCanvasTextItem Item(FVector2D(X, Y), FText::FromString(Text), FontInfo, Color);
+        Item.EnableShadow(FLinearColor(0.006f, 0.026f, 0.042f, Color.A * ShadowAlpha), FVector2D(1.3f, 2.0f));
+        Canvas->DrawItem(Item);
+        return;
+    }
+    const float Scale = FMath::Max(0.75f, EffPx / 13.f);
+    DrawText(Text, FLinearColor(0.006f, 0.026f, 0.042f, Color.A * ShadowAlpha), X + 1.4f, Y + 1.8f, FallbackFont, Scale);
+    DrawText(Text, Color, X, Y, FallbackFont, Scale);
+}
+
+void ANurseryHUD::DrawSoftPill(float X, float Y, float W, float H, const FLinearColor& Fill, const FLinearColor& Border)
+{
+    if (!Canvas || W <= 2.f || H <= 2.f)
+        return;
+    const float R = FMath::Min(H * 0.5f, W * 0.5f);
+    const FVector2D LeftC(X + R, Y + H * 0.5f);
+    const FVector2D RightC(X + W - R, Y + H * 0.5f);
+    constexpr int32 ArcSegs = 12;
+
+    TArray<FVector2D, TInlineAllocator<32>> Poly;
+    for (int32 i = 0; i <= ArcSegs; ++i)
+    {
+        const float A = UE_HALF_PI + (UE_PI * i) / ArcSegs; // 90 deg -> 270 deg (left semicircle)
+        Poly.Add(LeftC + FVector2D(FMath::Cos(A) * R, FMath::Sin(A) * R));
+    }
+    for (int32 i = 0; i <= ArcSegs; ++i)
+    {
+        const float A = -UE_HALF_PI + (UE_PI * i) / ArcSegs; // -90 deg -> 90 deg (right semicircle)
+        Poly.Add(RightC + FVector2D(FMath::Cos(A) * R, FMath::Sin(A) * R));
+    }
+
+    const FVector2D Center(X + W * 0.5f, Y + H * 0.5f);
+    if (Fill.A > 0.004f)
+    {
+        for (int32 i = 0; i < Poly.Num(); ++i)
+        {
+            FCanvasTriangleItem Tri(Center, Poly[i], Poly[(i + 1) % Poly.Num()], GWhiteTexture);
+            Tri.SetColor(Fill);
+            Tri.BlendMode = SE_BLEND_Translucent;
+            Canvas->DrawItem(Tri);
+        }
+    }
+    if (Border.A > 0.008f)
+    {
+        for (int32 i = 0; i < Poly.Num(); ++i)
+        {
+            Canvas->K2_DrawLine(Poly[i], Poly[(i + 1) % Poly.Num()], 1.35f, Border);
+        }
+    }
+}
+
+void ANurseryHUD::DrawFantasyStar(const FVector2D& Centre, float Radius, const FLinearColor& Color)
+{
+    if (!Canvas || Radius <= 0.5f || Color.A <= 0.01f)
+        return;
+    const float Thin = Radius * 0.22f;
+    const FVector2D N(Centre.X, Centre.Y - Radius);
+    const FVector2D S(Centre.X, Centre.Y + Radius);
+    const FVector2D E(Centre.X + Radius, Centre.Y);
+    const FVector2D Wp(Centre.X - Radius, Centre.Y);
+    const FVector2D NE(Centre.X + Thin, Centre.Y - Thin);
+    const FVector2D NW(Centre.X - Thin, Centre.Y - Thin);
+    const FVector2D SE(Centre.X + Thin, Centre.Y + Thin);
+    const FVector2D SW(Centre.X - Thin, Centre.Y + Thin);
+
+    auto EmitTri = [&](const FVector2D& A, const FVector2D& B, const FVector2D& C)
+    {
+        FCanvasTriangleItem T(A, B, C, GWhiteTexture);
+        T.SetColor(Color);
+        T.BlendMode = SE_BLEND_Translucent;
+        Canvas->DrawItem(T);
+    };
+    EmitTri(Centre, NW, N); EmitTri(Centre, N, NE);
+    EmitTri(Centre, NE, E); EmitTri(Centre, E, SE);
+    EmitTri(Centre, SE, S); EmitTri(Centre, S, SW);
+    EmitTri(Centre, SW, Wp); EmitTri(Centre, Wp, NW);
+}
+
+void ANurseryHUD::DrawSoftGlowOrb(const FVector2D& Centre, float Radius, const FLinearColor& Color)
+{
+    if (!Canvas || Radius <= 0.5f || Color.A <= 0.004f)
+        return;
+    // 8-layer velvety Gaussian falloff (zero stepped rings or hard circular disc edges!)
+    constexpr int32 OrbLayers = 8;
+    constexpr int32 Segs = 18;
+    for (int32 Layer = 0; Layer < OrbLayers; ++Layer)
+    {
+        const float T = static_cast<float>(Layer) / static_cast<float>(OrbLayers - 1); // 0 = outer edge, 1 = core
+        const float R = Radius * FMath::Lerp(1.0f, 0.16f, T);
+        const float LayerAlpha = Color.A * (0.032f + 0.24f * T * T * T);
+        if (LayerAlpha <= 0.002f)
+            continue;
+        const FLinearColor Col(Color.R, Color.G, Color.B, LayerAlpha);
+        for (int32 s = 0; s < Segs; ++s)
+        {
+            const float A0 = (s * UE_TWO_PI) / Segs;
+            const float A1 = ((s + 1) * UE_TWO_PI) / Segs;
+            FCanvasTriangleItem TItem(Centre,
+                Centre + FVector2D(FMath::Cos(A0) * R, FMath::Sin(A0) * R),
+                Centre + FVector2D(FMath::Cos(A1) * R, FMath::Sin(A1) * R), GWhiteTexture);
+            TItem.SetColor(Col);
+            TItem.BlendMode = SE_BLEND_Translucent;
+            Canvas->DrawItem(TItem);
+        }
+    }
 }
 
 void ANurseryHUD::DrawGlassCard(float X, float Y, float W, float H, float Cut,
@@ -1038,368 +1183,299 @@ void ANurseryHUD::ProcessGamepadUiNavigation(APlayerController* PC, ANurserySwim
 
 void ANurseryHUD::DrawTitleSanctuary(const ANurserySwimmer* Player, ANurseryPreviewMode* Mode, UFont* FallbackFont, float UiAlpha)
 {
-    // AAA Hub v4 — Cinematic Editorial Sanctuary (Subnautica / Forza / Horizon style):
-    // Band-free smooth gradient scrims, one unmistakable luminous Hero CTA, sleek borderless
-    // typographic list with right-aligned progress badges, contextual status/description line,
-    // value-over-label top-right stats strip & documentary bottom-right species title card.
+    // AAA Hub v5 — Enchanted Soft Fantasy Sanctuary (ABZU x Ori x Endless Ocean):
+    // 80%+ pure luminous living ocean, zero boxy frames, zero 45-degree sci-fi chamfers,
+    // zero 4-corner stat spreadsheets! Soft pastel sea-teal mist, drifting bioluminescent
+    // golden sea-fireflies, one velvety rounded pearl-gold pill CTA, weightless moonlight-ivory
+    // menu words with blooming watercolor hover mist & 4-point fantasy stars, and a poetic
+    // 2-line species signature.
     const float W = Canvas->SizeX;
     const float H = Canvas->SizeY;
     const float TimeSec = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
-    const float Dt = GetWorld() ? FMath::Clamp(GetWorld()->GetDeltaSeconds(), 0.001f, 0.05f) : 0.016f;
     const bool bThai = Mode->IsThai();
     const bool bReducedMotion = Mode->IsReducedMotionEnabled();
-    const FLinearColor Navy(0.002f, 0.012f, 0.028f, 1.f);
 
     if (Mode->GetHubView() == ENurseryHubView::Home && !Mode->IsKeybindsModalOpen())
         bHubStyledFocus = true;
 
-    // ---- Band-free SmoothStep gradient scrim helpers (< 1 LSB per step) --------------------
-    auto HGrad = [this](float X, float Y, float Wd, float Ht, const FLinearColor& C, float A0, float A1)
-    {
-        const int32 Steps = FMath::Clamp(FMath::RoundToInt(Wd / 3.f), 12, 220);
-        for (int32 i = 0; i < Steps; ++i)
-        {
-            const float X0 = FMath::FloorToFloat(X + Wd * i / Steps);
-            const float X1 = FMath::FloorToFloat(X + Wd * (i + 1) / Steps);
-            const float T = (i + 0.5f) / Steps;
-            const float A = FMath::Lerp(A0, A1, FMath::SmoothStep(0.f, 1.f, T));
-            if (A > 0.002f && X1 > X0)
-                DrawRect(FLinearColor(C.R, C.G, C.B, A), X0, Y, X1 - X0, Ht);
-        }
-    };
-    auto VGrad = [this](float X, float Y, float Wd, float Ht, const FLinearColor& C, float A0, float A1)
-    {
-        const int32 Steps = FMath::Clamp(FMath::RoundToInt(Ht / 3.f), 12, 180);
-        for (int32 i = 0; i < Steps; ++i)
-        {
-            const float Y0 = FMath::FloorToFloat(Y + Ht * i / Steps);
-            const float Y1 = FMath::FloorToFloat(Y + Ht * (i + 1) / Steps);
-            const float T = (i + 0.5f) / Steps;
-            const float A = FMath::Lerp(A0, A1, FMath::SmoothStep(0.f, 1.f, T));
-            if (A > 0.002f && Y1 > Y0)
-                DrawRect(FLinearColor(C.R, C.G, C.B, A), X, Y0, Wd, Y1 - Y0);
-        }
-    };
-    // Crisp shadow-free ink typography for dark labels on bright luminous fills.
-    auto DrawFlatText = [this, FallbackFont](const FString& Text, float X, float Y, const FLinearColor& Color, int32 Px)
-    {
-        if (!Canvas || Text.IsEmpty() || Color.A <= 0.01f)
-            return;
-        const int32 EffPx = FMath::Clamp(FMath::RoundToInt(static_cast<float>(Px) * CachedTextScale), 8, 42);
-        if (VectorFont && FSlateApplication::IsInitialized())
-        {
-            FSlateFontInfo FontInfo(VectorFont.Get(), EffPx);
-            FCanvasTextItem Item(FVector2D(X, Y), FText::FromString(Text), FontInfo, Color);
-            Canvas->DrawItem(Item);
-            return;
-        }
-        DrawText(Text, Color, X, Y, FallbackFont, FMath::Max(0.75f, EffPx / 13.f));
-    };
-    // Registers a hit-box and returns smoothed hover/gamepad-focus interpolation (0..1).
-    auto RegisterItem = [this, Dt](float X, float Y, float Wd, float Ht, FName Action, int32 Payload, bool& bOutHover) -> float
-    {
-        const bool bPadFocus = bGamepadNavActive && GamepadFocusIndex == Buttons.Num();
-        const bool bMouse = MousePos.X >= X && MousePos.X <= X + Wd && MousePos.Y >= Y && MousePos.Y <= Y + Ht;
-        const FString KeyId = FString::Printf(TEXT("%s_%d"), *Action.ToString(), Payload);
-        Buttons.Add({X, Y, Wd, Ht, Action, Payload, KeyId});
-        if (bMouse)
-            ActiveHoveredKeyId = KeyId;
-        bOutHover = bMouse || bPadFocus;
-        float& L = ButtonHoverAnim.FindOrAdd(KeyId);
-        L = FMath::FInterpTo(L, bOutHover ? 1.f : 0.f, Dt, 16.f);
-        return L;
-    };
+    // Warm Enchanted Fantasy Palette (Champagne Pearl, Moonlight Ivory, Opal Seafoam, Deep Lagoon Mist)
+    const FLinearColor SeaMist(0.006f, 0.048f, 0.072f, 1.f);
+    const FLinearColor Ivory(0.99f, 0.98f, 0.94f, 1.f);
+    const FLinearColor PearlGold(0.99f, 0.88f, 0.58f, 1.f);
+    const FLinearColor OpalFoam(0.68f, 0.97f, 0.91f, 1.f);
+    const FLinearColor SoftMint(0.88f, 0.97f, 0.95f, 1.f);
+    const FLinearColor CoralPeach(1.00f, 0.76f, 0.66f, 1.f);
+    const FLinearColor SunbeamCol(0.86f, 1.00f, 0.96f, 1.f);
+
     auto Stagger = [this, UiAlpha](int32 Index) -> float
     {
-        return UiAlpha * FMath::SmoothStep(0.f, 1.f, FMath::Clamp((ColdBootTime - 0.14f - Index * 0.032f) / 0.24f, 0.f, 1.f));
+        return UiAlpha * FMath::SmoothStep(0.f, 1.f, FMath::Clamp((ColdBootTime - 0.14f - Index * 0.036f) / 0.28f, 0.f, 1.f));
     };
 
-    // ---- 1. Cinematic ocean vignette scrims (zero banding, 65%+ pure open water) -----------
-    HGrad(0.f, 0.f, FMath::Min(610.f, W * 0.48f), H, Navy, 0.80f * UiAlpha, 0.f);
-    VGrad(0.f, 0.f, W, 124.f, Navy, 0.54f * UiAlpha, 0.f);
-    VGrad(0.f, H - 205.f, W, 205.f, Navy, 0.f, 0.74f * UiAlpha);
-    HGrad(W - 240.f, 0.f, 240.f, H, Navy, 0.f, 0.30f * UiAlpha);
+    // ---- 1. Airy Pastel Lagoon Watercolor Veil (keeps 80%+ ocean luminous & open!) ---------
+    DrawHGrad(0.f, 0.f, W * 0.42f, H, SeaMist, 0.56f * UiAlpha, 0.f);
+    DrawVGrad(0.f, H - 150.f, W, 150.f, SeaMist, 0.f, 0.46f * UiAlpha);
+    // Seamless radial corner mist (zero rectangular seam!) so species signature reads smoothly over bright rocks
+    DrawSoftGlowOrb(FVector2D(W - 115.f, H - 48.f), 225.f, FgPalette::WithAlpha(SeaMist, 0.56f * UiAlpha));
 
-    const float Slide = (1.f - FMath::SmoothStep(0.f, 1.f, ColdBootTime / 0.65f)) * -22.f;
-    const float LeftX = 52.f + Slide;
-    const float MenuW = 352.f;
+    // ---- 1b. Dreamy Diagonal Underwater Sunbeams Streaming from Surface (ABZU / Endless Ocean!) -
+    if (UiAlpha > 0.05f)
+    {
+        struct FSunRay { float TopXFrac; float Width; float Slant; float Speed; float Phase; float PeakA; };
+        const FSunRay Rays[4] = {
+            { 0.42f, 120.f, -155.f, 0.34f, 0.0f, 0.022f },
+            { 0.58f, 165.f, -185.f, 0.27f, 1.7f, 0.028f },
+            { 0.75f, 140.f, -165.f, 0.31f, 3.1f, 0.024f },
+            { 0.90f, 110.f, -140.f, 0.24f, 4.4f, 0.018f }
+        };
+        for (const FSunRay& Ray : Rays)
+        {
+            const float Sway = bReducedMotion ? 0.f : FMath::Sin(TimeSec * Ray.Speed + Ray.Phase) * 24.f;
+            const float Pulse = bReducedMotion ? 0.85f : (0.68f + 0.32f * FMath::Sin(TimeSec * (Ray.Speed * 1.4f) + Ray.Phase));
+            const float TopX = W * Ray.TopXFrac + Sway;
+            const float BotY = H * 0.84f;
+            // 5 nested feathered translucent ribbons create silky soft shaft edges!
+            for (int32 Layer = 0; Layer < 5; ++Layer)
+            {
+                const float Frac = 1.f - Layer * 0.17f;
+                const float HalfTop = Ray.Width * 0.34f * Frac;
+                const float HalfBot = Ray.Width * 0.72f * Frac;
+                const float A = Ray.PeakA * Pulse * UiAlpha * (0.34f + 0.16f * Layer);
+                const FLinearColor Col(SunbeamCol.R, SunbeamCol.G, SunbeamCol.B, A);
+                const FVector2D TL(TopX - HalfTop, -8.f);
+                const FVector2D TR(TopX + HalfTop, -8.f);
+                const FVector2D BR(TopX + Ray.Slant + HalfBot, BotY);
+                const FVector2D BL(TopX + Ray.Slant - HalfBot, BotY);
+                FCanvasTriangleItem T1(TL, TR, BR, GWhiteTexture);
+                T1.SetColor(Col); T1.BlendMode = SE_BLEND_Translucent;
+                Canvas->DrawItem(T1);
+                FCanvasTriangleItem T2(TL, BR, BL, GWhiteTexture);
+                T2.SetColor(Col); T2.BlendMode = SE_BLEND_Translucent;
+                Canvas->DrawItem(T2);
+            }
+        }
+    }
 
-    // ---- 2. Top-left iconic FISH UR FOOD emblem --------------------------------------------
+    // ---- 2. Drifting Enchanted Sea-Fireflies & Golden Plankton Motes -----------------------
+    if (!bReducedMotion && UiAlpha > 0.05f)
+    {
+        constexpr int32 MoteCount = 24;
+        for (int32 i = 0; i < MoteCount; ++i)
+        {
+            const float SeedA = FMath::Fmod(i * 0.6180339f + 0.13f, 1.f);
+            const float SeedB = FMath::Fmod(i * 0.3819660f + 0.27f, 1.f);
+            const float Speed = 0.013f + 0.017f * SeedB;
+            const float YFrac = 1.04f - FMath::Fmod(SeedB + TimeSec * Speed, 1.08f);
+            const float Sway = FMath::Sin(TimeSec * (0.55f + SeedA * 0.8f) + i * 1.9f) * (18.f + 16.f * SeedA);
+            const float Mx = SeedA * W + Sway;
+            const float My = YFrac * H;
+            const float Twinkle = 0.32f + 0.68f * FMath::Pow(0.5f + 0.5f * FMath::Sin(TimeSec * (1.15f + SeedB * 1.5f) + i * 2.7f), 2.f);
+            const float Radius = 5.5f + 9.5f * SeedA;
+            const FLinearColor MoteCol = (i % 3 == 0) ? PearlGold : OpalFoam;
+            const float Alpha = (0.18f + 0.26f * Twinkle) * UiAlpha;
+            DrawSoftGlowOrb(FVector2D(Mx, My), Radius, FgPalette::WithAlpha(MoteCol, Alpha));
+            if (i % 4 == 0 && Twinkle > 0.64f)
+            {
+                DrawFantasyStar(FVector2D(Mx, My), Radius * 0.56f, FgPalette::WithAlpha(Ivory, Alpha * 1.15f));
+            }
+        }
+    }
+
+    const float Slide = (1.f - FMath::SmoothStep(0.f, 1.f, ColdBootTime / 0.72f)) * -18.f;
+    const float LeftX = 56.f + Slide;
+    const float ColW = 252.f;
+
+    // ---- 3. Iconic FISH UR FOOD Crest Centered Above Pill with Silky Moonlight Radiance ----
     float CurY = 26.f;
     if (LogoTexture)
     {
-        const float LogoW = 152.f;
+        const float LogoW = 166.f;
         const float LogoH = LogoW * (472.f / 512.f);
-        Canvas->K2_DrawTexture(LogoTexture, FVector2D(LeftX - 4.f, CurY), FVector2D(LogoW, LogoH),
+        const float LogoX = LeftX + (ColW - LogoW) * 0.5f;
+        DrawSoftGlowOrb(FVector2D(LogoX + LogoW * 0.5f, CurY + LogoH * 0.50f), 118.f,
+            FgPalette::WithAlpha(OpalFoam, 0.20f * UiAlpha));
+        DrawSoftGlowOrb(FVector2D(LogoX + LogoW * 0.5f, CurY + LogoH * 0.50f), 74.f,
+            FgPalette::WithAlpha(PearlGold, 0.14f * UiAlpha));
+        Canvas->K2_DrawTexture(LogoTexture, FVector2D(LogoX, CurY), FVector2D(LogoW, LogoH),
             FVector2D::ZeroVector, FVector2D::UnitVector, FLinearColor(1.f, 1.f, 1.f, UiAlpha), BLEND_Translucent);
-        CurY += LogoH + 24.f;
+        CurY += LogoH + 22.f;
     }
     else
     {
-        DrawVecText(TEXT("FISH UR FOOD"), LeftX, CurY + 10.f, FgPalette::WithAlpha(FgPalette::AquaAccent, UiAlpha), 30, FallbackFont, true);
-        CurY += 74.f;
+        DrawSoftVecText(TEXT("Fish Ur Food"), LeftX, CurY + 12.f, FgPalette::WithAlpha(PearlGold, UiAlpha), 30, FallbackFont);
+        CurY += 76.f;
     }
 
-    // Build crisp 1-line live loadout summary for the Hero DIVE button.
-    const TCHAR* SpecShort = Player->IsClownfish()
-        ? FgPalette::Loc(bThai, TEXT("Clownfish"), TEXT("ปลาการ์ตูน"))
-        : (Player->IsMoray()
-            ? FgPalette::Loc(bThai, TEXT("Giant Moray"), TEXT("มอเรย์ยักษ์"))
-            : FgPalette::Loc(bThai, TEXT("Coral Hind"), TEXT("ปลากะรัง")));
-    const FString MapShort = ANurseryPreviewMode::GetMapDisplayName(Mode->GetActiveMap(), bThai);
-    const TCHAR* ModeShort = Mode->GetDiveMode() == ENurseryDiveMode::FreeSwim
-        ? FgPalette::Loc(bThai, TEXT("Free Swim"), TEXT("ว่ายอิสระ"))
-        : (Mode->GetDiveMode() == ENurseryDiveMode::Timed
-            ? FgPalette::Loc(bThai, TEXT("Timed"), TEXT("จับเวลา"))
-            : (Mode->GetDiveMode() == ENurseryDiveMode::Survival
-                ? FgPalette::Loc(bThai, TEXT("Survival"), TEXT("เอาตัวรอด"))
-                : FgPalette::Loc(bThai, TEXT("Campaign"), TEXT("ภารกิจ"))));
-    const FString LoadoutLine = FString::Printf(TEXT("%s · %s · %s"), SpecShort, *MapShort, ModeShort);
-
-    // ---- 3. Hero CTA: One unmistakable luminous DIVE NOW button ----------------------------
+    // ---- 4. One Velvety Pearlescent Rounded Pill CTA (ZERO sharp corners, seamless aura!) --
     {
         const float A = Stagger(0);
-        const float BtnH = 66.f;
+        const float PillW = ColW;
+        const float PillH = 52.f;
         bool bHover = false;
-        const float L = RegisterItem(LeftX, CurY, MenuW, BtnH, FName("PlayDive"), 0, bHover);
-        const float Breath = bReducedMotion ? 0.5f : (0.5f + 0.5f * FMath::Sin(TimeSec * 2.4f));
-        const FLinearColor Fill = FMath::Lerp(FLinearColor(0.14f, 0.82f, 0.90f, 0.96f), FLinearColor(1.00f, 0.80f, 0.24f, 0.98f), L);
+        const float L = RegisterUiItem(LeftX, CurY, PillW, PillH, FName("PlayDive"), 0, bHover);
+        const float Breath = bReducedMotion ? 0.5f : (0.5f + 0.5f * FMath::Sin(TimeSec * 2.0f));
+        const FLinearColor PillFill = FMath::Lerp(
+            FLinearColor(0.97f, 0.85f, 0.56f, 0.96f),
+            FLinearColor(0.74f, 0.97f, 0.91f, 0.98f), L);
 
-        // Soft diffused ambient glow halo (translucent filled layers — zero harsh wireframe rings!).
-        DrawChamferPanel(LeftX - 10.f, CurY - 8.f, MenuW + 20.f, BtnH + 16.f, 16.f,
-            FgPalette::WithAlpha(Fill, (0.06f + 0.05f * Breath + 0.07f * L) * A), FLinearColor::Transparent, 0.f);
-        DrawChamferPanel(LeftX - 5.f, CurY - 4.f, MenuW + 10.f, BtnH + 8.f, 13.f,
-            FgPalette::WithAlpha(Fill, (0.12f + 0.08f * Breath + 0.12f * L) * A), FLinearColor::Transparent, 0.f);
-        DrawChamferPanel(LeftX, CurY, MenuW, BtnH, 10.f, FgPalette::WithAlpha(Fill, Fill.A * A),
-            FLinearColor(0.86f, 0.99f, 1.f, (0.52f + 0.38f * L) * A), 0.10f * A);
-
-        // Gentle caustic light sweep across the hero CTA.
-        if (!bReducedMotion)
+        // 6-layer seamless velvety moonlight aura (no hard concentric step!)
+        constexpr int32 AuraLayers = 6;
+        for (int32 Layer = 0; Layer < AuraLayers; ++Layer)
         {
-            const float SweepT = FMath::Fmod(TimeSec * 0.42f, 2.2f);
-            if (SweepT <= 1.0f)
-            {
-                const float Sx = LeftX + 10.f + SweepT * (MenuW - 86.f);
-                DrawRect(FLinearColor(1.f, 1.f, 1.f, (0.14f + 0.08f * L) * A * FMath::Sin(SweepT * PI)),
-                    Sx, CurY + 2.f, 64.f, BtnH - 4.f);
-            }
+            const float T = static_cast<float>(Layer) / static_cast<float>(AuraLayers - 1); // 0 = outer, 1 = inner
+            const float PadX = FMath::Lerp(19.f, 2.5f, T);
+            const float PadY = FMath::Lerp(14.f, 2.0f, T);
+            const float LayerA = (0.014f + 0.052f * T * T) * (0.85f + 0.35f * Breath + 0.45f * L) * A;
+            DrawSoftPill(LeftX - PadX, CurY - PadY, PillW + PadX * 2.f, PillH + PadY * 2.f,
+                FgPalette::WithAlpha(PillFill, LayerA), FLinearColor::Transparent);
         }
 
-        const FLinearColor Ink(0.008f, 0.035f, 0.060f, A);
-        const FVector2D TriC(LeftX + 28.f, CurY + BtnH * 0.5f);
-        FCanvasTriangleItem PlayTri(TriC + FVector2D(-5.5f, -8.5f), TriC + FVector2D(-5.5f, 8.5f), TriC + FVector2D(8.5f, 0.f), GWhiteTexture);
-        PlayTri.SetColor(Ink);
-        PlayTri.BlendMode = SE_BLEND_Translucent;
-        Canvas->DrawItem(PlayTri);
+        // Main silky rounded pill body + soft pearlescent upper moonlight cushion highlight
+        DrawSoftPill(LeftX, CurY, PillW, PillH, FgPalette::WithAlpha(PillFill, PillFill.A * A),
+            FLinearColor(1.f, 0.99f, 0.94f, (0.76f + 0.20f * L) * A));
+        DrawSoftPill(LeftX + 5.f, CurY + 3.f, PillW - 10.f, PillH * 0.46f,
+            FLinearColor(1.f, 0.99f, 0.95f, (0.34f + 0.12f * L) * A), FLinearColor::Transparent);
 
-        const float TextStartX = LeftX + 50.f + 4.f * L;
-        DrawFlatText(FgPalette::Loc(bThai, TEXT("DIVE NOW"), TEXT("เริ่มดำน้ำเลย")), TextStartX, CurY + 8.f, Ink, 24);
+        // Centered dark-teal ink label flanked by delicate 4-point fantasy stars
+        const FLinearColor DeepInk(0.016f, 0.062f, 0.086f, A);
+        const FString PlayLbl = FgPalette::Loc(bThai, TEXT("Dive In"), TEXT("เริ่มดำน้ำ"));
+        const int32 PlayPx = bThai ? 21 : 20;
+        const FVector2D PlSz = MeasureVecText(PlayLbl, PlayPx, FallbackFont);
+        const float LabelX = LeftX + (PillW - PlSz.X) * 0.5f;
+        const float LabelY = CurY + (PillH - PlSz.Y) * 0.5f - 1.f;
+        DrawFlatVecText(PlayLbl, LabelX, LabelY, DeepInk, PlayPx, FallbackFont);
 
-        // Auto-fit subtitle size so even the longest biome+species+mode never touches the right chevron!
-        const float MaxSubW = (LeftX + MenuW - 38.f) - TextStartX;
-        int32 SubPx = 12;
-        while (SubPx > 9 && MeasureVecText(LoadoutLine, SubPx, FallbackFont).X > MaxSubW)
-            --SubPx;
-        DrawFlatText(LoadoutLine, TextStartX + 1.f, CurY + 41.f, FLinearColor(0.02f, 0.09f, 0.14f, 0.88f * A), SubPx);
+        const float StarR = 6.5f + 1.5f * Breath + 1.5f * L;
+        DrawFantasyStar(FVector2D(LabelX - 18.f, CurY + PillH * 0.5f), StarR, FgPalette::WithAlpha(DeepInk, 0.80f * A));
+        DrawFantasyStar(FVector2D(LabelX + PlSz.X + 18.f, CurY + PillH * 0.5f), StarR, FgPalette::WithAlpha(DeepInk, 0.80f * A));
 
-        // Crisp right directional chevron.
-        const float Cx = LeftX + MenuW - 24.f + 4.f * L;
-        const float Cy = CurY + BtnH * 0.5f;
-        Canvas->K2_DrawLine(FVector2D(Cx - 5.f, Cy - 7.5f), FVector2D(Cx + 3.f, Cy), 2.5f, Ink);
-        Canvas->K2_DrawLine(FVector2D(Cx + 3.f, Cy), FVector2D(Cx - 5.f, Cy + 7.5f), 2.5f, Ink);
-        CurY += BtnH + 20.f;
+        // Quiet 1-line ocean journey whisper neatly below the pill
+        const TCHAR* SpecShort = Player->IsClownfish()
+            ? FgPalette::Loc(bThai, TEXT("Clownfish"), TEXT("ปลาการ์ตูน"))
+            : (Player->IsMoray()
+                ? FgPalette::Loc(bThai, TEXT("Giant Moray"), TEXT("มอเรย์ยักษ์"))
+                : FgPalette::Loc(bThai, TEXT("Coral Hind"), TEXT("ปลากะรังจุดฟ้า")));
+        const FString MapShort = ANurseryPreviewMode::GetMapDisplayName(Mode->GetActiveMap(), bThai);
+        const FString JourneyWhisper = FString::Printf(TEXT("%s  ·  %s"), SpecShort, *MapShort);
+        const int32 WhispPx = bThai ? 12 : 11;
+        const FVector2D Wsz = MeasureVecText(JourneyWhisper, WhispPx, FallbackFont);
+        DrawSoftVecText(JourneyWhisper, LeftX + (PillW - Wsz.X) * 0.5f, CurY + PillH + 10.f,
+            FgPalette::WithAlpha(SoftMint, 0.90f * A), WhispPx, FallbackFont, 0.60f);
+
+        CurY += PillH + 42.f;
     }
 
-    // ---- 4. Sleek borderless typographic navigation list with progress badges --------------
-    struct FHubItem
+    // ---- 5. Weightless Floating Fantasy Menu Words (ZERO boxes, ZERO dividers, ZERO numbers!) -
+    struct FFantasyItem
     {
         FString Label;
-        FString Desc;
-        FString Badge;
         FName Action;
-        FLinearColor Accent;
-        bool bPearlBadge;
+        FLinearColor BloomCol;
     };
-    const int32 DiscCount = Mode->GetDiscoveredSpeciesCount();
-    const int32 DiscPct = FMath::RoundToInt((static_cast<float>(DiscCount) / static_cast<float>(NurseryRules::CodexSpeciesCount)) * 100.f);
-    const int32 AchCount = Mode->GetUnlockedAchievementCount();
-    const int32 BossCount = Mode->GetDefeatedBossCount();
+    TArray<FFantasyItem> Items;
+    Items.Add({ FgPalette::Loc(bThai, TEXT("Fish & Reef"), TEXT("เลือกปลา & แผนที่")), FName("OpenLoadout"), OpalFoam });
+    Items.Add({ FgPalette::Loc(bThai, TEXT("Evolution"), TEXT("วิวัฒนาการ")), FName("OpenEvolution"), PearlGold });
+    Items.Add({ FgPalette::Loc(bThai, TEXT("Ocean Codex"), TEXT("สารานุกรมทะเล")), FName("OpenCodex"), OpalFoam });
+    Items.Add({ FgPalette::Loc(bThai, TEXT("Trophies"), TEXT("ถ้วยรางวัล")), FName("OpenTrophies"), PearlGold });
+    Items.Add({ FgPalette::Loc(bThai, TEXT("Settings"), TEXT("ตั้งค่า")), FName("OpenKeybinds"), SoftMint });
 
-    TArray<FHubItem> Items;
-    Items.Add({ FgPalette::Loc(bThai, TEXT("FISH & REEF PREP"), TEXT("เลือกปลา & แผนที่")),
-        FgPalette::Loc(bThai, TEXT("Choose species, 4 ocean biomes, 4 dive modes & difficulty"), TEXT("เลือกสายพันธุ์ปลา แผนที่ทั้ง 4 โซน 4 โหมด และระดับความยาก")),
-        TEXT("3 · 4 · 4"), FName("OpenLoadout"), FgPalette::AquaAccent, false });
-    Items.Add({ FgPalette::Loc(bThai, TEXT("EVOLUTION LAB"), TEXT("ศูนย์วิวัฒนาการ")),
-        FgPalette::Loc(bThai, TEXT("Spend Pearls on 4 upgrade trees & live GPU mutation sets"), TEXT("ใช้ไข่มุกอัปเกรด 4 สายพลัง และปลดล็อกชุดกลายพันธุ์")),
-        FString::FromInt(Mode->GetPearls()), FName("OpenEvolution"), FgPalette::GoldAccent, true });
-    Items.Add({ FgPalette::Loc(bThai, TEXT("REEF CODEX"), TEXT("สารานุกรมทะเล")),
-        bThai ? FString::Printf(TEXT("ค้นพบแล้ว %d จาก 7 สายพันธุ์ (%d%%) · นิสัยและจุดอ่อน"), DiscCount, DiscPct)
-              : FString::Printf(TEXT("Discovered %d of 7 species (%d%%) · habits, size & weak points"), DiscCount, DiscPct),
-        FString::Printf(TEXT("%d/7"), DiscCount), FName("OpenCodex"), FgPalette::MorayEmerald, false });
-    Items.Add({ FgPalette::Loc(bThai, TEXT("TROPHIES & STATS"), TEXT("ถ้วยรางวัล & สถิติ")),
-        bThai ? FString::Printf(TEXT("ปลดล็อก %d/30 ถ้วย · ปราบบอส %d/4 · สถิติตลอดชีวิต"), AchCount, BossCount)
-              : FString::Printf(TEXT("%d/30 trophies · %d/4 apex bosses · lifetime career stats"), AchCount, BossCount),
-        FString::Printf(TEXT("%d/30"), AchCount), FName("OpenTrophies"), FgPalette::AmberWarn, false });
-    Items.Add({ FgPalette::Loc(bThai, TEXT("SETTINGS & ACCESS"), TEXT("ตั้งค่า & ช่วยเหลือ")),
-        FgPalette::Loc(bThai, TEXT("15 keybinds, 3D audio, display, gamepad & colorblind options"), TEXT("15 ปุ่มควบคุม เสียง 3 มิติ ภาพ จอย และโหมดตาบอดสี")),
-        TEXT(""), FName("OpenKeybinds"), FgPalette::AbyssBlue, false });
-
-    const float ItemH = 44.f;
-    int32 HoveredItem = INDEX_NONE;
+    const float RowW = ColW;
+    const float RowH = 42.f;
+    const int32 MenuPx = bThai ? 20 : 19;
     for (int32 i = 0; i < Items.Num(); ++i)
     {
-        const FHubItem& It = Items[i];
+        const FFantasyItem& It = Items[i];
         const float A = Stagger(i + 1);
-        const float Y = CurY + i * ItemH;
+        const float Y = CurY + i * RowH;
         bool bHover = false;
-        const float L = RegisterItem(LeftX, Y, MenuW, ItemH, It.Action, 0, bHover);
-        if (bHover)
-            HoveredItem = i;
+        const float L = RegisterUiItem(LeftX, Y, RowW, RowH, It.Action, 0, bHover);
 
-        // Delicate translucent hairline separator.
-        DrawRect(FLinearColor(0.72f, 0.90f, 1.f, 0.08f * A), LeftX, Y + ItemH - 1.f, MenuW, 1.f);
-
-        // Hover / Gamepad Focus: luminous gradient wash fading right + crisp accent rail.
+        // Soft watercolor mist & delicate 4-point star bloom smoothly on hover / focus!
         if (L > 0.01f)
         {
-            HGrad(LeftX, Y + 2.f, MenuW, ItemH - 4.f, It.Accent, 0.28f * L * A, 0.0f);
-            DrawRect(FgPalette::WithAlpha(It.Accent, L * A), LeftX, Y + 7.f, 3.5f, ItemH - 14.f);
-        }
-
-        const FLinearColor LabelCol = FMath::Lerp(FLinearColor(0.84f, 0.91f, 0.96f, 0.90f), FgPalette::TextWhite, L);
-        const FVector2D Lsz = MeasureVecText(It.Label, 18, FallbackFont);
-        DrawVecText(It.Label, LeftX + 14.f + 8.f * L, Y + (ItemH - Lsz.Y) * 0.5f - 1.f, FgPalette::WithAlpha(LabelCol, A), 18, FallbackFont, true);
-
-        if (!It.Badge.IsEmpty())
-        {
-            const FVector2D Bsz = MeasureVecText(It.Badge, 13, FallbackFont);
-            const float Bx = LeftX + MenuW - 12.f - Bsz.X;
-            const float By = Y + (ItemH - Bsz.Y) * 0.5f - 1.f;
-            const FLinearColor BCol = FMath::Lerp(FgPalette::TextMuted, It.Accent, 0.60f + 0.40f * L);
-            DrawVecText(It.Badge, Bx, By, FgPalette::WithAlpha(BCol, A), 13, FallbackFont, true);
-            if (It.bPearlBadge)
-            {
-                DrawArcSegment(FVector2D(Bx - 11.f, Y + ItemH * 0.5f), 0.f, 5.f, 0.f, 360.f,
-                    FgPalette::WithAlpha(FgPalette::GoldAccent, A),
-                    FgPalette::WithAlpha(FLinearColor(0.95f, 0.45f, 0.08f, 1.f), A));
-            }
-        }
-    }
-    CurY += Items.Num() * ItemH + 16.f;
-
-    // ---- 5. Progressive-disclosure description / live biome status caption -----------------
-    {
-        const float A = Stagger(Items.Num() + 1);
-        FLinearColor DashCol = FgPalette::AquaAccent;
-        FString Caption;
-        if (Items.IsValidIndex(HoveredItem))
-        {
-            DashCol = Items[HoveredItem].Accent;
-            Caption = Items[HoveredItem].Desc;
+            DrawSoftPill(LeftX - 6.f, Y + 3.f, RowW + 8.f, RowH - 6.f,
+                FgPalette::WithAlpha(It.BloomCol, 0.16f * L * A),
+                FgPalette::WithAlpha(It.BloomCol, 0.34f * L * A));
+            DrawFantasyStar(FVector2D(LeftX + 12.f, Y + RowH * 0.5f), 6.5f * L,
+                FgPalette::WithAlpha(It.BloomCol, 0.96f * L * A));
         }
         else
         {
-            const EApexBossId MapBoss = Mode->GetActiveMap() == ENurseryMap::AbyssalDropOff ? EApexBossId::Phantom
-                : (Mode->GetActiveMap() == ENurseryMap::SunkenShipwreck ? EApexBossId::Ironjaw
-                    : (Mode->GetActiveMap() == ENurseryMap::MangroveNursery ? EApexBossId::MangroveKing : EApexBossId::OldScar));
-            const FString BossName = ANurseryPreviewMode::GetBossName(MapBoss, bThai);
-            Caption = bThai
-                ? FString::Printf(TEXT("เป้าหมายบอสโซนนี้: %s  ·  ปราบแล้ว %d/4 ตัว"), *BossName, BossCount)
-                : FString::Printf(TEXT("Biome Apex Target: %s  ·  %d/4 Bosses Slain"), *BossName, BossCount);
-            DashCol = Mode->IsBossDefeatedEver(MapBoss) ? FgPalette::MorayEmerald : FgPalette::GoldAccent;
+            // Whisper-tiny resting sea-pearl dot for gentle rhythm without any boxes or lines
+            DrawSoftGlowOrb(FVector2D(LeftX + 8.f, Y + RowH * 0.5f), 4.0f,
+                FgPalette::WithAlpha(It.BloomCol, 0.42f * A));
         }
-        DrawRect(FgPalette::WithAlpha(DashCol, 0.92f * A), LeftX + 2.f, CurY + 7.f, 16.f, 2.f);
-        DrawVecText(Caption, LeftX + 25.f, CurY, FgPalette::WithAlpha(FLinearColor(0.80f, 0.90f, 0.96f, 0.92f), A), 12, FallbackFont, true);
+
+        const FLinearColor TxtCol = FMath::Lerp(FgPalette::WithAlpha(Ivory, 0.94f), It.BloomCol, L * 0.72f);
+        const FVector2D Lsz = MeasureVecText(It.Label, MenuPx, FallbackFont);
+        DrawSoftVecText(It.Label, LeftX + 20.f + 10.f * L, Y + (RowH - Lsz.Y) * 0.5f - 1.f,
+            FgPalette::WithAlpha(TxtCol, TxtCol.A * A), MenuPx, FallbackFont, 0.65f);
     }
 
-    // ---- 6. Quiet understated footer: Language + Quit links --------------------------------
+    // ---- 6. Whisper-Quiet Bare Text Footer (ZERO boxed buttons!) ---------------------------
     {
-        const float A = Stagger(Items.Num() + 2);
-        const float FootY = H - 48.f;
-        float Fx = LeftX;
-        auto FooterLink = [&](const FString& Label, FName Action, const FLinearColor& Accent)
+        const float A = Stagger(Items.Num() + 1);
+        const float FootY = H - 44.f;
+        float Fx = LeftX + 20.f;
+
+        auto DrawBareWhisper = [&](const FString& Label, FName Action, const FLinearColor& HoverCol)
         {
-            const FVector2D Sz = MeasureVecText(Label, 12, FallbackFont);
-            const float Bw = Sz.X + 24.f;
+            const int32 Fpx = bThai ? 13 : 12;
+            const FVector2D Sz = MeasureVecText(Label, Fpx, FallbackFont);
             bool bHover = false;
-            const float L = RegisterItem(Fx, FootY, Bw, 28.f, Action, 0, bHover);
-            DrawChamferPanel(Fx, FootY, Bw, 28.f, 5.f,
-                FLinearColor(FMath::Lerp(0.008f, Accent.R * 0.20f, L), FMath::Lerp(0.024f, Accent.G * 0.20f, L),
-                    FMath::Lerp(0.044f, Accent.B * 0.20f, L), (0.44f + 0.40f * L) * A),
-                FgPalette::WithAlpha(FMath::Lerp(FLinearColor(0.55f, 0.76f, 0.90f, 0.24f), Accent, L), A), 0.03f * A);
-            DrawVecText(Label, Fx + 12.f, FootY + (28.f - Sz.Y) * 0.5f - 1.f,
-                FgPalette::WithAlpha(FMath::Lerp(FLinearColor(0.80f, 0.88f, 0.94f, 0.86f), FgPalette::TextWhite, L), A), 12, FallbackFont, true);
-            Fx += Bw + 10.f;
+            const float L = RegisterUiItem(Fx - 6.f, FootY - 5.f, Sz.X + 12.f, Sz.Y + 10.f, Action, 0, bHover);
+            const FLinearColor Col = FMath::Lerp(FLinearColor(0.92f, 0.97f, 0.96f, 0.86f), HoverCol, L);
+            DrawSoftVecText(Label, Fx, FootY, FgPalette::WithAlpha(Col, Col.A * A), Fpx, FallbackFont, 0.62f);
+            if (L > 0.05f)
+                DrawRect(FgPalette::WithAlpha(HoverCol, 0.72f * L * A), Fx, FootY + Sz.Y + 2.f, Sz.X, 1.f);
+            Fx += Sz.X;
         };
-        FooterLink(FgPalette::Loc(bThai, TEXT("LANGUAGE: ENGLISH"), TEXT("ภาษา: ไทย")), FName("ToggleLang"), FgPalette::AbyssBlue);
-        FooterLink(FgPalette::Loc(bThai, TEXT("QUIT GAME"), TEXT("ออกจากเกม")), FName("QuitGame"), FgPalette::HealthRed);
+
+        DrawBareWhisper(FgPalette::Loc(bThai, TEXT("English / ไทย"), TEXT("ภาษาไทย / EN")), FName("ToggleLang"), OpalFoam);
+        Fx += 14.f;
+        DrawFantasyStar(FVector2D(Fx, FootY + 8.f), 4.0f, FgPalette::WithAlpha(PearlGold, 0.80f * A));
+        Fx += 14.f;
+        DrawBareWhisper(FgPalette::Loc(bThai, TEXT("Quit"), TEXT("ออกจากเกม")), FName("QuitGame"), CoralPeach);
     }
 
-    // ---- 7. Top-right editorial stat strip (value-over-label typography) -------------------
+    // ---- 7. Top-Right: Single Precious Floating Pearl Droplet (ZERO 4-column spreadsheet!) -
     {
-        struct FStatBlock { FString Value; FString Label; FLinearColor Col; bool bPearl; };
-        TArray<FStatBlock> Blocks;
-        Blocks.Add({ FString::FromInt(Mode->GetPearls()), FgPalette::Loc(bThai, TEXT("PEARLS"), TEXT("ไข่มุก")), FgPalette::GoldAccent, true });
-        Blocks.Add({ FString::Printf(TEXT("%d/3"), Mode->GetApexClearedCount()), FgPalette::Loc(bThai, TEXT("APEX"), TEXT("พิชิต")), FgPalette::TextWhite, false });
-        Blocks.Add({ FString::FromInt(Mode->GetBestTimedScore()), FgPalette::Loc(bThai, TEXT("BEST"), TEXT("สถิติ")), FgPalette::TextWhite, false });
-        Blocks.Add({ FString::FromInt(Mode->GetSavedTotalKills()), FgPalette::Loc(bThai, TEXT("HUNTED"), TEXT("ล่าแล้ว")), FgPalette::TextWhite, false });
-
-        float Rx = W - 38.f;
-        const float Ty = 24.f;
-        for (int32 i = Blocks.Num() - 1; i >= 0; --i)
-        {
-            const FStatBlock& B = Blocks[i];
-            const FVector2D Vsz = MeasureVecText(B.Value, 22, FallbackFont);
-            const FVector2D Lsz = MeasureVecText(B.Label, 10, FallbackFont);
-            const float IconW = B.bPearl ? 17.f : 0.f;
-            const float BlockW = FMath::Max(Vsz.X + IconW, Lsz.X);
-            const float Bx = Rx - BlockW;
-            DrawVecText(B.Value, Rx - Vsz.X, Ty, FgPalette::WithAlpha(B.Col, UiAlpha), 22, FallbackFont, true);
-            DrawVecText(B.Label, Rx - Lsz.X, Ty + Vsz.Y + 1.f, FgPalette::WithAlpha(FgPalette::TextMuted, 0.92f * UiAlpha), 10, FallbackFont, true);
-            if (B.bPearl)
-            {
-                DrawArcSegment(FVector2D(Rx - Vsz.X - 10.f, Ty + Vsz.Y * 0.5f + 1.f), 0.f, 5.5f, 0.f, 360.f,
-                    FgPalette::WithAlpha(FgPalette::GoldAccent, UiAlpha),
-                    FgPalette::WithAlpha(FLinearColor(0.95f, 0.45f, 0.08f, 1.f), UiAlpha));
-            }
-            Rx = Bx - 22.f;
-            if (i > 0)
-                DrawRect(FLinearColor(0.76f, 0.92f, 1.f, 0.18f * UiAlpha), Rx + 11.f, Ty + 4.f, 1.f, 36.f);
-        }
+        const FString PearlVal = FString::FromInt(Mode->GetPearls());
+        const FVector2D Psz = MeasureVecText(PearlVal, 15, FallbackFont);
+        const float ChipW = Psz.X + 42.f;
+        const float ChipH = 32.f;
+        const float Cx = W - ChipW - 32.f;
+        const float Cy = 24.f;
+        DrawSoftPill(Cx, Cy, ChipW, ChipH,
+            FLinearColor(0.008f, 0.046f, 0.068f, 0.44f * UiAlpha),
+            FgPalette::WithAlpha(PearlGold, 0.42f * UiAlpha));
+        DrawSoftGlowOrb(FVector2D(Cx + 18.f, Cy + ChipH * 0.5f), 8.5f, FgPalette::WithAlpha(PearlGold, 0.95f * UiAlpha));
+        DrawSoftVecText(PearlVal, Cx + 30.f, Cy + (ChipH - Psz.Y) * 0.5f - 1.f,
+            FgPalette::WithAlpha(PearlGold, 0.98f * UiAlpha), 15, FallbackFont, 0.55f);
     }
 
-    // ---- 8. Bottom-right documentary species title card ------------------------------------
+    // ---- 8. Bottom-Right: Poetic 2-Line Species Signature (soft, refined, zero clutter!) ---
     {
         const bool bClown = Player->IsClownfish();
         const bool bMoray = Player->IsMoray();
-        const bool bCleared = bClown ? Mode->IsClownfishCleared() : (bMoray ? Mode->IsMorayCleared() : Mode->IsCoralHindCleared());
-        const FString Tag = bCleared
-            ? FgPalette::Loc(bThai, TEXT("APEX CLEARED  ·  YOUR PREDATOR"), TEXT("พิชิตแล้ว  ·  ปลาของคุณ"))
-            : FgPalette::Loc(bThai, TEXT("YOUR PREDATOR"), TEXT("ปลาของคุณ"));
-        const FString HeroTitle = bClown
-            ? FgPalette::Loc(bThai, TEXT("OCELLARIS CLOWNFISH"), TEXT("ปลาการ์ตูนส้มขาว"))
+        const FString HeroName = bClown
+            ? FgPalette::Loc(bThai, TEXT("Ocellaris Clownfish"), TEXT("ปลาการ์ตูนส้มขาว"))
             : (bMoray
-                ? FgPalette::Loc(bThai, TEXT("GIANT MORAY EEL"), TEXT("ปลาไหลมอเรย์ยักษ์"))
-                : FgPalette::Loc(bThai, TEXT("CORAL HIND GROUPER"), TEXT("ปลากะรังแดงจุดฟ้า")));
+                ? FgPalette::Loc(bThai, TEXT("Giant Moray Eel"), TEXT("ปลาไหลมอเรย์ยักษ์"))
+                : FgPalette::Loc(bThai, TEXT("Coral Hind"), TEXT("ปลากะรังจุดฟ้า")));
         const FString Latin = bClown ? TEXT("Amphiprion ocellaris") : (bMoray ? TEXT("Gymnothorax javanicus") : TEXT("Cephalopholis miniata"));
-        const FString OrbitHint = FgPalette::Loc(bThai,
-            TEXT("DRAG  rotate 360°   ·   SCROLL  zoom"),
-            TEXT("ลากเมาส์ หมุนดู 360°   ·   ลูกกลิ้ง ซูม"));
 
-        const float Rx = W - 38.f;
-        const FVector2D TagSz = MeasureVecText(Tag, 11, FallbackFont);
-        const FVector2D NameSz = MeasureVecText(HeroTitle, 30, FallbackFont);
-        const FVector2D LatSz = MeasureVecText(Latin, 13, FallbackFont);
-        const FVector2D HintSz = MeasureVecText(OrbitHint, 11, FallbackFont);
-        const float BaseY = H - 134.f;
+        const float Rx = W - 40.f;
+        const FVector2D Nsz = MeasureVecText(HeroName, 25, FallbackFont);
+        const FVector2D Lsz = MeasureVecText(Latin, 13, FallbackFont);
+        const float BaseY = H - 86.f;
 
-        DrawVecText(Tag, Rx - TagSz.X, BaseY, FgPalette::WithAlpha(bCleared ? FgPalette::GoldAccent : FgPalette::AquaAccent, UiAlpha), 11, FallbackFont, true);
-        DrawVecText(HeroTitle, Rx - NameSz.X, BaseY + 15.f, FgPalette::WithAlpha(FgPalette::TextWhite, UiAlpha), 30, FallbackFont, true);
-        DrawVecText(Latin, Rx - LatSz.X, BaseY + 16.f + NameSz.Y, FgPalette::WithAlpha(FgPalette::TextMuted, 0.94f * UiAlpha), 13, FallbackFont, true);
-        const float LineY = BaseY + 23.f + NameSz.Y + LatSz.Y;
-        DrawRect(FgPalette::WithAlpha(FgPalette::AquaAccent, 0.90f * UiAlpha), Rx - 68.f, LineY, 68.f, 2.f);
-        DrawRect(FLinearColor(0.76f, 0.92f, 1.f, 0.22f * UiAlpha), Rx - 230.f, LineY, 162.f, 1.f);
-        DrawVecText(OrbitHint, Rx - HintSz.X, LineY + 9.f, FgPalette::WithAlpha(FLinearColor(0.76f, 0.90f, 0.97f, 0.86f), UiAlpha), 11, FallbackFont, true);
+        DrawSoftVecText(HeroName, Rx - Nsz.X, BaseY, FgPalette::WithAlpha(Ivory, 0.98f * UiAlpha), 25, FallbackFont, 0.68f);
+        const float FilY = BaseY + Nsz.Y + 4.f;
+        const float FilW = FMath::Max(Nsz.X, Lsz.X) + 18.f;
+        DrawHGrad(Rx - FilW - 10.f, FilY, FilW, 1.5f, PearlGold, 0.f, 0.85f * UiAlpha);
+        DrawFantasyStar(FVector2D(Rx - 3.f, FilY + 0.7f), 5.5f, FgPalette::WithAlpha(PearlGold, 0.96f * UiAlpha));
+        DrawSoftVecText(Latin, Rx - Lsz.X, FilY + 7.f, FgPalette::WithAlpha(SoftMint, 0.90f * UiAlpha), 13, FallbackFont, 0.62f);
     }
 }
 

@@ -242,21 +242,20 @@ void ANurserySwimmer::UpdateShowcase(float DeltaSeconds, bool bShowcase)
     const EEvolutionMutation ActiveMut = GetActiveMutation();
     if (bShowcase)
     {
-        // Classic 3/4 underwater studio key-fill lighting on the camera-facing flank & eye catchlight!
-        ShowcaseLight->SetRelativeLocation(FVector(52.0, -108.0, 44.0));
-        ShowcaseLight->SetAttenuationRadius(340.f);
-        // Per-species & per-mutation cinematic fill tinting!
+        // Warm sunlit honey-pearl underwater key-fill so the hero fish glows softly like a fantasy fairytale!
+        ShowcaseLight->SetRelativeLocation(FVector(52.0, -108.0, 46.0));
+        ShowcaseLight->SetAttenuationRadius(360.f);
         FLinearColor RimCol = IsMoray()
-            ? FLinearColor(0.54f, 0.98f, 0.78f)
-            : (IsClownfish() ? FLinearColor(0.92f, 0.95f, 1.00f) : FLinearColor(0.90f, 0.95f, 1.00f));
+            ? FLinearColor(0.68f, 1.00f, 0.86f)
+            : (IsClownfish() ? FLinearColor(1.00f, 0.94f, 0.86f) : FLinearColor(1.00f, 0.93f, 0.82f));
         if (ActiveMut == EEvolutionMutation::BioLuminous)
-            RimCol = FLinearColor(0.18f, 0.96f, 1.00f);
+            RimCol = FLinearColor(0.45f, 0.98f, 1.00f);
         else if (ActiveMut == EEvolutionMutation::ArmoredBone)
-            RimCol = FLinearColor(1.00f, 0.86f, 0.48f);
+            RimCol = FLinearColor(1.00f, 0.90f, 0.62f);
         else if (ActiveMut == EEvolutionMutation::AbyssShadow)
-            RimCol = FLinearColor(0.84f, 0.30f, 1.00f);
+            RimCol = FLinearColor(0.88f, 0.48f, 1.00f);
         ShowcaseLight->SetLightColor(RimCol);
-        ShowcaseLight->SetIntensity(145.f + SpeciesFlareTime * 68.f + (ActiveMut != EEvolutionMutation::None ? 28.f : 0.f));
+        ShowcaseLight->SetIntensity(185.f + SpeciesFlareTime * 68.f + (ActiveMut != EEvolutionMutation::None ? 28.f : 0.f));
     }
 
     // #147 / #148 Bioluminescent Dive Headlamp inside dark Sunken Shipwreck, Night Dives, Abyss, or Bio-Luminous Mutation!
@@ -395,25 +394,28 @@ void ANurserySwimmer::UpdateUnderwaterGrade()
     const bool bMangroveMap = ActiveMap == ENurseryMap::MangroveNursery;
 
     FPostProcessSettings& Grade = Camera->PostProcessSettings;
+    const float SoftTitle = ShowcaseBlend;
     Grade.ColorContrast = FVector4(
-        1.12 + 0.08 * FrenzyBoost + 0.06 * NightF + (bWreckMap ? 0.06 : 0.0),
-        1.12 + 0.05 * FrenzyBoost + 0.05 * NightF + (bWreckMap ? 0.05 : 0.0),
-        1.12 + 0.06 * NightF + (bWreckMap ? 0.05 : 0.0), 1.0);
+        1.12 - 0.14 * SoftTitle + 0.08 * FrenzyBoost + 0.06 * NightF + (bWreckMap ? 0.06 : 0.0),
+        1.12 - 0.14 * SoftTitle + 0.05 * FrenzyBoost + 0.05 * NightF + (bWreckMap ? 0.05 : 0.0),
+        1.12 - 0.14 * SoftTitle + 0.06 * NightF + (bWreckMap ? 0.05 : 0.0), 1.0);
     FVector4 DayGain = FMath::Lerp(FVector4(1.02, 1.0, .99, 1.), FVector4(.81, .94, 1.07, 1.), Depth);
     if (bWreckMap)
         DayGain = FVector4(0.82, 0.96, 0.94, 1.0);
     else if (bMangroveMap)
-        DayGain = FVector4(0.98, 1.06, 0.88, 1.0);
+        DayGain = FMath::Lerp(FVector4(0.98, 1.06, 0.88, 1.0), FVector4(0.88, 1.06, 1.15, 1.0), SoftTitle * 0.86f);
     const FVector4 DuskGain(1.08, 0.94, 0.88, 1.0);
     const FVector4 NightGain(0.76, 0.94, 1.14, 1.0);
     const FVector4 TimeGain = FMath::Lerp(FMath::Lerp(DayGain, DuskGain, DuskF * 0.55f), NightGain, NightF);
-    Grade.ColorGain = TimeGain + FVector4(0.14 * FrenzyBoost, 0.06 * FrenzyBoost, -0.05 * FrenzyBoost, 0.0);
-    Grade.ColorGainShadows = FMath::Lerp(FMath::Lerp(FVector4(.77, .89, 1.02, 1.), FVector4(.58, .74, 1.03, 1.), Depth), FVector4(.42, .64, .98, 1.), NightF);
+    Grade.ColorGain = TimeGain + FVector4(0.14 * FrenzyBoost - 0.04 * SoftTitle, 0.06 * FrenzyBoost + 0.04 * SoftTitle, -0.05 * FrenzyBoost + 0.10 * SoftTitle, 0.0);
+    const FVector4 PlayShadows = FMath::Lerp(FMath::Lerp(FVector4(.77, .89, 1.02, 1.), FVector4(.58, .74, 1.03, 1.), Depth), FVector4(.42, .64, .98, 1.), NightF);
+    const FVector4 FantasyTitleShadows(0.84, 1.04, 1.16, 1.0);
+    Grade.ColorGainShadows = FMath::Lerp(PlayShadows, FantasyTitleShadows, SoftTitle * 0.72f);
     Grade.ColorGainHighlights = FMath::Lerp(FVector4(1.08, 1.025, .93, 1.), FVector4(.93, .99, 1.065, 1.), Depth)
-        + FVector4(0.12 * FrenzyBoost + 0.08 * DuskF, 0.05 * FrenzyBoost + (bMangroveMap ? 0.04 : 0.0), -0.04 * FrenzyBoost + 0.06 * NightF, 0.0);
-    Grade.VignetteIntensity = FMath::Lerp(.21f, .35f, Depth) + .08f * ShowcaseBlend + .10f * FrenzyBoost + .08f * NightF + (bWreckMap ? .10f : 0.f);
-    Grade.BloomIntensity = FMath::Lerp(.32f, .42f, Depth) + .22f * FrenzyBoost + .34f * NightF + (bWreckMap ? .18f : 0.f);
-    Grade.AutoExposureBias = FMath::Lerp(-.42f, -.25f, Depth) - .10f * NightF - (bWreckMap ? .12f : 0.f);
+        + FVector4(0.12 * FrenzyBoost + 0.08 * DuskF + 0.05 * SoftTitle, 0.05 * FrenzyBoost + (bMangroveMap ? 0.04 : 0.0) + 0.04 * SoftTitle, -0.04 * FrenzyBoost + 0.06 * NightF + 0.02 * SoftTitle, 0.0);
+    Grade.VignetteIntensity = FMath::Max(0.08f, FMath::Lerp(.21f, .35f, Depth) - .11f * SoftTitle + .10f * FrenzyBoost + .08f * NightF + (bWreckMap ? .10f : 0.f));
+    Grade.BloomIntensity = FMath::Lerp(.32f, .42f, Depth) + .28f * SoftTitle + .22f * FrenzyBoost + .34f * NightF + (bWreckMap ? .18f : 0.f);
+    Grade.AutoExposureBias = FMath::Lerp(-.42f, -.25f, Depth) + .24f * SoftTitle - .10f * NightF - (bWreckMap ? .12f : 0.f);
 
     // #151 Accessibility: Real-time Colorblind Daltonization Camera Grading!
     const EColorblindMode CbMode = Mode ? Mode->GetColorblindMode() : EColorblindMode::Off;

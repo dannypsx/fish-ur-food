@@ -82,6 +82,11 @@ private:
     void DrawVGrad(float X, float Y, float W, float H, const FLinearColor& Color, float A0, float A1);
     void DrawFlatVecText(const FString& Text, float X, float Y, const FLinearColor& Color,
         int32 PixelSize, UFont* FallbackFont);
+    void DrawSoftVecText(const FString& Text, float X, float Y, const FLinearColor& Color,
+        int32 PixelSize, UFont* FallbackFont, float ShadowAlpha = 0.56f);
+    void DrawSoftPill(float X, float Y, float W, float H, const FLinearColor& Fill, const FLinearColor& Border);
+    void DrawFantasyStar(const FVector2D& Centre, float Radius, const FLinearColor& Color);
+    void DrawSoftGlowOrb(const FVector2D& Centre, float Radius, const FLinearColor& Color);
     void DrawGlassCard(float X, float Y, float W, float H, float Cut,
         const FLinearColor& AccentColor, float Alpha = 1.f, bool bHighlighted = false);
     float RegisterUiItem(float X, float Y, float W, float H, FName Action, int32 Payload, bool& bOutHover);
