@@ -4930,6 +4930,7 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
 
     if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHub"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureLoadout"))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureCodex"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureEvolution"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureMutation"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureTrophies"))
@@ -4942,6 +4943,12 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
                 Language = ENurseryLanguage::Thai;
             if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureLoadout")))
                 HubView = ENurseryHubView::Loadout;
+            else if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureCodex")))
+            {
+                DiscoveredSpeciesMask = 0x1Fu;
+                CodexIndex = 0;
+                HubView = ENurseryHubView::Codex;
+            }
             else if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureTrophies")))
             {
                 UnlockedAchievementsMask = 0x001307BFu;

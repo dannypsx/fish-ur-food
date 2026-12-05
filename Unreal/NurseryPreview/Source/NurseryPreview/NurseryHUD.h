@@ -78,6 +78,16 @@ private:
     void DrawPill(float X, float Y, float W, float H, const FLinearColor& Fill, const FLinearColor& Border);
     void DrawChamferPanel(float X, float Y, float W, float H, float Cut,
         const FLinearColor& Fill, const FLinearColor& Border, float SheenAlpha = 0.08f);
+    void DrawHGrad(float X, float Y, float W, float H, const FLinearColor& Color, float A0, float A1);
+    void DrawVGrad(float X, float Y, float W, float H, const FLinearColor& Color, float A0, float A1);
+    void DrawFlatVecText(const FString& Text, float X, float Y, const FLinearColor& Color,
+        int32 PixelSize, UFont* FallbackFont);
+    void DrawGlassCard(float X, float Y, float W, float H, float Cut,
+        const FLinearColor& AccentColor, float Alpha = 1.f, bool bHighlighted = false);
+    float RegisterUiItem(float X, float Y, float W, float H, FName Action, int32 Payload, bool& bOutHover);
+    bool DrawHeroCtaButton(float X, float Y, float W, float H, const FString& Label, const FString& SubLabel,
+        FName Action, int32 Payload, const FLinearColor& BaseCol, const FLinearColor& HoverCol,
+        UFont* FallbackFont, float Alpha = 1.f, bool bShowPlayTri = true, bool bReducedMotion = false);
     bool DrawClickButton(float X, float Y, float W, float H, const FString& Label, const FString& SubLabel,
         FName Action, int32 Payload, bool bSelected, const FLinearColor& AccentColor, UFont* FallbackFont,
         int32 FontSize = 16, float Alpha = 1.f);
