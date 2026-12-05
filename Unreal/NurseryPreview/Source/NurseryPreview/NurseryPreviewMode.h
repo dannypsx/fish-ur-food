@@ -23,6 +23,7 @@ public:
     ANurseryPreviewMode();
 
     bool IsPlayerThreatened() const { return bPlayerThreatened; }
+    bool TryGetNearestThreatDirection(const ANurserySwimmer* Player, FVector& OutThreatLocation, float& OutUrgency, bool& OutIsBoss) const;
     bool BlocksSight(const FVector& Start, const FVector& End) const;
     bool ResolvePlayerBite(ANurserySwimmer* Player, const FVector& Origin, const FVector& Aim);
     FMealPrompt QueryPlayerMeal(const ANurserySwimmer* Player) const;

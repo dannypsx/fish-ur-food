@@ -1799,6 +1799,59 @@ FVector ANurseryPreviewMode::GetActiveBossLocation() const
     return IsActiveBossAlive() ? ReefFish[ActiveBossIndex].Actor->GetActorLocation() : FVector::ZeroVector;
 }
 
+bool ANurseryPreviewMode::TryGetNearestThreatDirection(const ANurserySwimmer* Player, FVector& OutThreatLocation, float& OutUrgency, bool& OutIsBoss) const
+{
+    OutThreatLocation = FVector::ZeroVector;
+    OutUrgency = 0.f;
+    OutIsBoss = false;
+    if (!Player || IsRoundWon())
+        return false;
+
+    const FVector PlayerLoc = Player->GetActorLocation();
+    float BestUrgency = 0.f;
+    for (const FReefFish& Fish : ReefFish)
+    {
+        if (Fish.bDead || Fish.bRemoved || !Fish.Actor.IsValid())
+            continue;
+        const bool bPredator = Fish.bApexBoss
+            || Fish.Species == ENurserySpecies::ReefShark
+            || Fish.Species == ENurserySpecies::Barracuda
+            || Fish.Species == ENurserySpecies::Moray
+            || Fish.Species == ENurserySpecies::RivalPredator
+            || Fish.bContesting;
+        if (!bPredator)
+            continue;
+
+        const FVector FishLoc = Fish.Actor->GetActorLocation();
+        const float Dist = static_cast<float>(FVector::Dist(PlayerLoc, FishLoc));
+        const float MaxRange = Fish.bApexBoss ? 1900.f : 1350.f;
+        if (Dist > MaxRange)
+            continue;
+
+        // Only alert if predator is actively stalking, winding up, contesting, or very close!
+        const bool bActiveThreat = Fish.StrikeWindup > 0.f || Fish.StrikeTime > 0.f
+            || Fish.PursuitMemory > 0.1f || Fish.bContesting || Fish.bApexBoss
+            || Dist < 720.f;
+        if (!bActiveThreat)
+            continue;
+
+        float Urgency = FMath::Clamp(1.f - (Dist / MaxRange), 0.18f, 1.f);
+        if (Fish.StrikeWindup > 0.f || Fish.StrikeTime > 0.f)
+            Urgency = 1.f;
+        else if (Fish.bApexBoss)
+            Urgency = FMath::Max(Urgency, 0.55f);
+
+        if (Urgency > BestUrgency)
+        {
+            BestUrgency = Urgency;
+            OutThreatLocation = FishLoc;
+            OutUrgency = Urgency;
+            OutIsBoss = Fish.bApexBoss;
+        }
+    }
+    return BestUrgency > 0.01f;
+}
+
 bool ANurseryPreviewMode::HasActiveBossNearby(const ANurserySwimmer* Player, FString& OutName, FString& OutTitle,
     int32& OutHP, int32& OutMaxHP, bool& OutEnraged, EApexBossId& OutBossId) const
 {
@@ -4271,10 +4324,16 @@ FString ANurseryPreviewMode::GetObjectiveText(const ANurserySwimmer* Player) con
     if (DiveMode == ENurseryDiveMode::Timed)
     {
         if (bRoundWon)
-            return FString::Printf(TEXT("Timed Challenge won! Final score: %d / 100."), GetTimedScore(Player));
+            return IsThai()
+                ? FString::Printf(TEXT("พิชิตโหมดจับเวลาสำเร็จ! คะแนน %d / 100"), GetTimedScore(Player))
+                : FString::Printf(TEXT("Timed Challenge won! Final score: %d / 100."), GetTimedScore(Player));
         if (bRoundLost)
-            return FString::Printf(TEXT("Time up! Final score: %d / 100. Press [R] to retry."), GetTimedScore(Player));
-        return TEXT("Timed Challenge: reach Stage 4 before 10:00 expires!");
+            return IsThai()
+                ? FString::Printf(TEXT("หมดเวลา! คะแนน %d / 100 · กด [R] เล่นใหม่"), GetTimedScore(Player))
+                : FString::Printf(TEXT("Time up! Final score: %d / 100. Press [R] to retry."), GetTimedScore(Player));
+        return IsThai()
+            ? TEXT("โหมดจับเวลา: เติบโตให้ถึง Stage 4 ก่อนครบ 10 นาที!")
+            : TEXT("Timed Challenge: reach Stage 4 before 10:00 expires!");
     }
     if (Player->IsClownfish())
     {
@@ -4913,7 +4972,23 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
         }
     }
     if (SessionState == ENurserySessionState::Paused || bPhotoMode)
+    {
+        if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCapturePause")))
+        {
+            if (CaptureFrameCount == 75)
+            {
+                if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
+                    PC->ConsoleCommand(TEXT("HighResShot 1280x720"));
+            }
+            else if (CaptureFrameCount >= 95)
+            {
+                FPlatformMisc::RequestExitWithStatus(false, 0);
+                return;
+            }
+            ++CaptureFrameCount;
+        }
         return;
+    }
 
     const float Dt = FMath::Min(.05f, DeltaSeconds);
     SchoolAlarmTime = FMath::Max(0.f, SchoolAlarmTime - Dt);
@@ -5006,6 +5081,11 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
                 HubView = ENurseryHubView::DiveReport;
             }
         }
+        if (CaptureFrameCount == 52 && FParse::Param(FCommandLine::Get(), TEXT("NurseryCapturePause")) && SessionState == ENurserySessionState::Playing)
+        {
+            // Keep world ticking during automated capture so HighResShot & exit fire cleanly at frames 75/95!
+            SessionState = ENurserySessionState::Paused;
+        }
         if (CaptureFrameCount == 75)
         {
             if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
@@ -5022,10 +5102,15 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureReefDay"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureReefNight"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureShipwreck"))
-        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureMangrove")))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureMangrove"))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCapturePause")))
     {
         if (SessionState == ENurserySessionState::Title && Player)
         {
+            if (FParse::Param(FCommandLine::Get(), TEXT("NurseryThai")))
+                Language = ENurseryLanguage::Thai;
+            else if (FParse::Param(FCommandLine::Get(), TEXT("NurseryEnglish")))
+                Language = ENurseryLanguage::English;
             bTutorialCompleted = true;
             if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureShipwreck")))
             {
@@ -5060,6 +5145,11 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
                     PC->SetControlRotation(FRotator(8.f, -14.f, 0.f));
                 WhaleSharkPhase = 2.65f;
             }
+        }
+        if (CaptureFrameCount == 52 && FParse::Param(FCommandLine::Get(), TEXT("NurseryCapturePause")) && SessionState == ENurserySessionState::Playing)
+        {
+            // Keep world ticking during automated capture so HighResShot & exit fire cleanly at frames 75/95!
+            SessionState = ENurserySessionState::Paused;
         }
         if (CaptureFrameCount == 75)
         {

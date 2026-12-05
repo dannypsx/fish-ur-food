@@ -117,6 +117,16 @@ private:
     float CachedTextScale = 1.f;
     int32 CachedColorblindMode = 0;
 
+    // AAA v4 Gameplay HUD animated states (delayed damage ghost trails + smooth vitals interpolation)
+    float HealthTrailFrac = 1.f;
+    float BossHpTrailFrac = 1.f;
+    int32 LastBossTrailId = 0;
+    float SmoothedStaminaFrac = 1.f;
+    float SmoothedGutFrac = 0.f;
+    float SmoothedExpFrac = 0.f;
+
+    void DrawDiamondMarker(const FVector2D& Centre, float Radius, const FLinearColor& Fill, const FLinearColor& Border);
+    void DrawPeripheralThreatArc(const ANurserySwimmer* Player, const ANurseryPreviewMode* Mode);
     void DrawArcSegment(const FVector2D& Centre, float InnerR, float OuterR,
         float StartAngleDeg, float EndAngleDeg, const FLinearColor& Fill, const FLinearColor& Border);
     void DrawSegmentedBar(float X, float Y, float Width, float Height, int32 Segments,

@@ -2590,6 +2590,7 @@ void ANurseryHUD::DrawTrophyRoomModal(ANurseryPreviewMode* Mode, UFont* Fallback
         return;
     Buttons.Reset();
     Sliders.Reset();
+    bHubStyledFocus = true;
 
     const float W = Canvas->SizeX;
     const float H = Canvas->SizeY;
@@ -2598,51 +2599,98 @@ void ANurseryHUD::DrawTrophyRoomModal(ANurseryPreviewMode* Mode, UFont* Fallback
     const int32 Page = Mode->GetTrophyPage();
     const int32 Unlocked = Mode->GetUnlockedAchievementCount();
     const int32 Pct = FMath::RoundToInt((static_cast<float>(Unlocked) / 30.f) * 100.f);
+    const FLinearColor Navy(0.002f, 0.010f, 0.022f, 1.f);
 
-    DrawRect(FLinearColor(0.003f, 0.010f, 0.020f, 0.82f), 0.f, 0.f, W, H);
+    DrawRect(FLinearColor(0.002f, 0.009f, 0.020f, 0.85f), 0.f, 0.f, W, H);
+    DrawVGrad(0.f, 0.f, W, 96.f, Navy, 0.55f, 0.f);
+    DrawVGrad(0.f, H - 96.f, W, 96.f, Navy, 0.f, 0.55f);
 
-    const float ModalW = FMath::Min(896.f, W - 40.f);
-    const float ModalH = 620.f;
+    const float ModalW = FMath::Min(912.f, W - 36.f);
+    const float ModalH = 626.f;
     const float Mx = (W - ModalW) * 0.5f;
     const float My = (H - ModalH) * 0.5f;
 
-    DrawChamferPanel(Mx, My, ModalW, ModalH, 12.f, FgPalette::DarkBezel, FgPalette::GoldAccent, 0.05f);
-    DrawRect(FLinearColor(1.0f, 0.78f, 0.20f, 0.09f), Mx + 12.f, My + 2.f, ModalW - 24.f, 58.f);
+    DrawGlassCard(Mx, My, ModalW, ModalH, 12.f, FgPalette::GoldAccent, 1.f, false);
+    DrawVGrad(Mx + 2.f, My + 3.f, ModalW - 4.f, 76.f, FgPalette::GoldAccent, 0.11f, 0.f);
 
-    const FString Title = FgPalette::Loc(bThai, TEXT("TROPHY ROOM & CAREER STATS"), TEXT("ห้องถ้วยรางวัล & สถิติตลอดชีวิต"));
-    DrawVecText(Title, Mx + 26.f, My + 10.f, FgPalette::TextWhite, 22, FallbackFont, true);
-    const FString Sub = bThai
-        ? FString::Printf(TEXT("ปลดล็อกถ้วยรางวัลแล้ว %d / 30 (%d%%)  ·  ทุกถ้วยมอบโบนัส +20 ไข่มุก"), Unlocked, Pct)
-        : FString::Printf(TEXT("Unlocked %d / 30 Achievements (%d%%)  ·  Each Trophy grants +20 Bonus Pearls"), Unlocked, Pct);
-    DrawVecText(Sub, Mx + 26.f, My + 38.f, FgPalette::GoldAccent, 11, FallbackFont, false);
+    // Editorial Header + Value-Over-Label Completion Counter
+    DrawVecText(FgPalette::Loc(bThai, TEXT("PREDATOR HALL OF FAME"), TEXT("หอเกียรติยศนักล่า")),
+        Mx + 28.f, My + 12.f, FgPalette::GoldAccent, 10, FallbackFont, true);
+    DrawVecText(FgPalette::Loc(bThai, TEXT("TROPHY ROOM & CAREER STATS"), TEXT("ห้องถ้วยรางวัล & สถิติตลอดชีวิต")),
+        Mx + 28.f, My + 25.f, FgPalette::TextWhite, 22, FallbackFont, true);
+    DrawVecText(FgPalette::Loc(bThai,
+        TEXT("Every unlocked trophy awards +20 Bonus Pearls for Evolution Lab"),
+        TEXT("ทุกถ้วยรางวัลที่ปลดล็อกมอบโบนัส +20 ไข่มุกสำหรับศูนย์วิวัฒนาการ")),
+        Mx + 28.f, My + 53.f, FgPalette::TextMuted, 11, FallbackFont, false);
 
-    // Top 2-Tab Switcher
-    const float TabY = My + 66.f;
+    {
+        const float Rx = Mx + ModalW - 28.f;
+        const FString CVal = FString::Printf(TEXT("%d / 30"), Unlocked);
+        const FString CLab = bThai ? FString::Printf(TEXT("ปลดล็อก %d%%"), Pct)
+                                   : FString::Printf(TEXT("%d%% COMPLETE"), Pct);
+        const FVector2D Vsz = MeasureVecText(CVal, 24, FallbackFont);
+        const FVector2D Lsz = MeasureVecText(CLab, 10, FallbackFont);
+        DrawVecText(CVal, Rx - Vsz.X, My + 12.f, FgPalette::GoldAccent, 24, FallbackFont, true);
+        DrawVecText(CLab, Rx - Lsz.X, My + 46.f, FgPalette::TextMuted, 10, FallbackFont, true);
+        const float BarW = 120.f;
+        DrawRect(FLinearColor(0.08f, 0.14f, 0.19f, 0.90f), Rx - BarW, My + 63.f, BarW, 4.f);
+        DrawRect(FgPalette::GoldAccent, Rx - BarW, My + 63.f, BarW * (static_cast<float>(Unlocked) / 30.f), 4.f);
+    }
+
+    // Underlined 2-Tab Switcher
+    const float TabY = My + 74.f;
+    const float TabH = 34.f;
     const float TabW = (ModalW - 56.f) * 0.5f;
-    DrawClickButton(Mx + 22.f, TabY, TabW, 38.f,
+    DrawRect(FLinearColor(0.75f, 0.90f, 1.f, 0.14f), Mx + 28.f, TabY + TabH, ModalW - 56.f, 1.f);
+    const FString TabLbls[2] = {
         bThai ? FString::Printf(TEXT("ถ้วยรางวัล (%d / 30)"), Unlocked) : FString::Printf(TEXT("ACHIEVEMENTS (%d / 30)"), Unlocked),
-        TEXT(""), FName("SetTrophyTab"), 0, Tab == 0, FgPalette::GoldAccent, FallbackFont, 14);
-    DrawClickButton(Mx + 34.f + TabW, TabY, TabW, 38.f,
-        FgPalette::Loc(bThai, TEXT("CAREER STATS (LIFETIME)"), TEXT("สถิติตลอดชีวิต (CAREER STATS)")),
-        TEXT(""), FName("SetTrophyTab"), 1, Tab == 1, FgPalette::AquaAccent, FallbackFont, 14);
+        FgPalette::Loc(bThai, TEXT("สถิติตลอดชีวิต (CAREER STATS)"), TEXT("สถิติตลอดชีวิต (CAREER STATS)"))
+    };
+    const FString TabLblEn1 = TEXT("CAREER STATS (LIFETIME)");
+    const FLinearColor TabCols[2] = { FgPalette::GoldAccent, FgPalette::AquaAccent };
+    for (int32 t = 0; t < 2; ++t)
+    {
+        const float Tx = Mx + 28.f + t * TabW;
+        const bool bAct = (Tab == t);
+        bool bHover = false;
+        const float L = RegisterUiItem(Tx, TabY, TabW, TabH, FName("SetTrophyTab"), t, bHover);
+        if (bAct || L > 0.02f)
+        {
+            DrawVGrad(Tx, TabY + 2.f, TabW, TabH - 2.f, TabCols[t], 0.f, bAct ? 0.22f : 0.12f * L);
+            DrawRect(FgPalette::WithAlpha(TabCols[t], bAct ? 0.98f : 0.72f * L), Tx + 10.f, TabY + TabH - 2.f, TabW - 20.f, bAct ? 3.f : 2.f);
+        }
+        const FString Lbl = (t == 1 && !bThai) ? TabLblEn1 : TabLbls[t];
+        const FVector2D Nsz = MeasureVecText(Lbl, 14, FallbackFont);
+        DrawVecText(Lbl, Tx + (TabW - Nsz.X) * 0.5f, TabY + (TabH - Nsz.Y) * 0.5f - 1.f,
+            bAct ? FgPalette::TextWhite : FMath::Lerp(FLinearColor(0.72f, 0.82f, 0.88f, 0.82f), FgPalette::TextWhite, L), 14, FallbackFont, true);
+    }
 
     if (Tab == 0)
     {
-        // Page Switcher (3 pages x 10 achievements = 30 Achievements!)
-        const float PageY = TabY + 46.f;
-        const float PageW = (ModalW - 68.f) / 3.f;
+        // Sleek Chamfered Glass Page Filter Chips
+        const float PageY = TabY + TabH + 12.f;
+        const float PageW = (ModalW - 80.f) / 3.f;
         const TCHAR* PageEn[3] = { TEXT("1 · HUNT & FRENZY (1-10)"), TEXT("2 · EXPLORE & MASTERY (11-20)"), TEXT("3 · BOSSES & META (21-30)") };
         const TCHAR* PageTh[3] = { TEXT("หน้า 1 · ล่า & คลั่ง (1-10)"), TEXT("หน้า 2 · สำรวจ & สายพันธุ์ (11-20)"), TEXT("หน้า 3 · บอส & วิวัฒนาการ (21-30)") };
         for (int32 p = 0; p < 3; ++p)
         {
-            DrawClickButton(Mx + 22.f + p * (PageW + 12.f), PageY, PageW, 30.f,
-                FgPalette::Loc(bThai, PageEn[p], PageTh[p]), TEXT(""),
-                FName("SetTrophyPage"), p, Page == p, FgPalette::AquaAccent, FallbackFont, 11);
+            const float Px = Mx + 28.f + p * (PageW + 12.f);
+            const bool bSel = (Page == p);
+            bool bHover = false;
+            const float L = RegisterUiItem(Px, PageY, PageW, 28.f, FName("SetTrophyPage"), p, bHover);
+            const float Mix = bSel ? 1.f : L;
+            DrawChamferPanel(Px, PageY, PageW, 28.f, 5.f,
+                FLinearColor(FMath::Lerp(0.008f, 0.04f, Mix), FMath::Lerp(0.022f, 0.14f, Mix), FMath::Lerp(0.040f, 0.18f, Mix), bSel ? 0.88f : 0.52f + 0.30f * L),
+                bSel ? FgPalette::AquaAccent : FLinearColor(0.55f, 0.76f, 0.90f, 0.24f + 0.50f * L), bSel ? 0.06f : 0.02f);
+            const FString Plbl = FgPalette::Loc(bThai, PageEn[p], PageTh[p]);
+            const FVector2D Psz = MeasureVecText(Plbl, 11, FallbackFont);
+            DrawVecText(Plbl, Px + (PageW - Psz.X) * 0.5f, PageY + (28.f - Psz.Y) * 0.5f - 1.f,
+                bSel ? FgPalette::AquaAccent : FgPalette::TextWhite, 11, FallbackFont, true);
         }
 
-        const float GridY = PageY + 40.f;
-        const float ColGap = 14.f;
-        const float CardW = (ModalW - 44.f - ColGap) * 0.5f;
+        const float GridY = PageY + 38.f;
+        const float ColGap = 16.f;
+        const float CardW = (ModalW - 56.f - ColGap) * 0.5f;
         const float CardH = 74.f;
         const int32 StartIdx = Page * 10;
 
@@ -2654,39 +2702,40 @@ void ANurseryHUD::DrawTrophyRoomModal(ANurseryPreviewMode* Mode, UFont* Fallback
             const bool bDone = Mode->IsAchievementUnlocked(Id);
             const int32 Col = i / 5;
             const int32 Row = i % 5;
-            const float Cx = Mx + 22.f + Col * (CardW + ColGap);
+            const float Cx = Mx + 28.f + Col * (CardW + ColGap);
             const float Cy = GridY + Row * (CardH + 8.f);
 
-            const FLinearColor BorderCol = bDone ? FgPalette::GoldAccent : FLinearColor(0.20f, 0.30f, 0.38f, 0.65f);
-            const FLinearColor FillCol = bDone ? FLinearColor(0.06f, 0.13f, 0.16f, 0.95f) : FgPalette::DarkCard;
-            DrawChamferPanel(Cx, Cy, CardW, CardH, 7.f, FillCol, BorderCol, bDone ? 0.07f : 0.02f);
+            const FLinearColor Accent = bDone ? FgPalette::GoldAccent : FLinearColor(0.36f, 0.50f, 0.62f, 1.f);
+            DrawHGrad(Cx, Cy, CardW, CardH, Accent, bDone ? 0.16f : 0.05f, 0.01f);
+            DrawRect(FgPalette::WithAlpha(Accent, bDone ? 0.95f : 0.42f), Cx, Cy + 6.f, 3.5f, CardH - 12.f);
+            DrawRect(FLinearColor(0.74f, 0.90f, 1.f, 0.08f), Cx, Cy + CardH - 1.f, CardW, 1.f);
 
-            // Trophy Medallion Emblem
-            const FVector2D MedC(Cx + 28.f, Cy + CardH * 0.5f);
-            DrawArcSegment(MedC, 0.f, 15.f, 0.f, 360.f,
-                bDone ? FgPalette::GoldAccent : FLinearColor(0.12f, 0.18f, 0.24f, 0.9f),
-                bDone ? FLinearColor(0.95f, 0.45f, 0.08f, 1.f) : FLinearColor(0.24f, 0.34f, 0.42f, 0.8f));
+            // Crisp Diamond Trophy Medallion Emblem
+            const FVector2D MedC(Cx + 30.f, Cy + CardH * 0.5f);
+            DrawDiamondMarker(MedC, 16.f,
+                bDone ? FgPalette::GoldAccent : FLinearColor(0.08f, 0.14f, 0.20f, 0.92f),
+                bDone ? FgPalette::TextWhite : FLinearColor(0.34f, 0.48f, 0.58f, 0.65f));
             const FString NumBadge = FString::Printf(TEXT("%02d"), AchIdx + 1);
             const FVector2D Nsz = MeasureVecText(NumBadge, 11, FallbackFont);
-            DrawVecText(NumBadge, MedC.X - Nsz.X * 0.5f, MedC.Y - Nsz.Y * 0.5f,
-                bDone ? FLinearColor(0.02f, 0.04f, 0.06f, 1.f) : FgPalette::TextMuted, 11, FallbackFont, false);
+            DrawFlatVecText(NumBadge, MedC.X - Nsz.X * 0.5f, MedC.Y - Nsz.Y * 0.5f - 0.5f,
+                bDone ? FLinearColor(0.015f, 0.03f, 0.05f, 1.f) : FgPalette::TextMuted, 11, FallbackFont);
 
-            DrawVecText(ANurseryPreviewMode::GetAchievementName(Id, bThai), Cx + 52.f, Cy + 12.f,
+            DrawVecText(ANurseryPreviewMode::GetAchievementName(Id, bThai), Cx + 56.f, Cy + 13.f,
                 bDone ? FgPalette::GoldAccent : FgPalette::TextWhite, 13, FallbackFont, true);
-            DrawVecText(ANurseryPreviewMode::GetAchievementDesc(Id, bThai), Cx + 52.f, Cy + 36.f,
+            DrawVecText(ANurseryPreviewMode::GetAchievementDesc(Id, bThai), Cx + 56.f, Cy + 36.f,
                 bDone ? FgPalette::TextWhite : FgPalette::TextMuted, 10, FallbackFont, false);
 
             const FString Tag = bDone
                 ? FgPalette::Loc(bThai, TEXT("UNLOCKED"), TEXT("ปลดล็อกแล้ว"))
                 : FgPalette::Loc(bThai, TEXT("LOCKED"), TEXT("ยังไม่ปลดล็อก"));
             const FVector2D Tgsz = MeasureVecText(Tag, 10, FallbackFont);
-            DrawVecText(Tag, Cx + CardW - Tgsz.X - 12.f, Cy + 13.f,
-                bDone ? FgPalette::MorayEmerald : FLinearColor(0.45f, 0.54f, 0.62f, 0.85f), 10, FallbackFont, true);
+            DrawVecText(Tag, Cx + CardW - Tgsz.X - 10.f, Cy + 14.f,
+                bDone ? FgPalette::MorayEmerald : FLinearColor(0.45f, 0.56f, 0.66f, 0.85f), 10, FallbackFont, true);
         }
     }
     else
     {
-        // Tab 1: Executive 12-Tile Lifetime Career Stats Dashboard (3 rows x 4 cols)
+        // Tab 1: Executive 12-Tile Glass Lifetime Career Stats Dashboard (3 rows x 4 cols)
         const int32 TotalSec = FMath::FloorToInt(Mode->GetLifetimeDiveSeconds());
         const int32 BestSurv = FMath::FloorToInt(Mode->GetBestSurvivalSeconds());
         const int32 DiscPct = FMath::RoundToInt((static_cast<float>(Mode->GetDiscoveredSpeciesCount()) / 7.f) * 100.f);
@@ -2721,24 +2770,35 @@ void ANurseryHUD::DrawTrophyRoomModal(ANurseryPreviewMode* Mode, UFont* Fallback
             FgPalette::MorayEmerald, FLinearColor(0.78f, 0.34f, 1.0f, 1.f), FgPalette::AquaAccent, FgPalette::AmberWarn
         };
 
-        const float GridY = TabY + 54.f;
+        const float GridY = TabY + TabH + 22.f;
         const float Gap = 14.f;
-        const float TileW = (ModalW - 44.f - Gap * 3.f) / 4.f;
-        const float TileH = 118.f;
+        const float TileW = (ModalW - 56.f - Gap * 3.f) / 4.f;
+        const float TileH = 122.f;
         for (int32 m = 0; m < 12; ++m)
         {
-            const float Tx = Mx + 22.f + (m % 4) * (TileW + Gap);
+            const float Tx = Mx + 28.f + (m % 4) * (TileW + Gap);
             const float Ty = GridY + (m / 4) * (TileH + 14.f);
-            DrawChamferPanel(Tx, Ty, TileW, TileH, 8.f, FgPalette::DarkCard, FgPalette::WithAlpha(Cols[m], 0.72f), 0.04f);
-            DrawVecText(bThai ? LabelsTh[m] : LabelsEn[m], Tx + 14.f, Ty + 16.f, FgPalette::TextMuted, 11, FallbackFont, false);
-            DrawVecText(Vals[m], Tx + 14.f, Ty + 52.f, Cols[m], 24, FallbackFont, true);
+            DrawGlassCard(Tx, Ty, TileW, TileH, 8.f, Cols[m], 1.f, false);
+            DrawVecText(bThai ? LabelsTh[m] : LabelsEn[m], Tx + 16.f, Ty + 16.f, FgPalette::TextMuted, 10, FallbackFont, true);
+            DrawVecText(Vals[m], Tx + 16.f, Ty + 50.f, Cols[m], 26, FallbackFont, true);
         }
     }
 
-    const float FootY = My + ModalH - 52.f;
-    DrawClickButton(Mx + 22.f, FootY, 224.f, 38.f,
-        FgPalette::Loc(bThai, TEXT("<  BACK TO SANCTUARY"), TEXT("<  กลับหน้าหลัก")), TEXT(""),
-        FName("BackToHome"), 0, false, FgPalette::AquaAccent, FallbackFont, 14);
+    // Quiet Chamfered Glass Back Chip
+    {
+        const float Bw = 224.f, Bh = 38.f;
+        const float Bx = Mx + 28.f;
+        const float By = My + ModalH - 54.f;
+        bool bHover = false;
+        const float L = RegisterUiItem(Bx, By, Bw, Bh, FName("BackToHome"), 0, bHover);
+        DrawChamferPanel(Bx, By, Bw, Bh, 7.f,
+            FLinearColor(FMath::Lerp(0.010f, 0.04f, L), FMath::Lerp(0.028f, 0.14f, L), FMath::Lerp(0.048f, 0.18f, L), 0.72f + 0.22f * L),
+            FgPalette::WithAlpha(FMath::Lerp(FLinearColor(0.50f, 0.76f, 0.90f, 0.40f), FgPalette::AquaAccent, L), 1.f), 0.04f);
+        const FString BackLbl = FgPalette::Loc(bThai, TEXT("<  BACK TO SANCTUARY"), TEXT("<  กลับหน้าหลัก"));
+        const FVector2D Bsz = MeasureVecText(BackLbl, 13, FallbackFont);
+        DrawVecText(BackLbl, Bx + (Bw - Bsz.X) * 0.5f, By + (Bh - Bsz.Y) * 0.5f - 1.f,
+            FMath::Lerp(FLinearColor(0.84f, 0.92f, 0.96f, 0.92f), FgPalette::TextWhite, L), 13, FallbackFont, true);
+    }
 }
 
 void ANurseryHUD::DrawPhotoModeOverlay(ANurserySwimmer* Player, ANurseryPreviewMode* Mode, UFont* FallbackFont)
@@ -2768,35 +2828,39 @@ void ANurseryHUD::DrawPhotoModeOverlay(ANurserySwimmer* Player, ANurseryPreviewM
     if (Mode->IsPhotoToolbarHidden())
         return;
 
-    // Minimalist Photo Mode Toolbar at Bottom
-    const float BarW = 838.f;
-    const float BarH = 56.f;
+    // Minimalist AAA v4 Glass Photo Mode Toolbar at Bottom
+    const float BarW = 844.f;
+    const float BarH = 58.f;
     const float Bx = (W - BarW) * 0.5f;
     const float By = H - BarH - 22.f;
-    DrawChamferPanel(Bx, By, BarW, BarH, 10.f, FgPalette::DarkBezel, FgPalette::AquaAccent, 0.05f);
+    DrawGlassCard(Bx, By, BarW, BarH, 10.f, FgPalette::AquaAccent, 1.f, false);
 
-    DrawVecText(FgPalette::Loc(bThai, TEXT("PHOTO MODE · Drag Orbit · Scroll Zoom"),
-        TEXT("โหมดถ่ายภาพ · ลากหมุน 360° · ซูมด้วยลูกกลิ้ง")),
-        Bx + 18.f, By + 19.f, FgPalette::TextWhite, 13, FallbackFont, true);
+    DrawVecText(FgPalette::Loc(bThai, TEXT("PHOTO MODE"), TEXT("โหมดถ่ายภาพ")),
+        Bx + 20.f, By + 11.f, FgPalette::AquaAccent, 10, FallbackFont, true);
+    DrawVecText(FgPalette::Loc(bThai, TEXT("Drag Orbit 360°  ·  Scroll Zoom"),
+        TEXT("ลากหมุนดู 360°  ·  ลูกกลิ้งซูมเข้า-ออก")),
+        Bx + 20.f, By + 26.f, FgPalette::TextWhite, 12, FallbackFont, true);
 
     float Cx = Bx + BarW - 504.f;
-    DrawClickButton(Cx, By + 10.f, 114.f, 36.f,
+    DrawHeroCtaButton(Cx, By + 11.f, 114.f, 36.f,
         FgPalette::Loc(bThai, TEXT("SHOT [SPACE]"), TEXT("ถ่ายภาพ")), TEXT(""),
-        FName("PhotoCapture"), 0, true, FgPalette::GoldAccent, FallbackFont, 12);
+        FName("PhotoCapture"), 0,
+        FLinearColor(0.95f, 0.78f, 0.22f, 0.96f), FLinearColor(0.16f, 0.86f, 0.92f, 0.98f),
+        FallbackFont, 1.f, false, Mode->IsReducedMotionEnabled());
     Cx += 120.f;
-    DrawClickButton(Cx, By + 10.f, 100.f, 36.f,
+    DrawClickButton(Cx, By + 11.f, 100.f, 36.f,
         FgPalette::Loc(bThai, TEXT("TIME [T]"), TEXT("เวลา [T]")), TEXT(""),
         FName("PhotoCycleTime"), 0, Mode->IsNightDiveActive(), FgPalette::MorayEmerald, FallbackFont, 12);
     Cx += 106.f;
-    DrawClickButton(Cx, By + 10.f, 92.f, 36.f,
+    DrawClickButton(Cx, By + 11.f, 92.f, 36.f,
         FString::Printf(TEXT("DOF: %s"), Mode->IsPhotoDofEnabled() ? TEXT("ON") : TEXT("OFF")), TEXT(""),
         FName("PhotoToggleDof"), 0, Mode->IsPhotoDofEnabled(), FgPalette::AquaAccent, FallbackFont, 12);
     Cx += 98.f;
-    DrawClickButton(Cx, By + 10.f, 84.f, 36.f,
+    DrawClickButton(Cx, By + 11.f, 84.f, 36.f,
         FgPalette::Loc(bThai, TEXT("HIDE [H]"), TEXT("ซ่อน [H]")), TEXT(""),
         FName("PhotoToggleBar"), 0, false, FgPalette::AbyssBlue, FallbackFont, 12);
     Cx += 90.f;
-    DrawClickButton(Cx, By + 10.f, 80.f, 36.f,
+    DrawClickButton(Cx, By + 11.f, 80.f, 36.f,
         FgPalette::Loc(bThai, TEXT("EXIT"), TEXT("ออก")), TEXT(""),
         FName("PhotoExit"), 0, false, FgPalette::HealthRed, FallbackFont, 12);
 }
@@ -2808,44 +2872,78 @@ void ANurseryHUD::DrawSettingsModal(ANurseryPreviewMode* Mode, UFont* FallbackFo
 
     Buttons.Reset();
     Sliders.Reset();
+    bHubStyledFocus = true;
 
     const float W = Canvas->SizeX;
     const float H = Canvas->SizeY;
     const bool bThai = Mode->IsThai();
+    const bool bReducedMotion = Mode->IsReducedMotionEnabled();
     const int32 Tab = Mode->GetSettingsTab();
     const int32 RebindIdx = Mode->GetRebindingActionIndex();
     const float TimeSec = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+    const FLinearColor Navy(0.002f, 0.010f, 0.022f, 1.f);
 
-    DrawRect(FLinearColor(0.003f, 0.010f, 0.020f, 0.80f), 0.f, 0.f, W, H);
+    DrawRect(FLinearColor(0.002f, 0.009f, 0.020f, 0.85f), 0.f, 0.f, W, H);
+    DrawVGrad(0.f, 0.f, W, 96.f, Navy, 0.55f, 0.f);
+    DrawVGrad(0.f, H - 96.f, W, 96.f, Navy, 0.f, 0.55f);
 
-    const float ModalW = FMath::Min(820.f, W - 44.f);
-    const float ModalH = 562.f;
+    const float ModalW = FMath::Min(856.f, W - 40.f);
+    const float ModalH = 574.f;
     const float Mx = (W - ModalW) * 0.5f;
     const float My = (H - ModalH) * 0.5f;
+    const FLinearColor TabAccent = Tab == 0 ? FgPalette::AquaAccent : (Tab == 1 ? FgPalette::GoldAccent : FgPalette::MorayEmerald);
 
-    DrawChamferPanel(Mx, My, ModalW, ModalH, 12.f, FgPalette::DarkBezel, FgPalette::AquaAccent, 0.05f);
-    DrawRect(FLinearColor(0.24f, 0.94f, 0.98f, 0.10f), Mx + 12.f, My + 2.f, ModalW - 24.f, 54.f);
+    DrawGlassCard(Mx, My, ModalW, ModalH, 12.f, TabAccent, 1.f, false);
+    DrawVGrad(Mx + 2.f, My + 3.f, ModalW - 4.f, 70.f, TabAccent, 0.11f, 0.f);
 
-    const FString Title = FgPalette::Loc(bThai, TEXT("SETTINGS & KEYBINDS"), TEXT("ตั้งค่าระบบและปุ่มควบคุม"));
-    const FVector2D Tsz = MeasureVecText(Title, 22, FallbackFont);
-    DrawVecText(Title, Mx + (ModalW - Tsz.X) * 0.5f, My + 14.f, FgPalette::TextWhite, 22, FallbackFont, true);
+    // Editorial Header
+    DrawVecText(FgPalette::Loc(bThai, TEXT("SYSTEM & CONTROLS"), TEXT("ระบบและอุปกรณ์ควบคุม")),
+        Mx + 28.f, My + 12.f, TabAccent, 10, FallbackFont, true);
+    DrawVecText(FgPalette::Loc(bThai, TEXT("SETTINGS & ACCESSIBILITY"), TEXT("ตั้งค่าระบบ ปุ่มควบคุม & การเข้าถึง")),
+        Mx + 28.f, My + 25.f, FgPalette::TextWhite, 22, FallbackFont, true);
 
-    // Top 3-Tab Switcher: [KEYBINDS (15)] | [AUDIO & DISPLAY] | [ACCESSIBILITY & GAMEPAD]
+    // Sleek Underlined 3-Tab Switcher
     const float TabY = My + 64.f;
-    const float TabW = (ModalW - 72.f) / 3.f;
-    DrawClickButton(Mx + 24.f, TabY, TabW, 38.f,
-        FgPalette::Loc(bThai, TEXT("KEYBINDS (15)"), TEXT("ปุ่มควบคุม (15)")), TEXT(""),
-        FName("SetSettingsTab"), 0, Tab == 0, FgPalette::AquaAccent, FallbackFont, 13);
-    DrawClickButton(Mx + 36.f + TabW, TabY, TabW, 38.f,
-        FgPalette::Loc(bThai, TEXT("AUDIO & DISPLAY"), TEXT("เสียง & หน้าจอ")), TEXT(""),
-        FName("SetSettingsTab"), 1, Tab == 1, FgPalette::GoldAccent, FallbackFont, 13);
-    DrawClickButton(Mx + 48.f + TabW * 2.f, TabY, TabW, 38.f,
-        FgPalette::Loc(bThai, TEXT("ACCESSIBILITY"), TEXT("การเข้าถึง & จอย")), TEXT(""),
-        FName("SetSettingsTab"), 2, Tab == 2, FgPalette::MorayEmerald, FallbackFont, 13);
+    const float TabH = 34.f;
+    const float TabW = (ModalW - 56.f) / 3.f;
+    DrawRect(FLinearColor(0.75f, 0.90f, 1.f, 0.14f), Mx + 28.f, TabY + TabH, ModalW - 56.f, 1.f);
+    const TCHAR* TabEn[3] = { TEXT("KEYBINDS (15)"), TEXT("AUDIO & DISPLAY"), TEXT("ACCESSIBILITY & GAMEPAD") };
+    const TCHAR* TabTh[3] = { TEXT("ปุ่มควบคุม (15)"), TEXT("เสียง & หน้าจอ"), TEXT("การเข้าถึง & จอย") };
+    const FLinearColor TabCols[3] = { FgPalette::AquaAccent, FgPalette::GoldAccent, FgPalette::MorayEmerald };
+    for (int32 t = 0; t < 3; ++t)
+    {
+        const float Tx = Mx + 28.f + t * TabW;
+        const bool bAct = (Tab == t);
+        bool bHover = false;
+        const float L = RegisterUiItem(Tx, TabY, TabW, TabH, FName("SetSettingsTab"), t, bHover);
+        if (bAct || L > 0.02f)
+        {
+            DrawVGrad(Tx, TabY + 2.f, TabW, TabH - 2.f, TabCols[t], 0.f, bAct ? 0.22f : 0.12f * L);
+            DrawRect(FgPalette::WithAlpha(TabCols[t], bAct ? 0.98f : 0.72f * L), Tx + 8.f, TabY + TabH - 2.f, TabW - 16.f, bAct ? 3.f : 2.f);
+        }
+        const FString Lbl = FgPalette::Loc(bThai, TabEn[t], TabTh[t]);
+        const FVector2D Nsz = MeasureVecText(Lbl, 13, FallbackFont);
+        DrawVecText(Lbl, Tx + (TabW - Nsz.X) * 0.5f, TabY + (TabH - Nsz.Y) * 0.5f - 1.f,
+            bAct ? FgPalette::TextWhite : FMath::Lerp(FLinearColor(0.72f, 0.82f, 0.88f, 0.82f), FgPalette::TextWhite, L), 13, FallbackFont, true);
+    }
+
+    auto DrawGlassChipBtn = [&](float X, float Y, float Wd, float Ht, const FString& Lbl, FName Action, int32 Payload, bool bSel, const FLinearColor& Acc, int32 Px)
+    {
+        bool bHover = false;
+        const float L = RegisterUiItem(X, Y, Wd, Ht, Action, Payload, bHover);
+        const float Mix = bSel ? 1.f : L;
+        DrawChamferPanel(X, Y, Wd, Ht, 6.f,
+            FLinearColor(FMath::Lerp(0.008f, Acc.R * 0.18f, Mix), FMath::Lerp(0.022f, Acc.G * 0.18f, Mix), FMath::Lerp(0.040f, Acc.B * 0.18f, Mix), bSel ? 0.88f : 0.55f + 0.30f * L),
+            bSel ? FgPalette::WithAlpha(Acc, 0.92f) : FgPalette::WithAlpha(FMath::Lerp(FLinearColor(0.55f, 0.76f, 0.90f, 0.28f), Acc, L), 1.f), bSel ? 0.07f : 0.03f * L);
+        if (bSel)
+            DrawRect(Acc, X + 6.f, Y + 1.f, Wd - 12.f, 2.f);
+        const FVector2D Lsz = MeasureVecText(Lbl, Px, FallbackFont);
+        DrawVecText(Lbl, X + (Wd - Lsz.X) * 0.5f, Y + (Ht - Lsz.Y) * 0.5f - 1.f,
+            bSel ? Acc : FMath::Lerp(FLinearColor(0.84f, 0.92f, 0.96f, 0.92f), FgPalette::TextWhite, L), Px, FallbackFont, true);
+    };
 
     if (Tab == 0)
     {
-        // Subtitle or live duplicate-key conflict alert!
         const bool bConflictBanner = Mode->GetConflictNoticeTime() > 0.f && !Mode->GetLastConflictNotice().IsEmpty();
         const FString Sub = RebindIdx != INDEX_NONE
             ? FgPalette::Loc(bThai, TEXT("PRESS ANY KEY OR MOUSE BUTTON TO BIND  (ESC CANCELS)"),
@@ -2853,179 +2951,169 @@ void ANurseryHUD::DrawSettingsModal(ANurseryPreviewMode* Mode, UFont* FallbackFo
             : (bConflictBanner
                 ? Mode->GetLastConflictNotice()
                 : FgPalette::Loc(bThai, TEXT("Click any action to rebind · Amber badge marks duplicate keys"),
-                    TEXT("คลิกที่คำสั่งเพื่อเปลี่ยนปุ่ม · ปุ่มสีส้มแสดงว่าตั้งซ้ำกัน")));
-        const FVector2D Ssz = MeasureVecText(Sub, 12, FallbackFont);
-        DrawVecText(Sub, Mx + (ModalW - Ssz.X) * 0.5f, TabY + 46.f,
-            (RebindIdx != INDEX_NONE || bConflictBanner) ? FgPalette::AmberWarn : FgPalette::TextMuted, 12, FallbackFont, true);
+                    TEXT("คลิกที่คำสั่งเพื่อเปลี่ยนปุ่ม · ป้ายสีส้มแสดงว่าตั้งซ้ำกัน")));
+        const FVector2D Ssz = MeasureVecText(Sub, 11, FallbackFont);
+        DrawVecText(Sub, Mx + (ModalW - Ssz.X) * 0.5f, TabY + TabH + 10.f,
+            (RebindIdx != INDEX_NONE || bConflictBanner) ? FgPalette::AmberWarn : FgPalette::TextMuted, 11, FallbackFont, true);
 
         const int32 TotalActions = static_cast<int32>(ENurseryKeyAction::Count);
         const int32 RowsPerCol = (TotalActions + 1) / 2;
-        const float PadX = 24.f;
-        const float ColGap = 18.f;
+        const float PadX = 28.f;
+        const float ColGap = 22.f;
         const float ColW = (ModalW - PadX * 2.f - ColGap) * 0.5f;
-        const float RowH = 39.f;
-        const float RowGap = 6.f;
-        const float GridY = TabY + 66.f;
+        const float RowH = 44.f;
+        const float GridY = TabY + TabH + 30.f;
 
         for (int32 i = 0; i < TotalActions; ++i)
         {
             const int32 Col = i / RowsPerCol;
             const int32 Row = i % RowsPerCol;
             const float Rx = Mx + PadX + Col * (ColW + ColGap);
-            const float Ry = GridY + Row * (RowH + RowGap);
+            const float Ry = GridY + Row * RowH;
 
             const ENurseryKeyAction Action = static_cast<ENurseryKeyAction>(i);
             const bool bListening = (RebindIdx == i);
             const bool bConflict = Mode->HasKeybindConflict(Action);
-            const bool bHovered = MousePos.X >= Rx && MousePos.X <= (Rx + ColW)
-                && MousePos.Y >= Ry && MousePos.Y <= (Ry + RowH);
-            const FString KeyId = FString::Printf(TEXT("Rebind_%d"), i);
-            Buttons.Add({Rx, Ry, ColW, RowH, FName("StartRebind"), i, KeyId});
-            if (bHovered)
-                ActiveHoveredKeyId = KeyId;
+            bool bHover = false;
+            const float L = RegisterUiItem(Rx, Ry, ColW, RowH - 2.f, FName("StartRebind"), i, bHover);
 
-            const float Pulse = 0.5f + 0.5f * FMath::Sin(TimeSec * 8.f);
-            const FLinearColor RowFill = bListening
-                ? FLinearColor(0.24f, 0.16f, 0.03f, 0.95f)
-                : (bConflict ? FLinearColor(0.18f, 0.10f, 0.03f, 0.90f)
-                             : (bHovered ? FgPalette::ButtonHover : FgPalette::ButtonIdle));
-            const FLinearColor RowBorder = bListening
-                ? FLinearColor(1.f, 0.82f, 0.24f, 0.65f + 0.35f * Pulse)
-                : (bConflict ? FgPalette::AmberWarn
-                             : (bHovered ? FgPalette::AquaAccent : FLinearColor(0.24f, 0.38f, 0.48f, 0.60f)));
-
-            DrawChamferPanel(Rx, Ry, ColW, RowH, 6.f, RowFill, RowBorder, bHovered ? 0.09f : 0.04f);
+            const float Pulse = bReducedMotion ? 0.75f : (0.5f + 0.5f * FMath::Sin(TimeSec * 8.f));
+            const FLinearColor RowAccent = bListening ? FgPalette::GoldAccent : (bConflict ? FgPalette::AmberWarn : FgPalette::AquaAccent);
+            DrawRect(FLinearColor(0.74f, 0.90f, 1.f, 0.08f), Rx, Ry + RowH - 2.f, ColW, 1.f);
+            if (bListening || bConflict || L > 0.02f)
+            {
+                DrawHGrad(Rx, Ry + 2.f, ColW, RowH - 5.f, RowAccent, bListening ? (0.28f * Pulse) : (bConflict ? 0.18f : 0.22f * L), 0.f);
+                DrawRect(FgPalette::WithAlpha(RowAccent, bListening ? 1.f : (bConflict ? 0.9f : L)), Rx, Ry + 6.f, 3.f, RowH - 13.f);
+            }
 
             const FString ActionName = ANurseryPreviewMode::GetActionDisplayName(Action, bThai);
-            const FVector2D Asz = MeasureVecText(ActionName, 14, FallbackFont);
-            DrawVecText(ActionName, Rx + 14.f, Ry + (RowH - Asz.Y) * 0.5f,
-                bListening ? FgPalette::GoldAccent : FgPalette::TextWhite, 14, FallbackFont, true);
+            const FVector2D Asz = MeasureVecText(ActionName, 13, FallbackFont);
+            DrawVecText(ActionName, Rx + 14.f + 4.f * L, Ry + (RowH - 2.f - Asz.Y) * 0.5f,
+                bListening ? FgPalette::GoldAccent : FgPalette::TextWhite, 13, FallbackFont, true);
 
             const FString BadgeStr = bListening
                 ? FgPalette::Loc(bThai, TEXT("PRESS KEY..."), TEXT("กดปุ่มใหม่..."))
                 : (bConflict ? FString::Printf(TEXT("! %s"), *Mode->GetKeybindLabel(Action)) : Mode->GetKeybindLabel(Action));
-            const FVector2D Bsz = MeasureVecText(BadgeStr, 13, FallbackFont);
-            const float BadgeW = FMath::Max(94.f, Bsz.X + 20.f);
-            const float BadgeH = 28.f;
-            const float Bx = Rx + ColW - BadgeW - 10.f;
-            const float By = Ry + (RowH - BadgeH) * 0.5f;
+            const FVector2D Bsz = MeasureVecText(BadgeStr, 12, FallbackFont);
+            const float BadgeW = FMath::Max(92.f, Bsz.X + 20.f);
+            const float BadgeH = 26.f;
+            const float Bx = Rx + ColW - BadgeW - 6.f;
+            const float By = Ry + (RowH - 2.f - BadgeH) * 0.5f;
             DrawChamferPanel(Bx, By, BadgeW, BadgeH, 5.f,
-                bListening ? FLinearColor(0.36f, 0.24f, 0.04f, 0.96f) : FLinearColor(0.01f, 0.02f, 0.035f, 0.96f),
-                (bListening || bConflict) ? FgPalette::AmberWarn : (bHovered ? FgPalette::AquaAccent : FgPalette::RimLight), 0.05f);
+                bListening ? FLinearColor(0.32f, 0.22f, 0.03f, 0.94f) : FLinearColor(0.008f, 0.020f, 0.034f, 0.92f),
+                (bListening || bConflict) ? FgPalette::AmberWarn : (bHover ? FgPalette::AquaAccent : FLinearColor(0.50f, 0.72f, 0.86f, 0.35f)), 0.04f);
             DrawVecText(BadgeStr, Bx + (BadgeW - Bsz.X) * 0.5f, By + (BadgeH - Bsz.Y) * 0.5f - 1.f,
-                (bListening || bConflict) ? FgPalette::GoldAccent : FgPalette::AquaAccent, 13, FallbackFont, true);
+                (bListening || bConflict) ? FgPalette::GoldAccent : FgPalette::AquaAccent, 12, FallbackFont, true);
         }
 
         const float FootY = My + ModalH - 56.f;
-        DrawClickButton(Mx + 24.f, FootY, 210.f, 40.f,
-            FgPalette::Loc(bThai, TEXT("RESET DEFAULTS"), TEXT("รีเซ็ตปุ่มเริ่มต้น")), TEXT(""),
-            FName("ResetKeybinds"), 0, false, FgPalette::GoldAccent, FallbackFont, 14);
-        DrawClickButton(Mx + ModalW - 24.f - 210.f, FootY, 210.f, 40.f,
+        DrawGlassChipBtn(Mx + 28.f, FootY, 212.f, 40.f,
+            FgPalette::Loc(bThai, TEXT("RESET DEFAULTS"), TEXT("รีเซ็ตปุ่มเริ่มต้น")),
+            FName("ResetKeybinds"), 0, false, FgPalette::GoldAccent, 13);
+        DrawHeroCtaButton(Mx + ModalW - 28.f - 216.f, FootY, 216.f, 40.f,
             FgPalette::Loc(bThai, TEXT("DONE / CLOSE"), TEXT("เสร็จสิ้น / ปิด")), TEXT(""),
-            FName("CloseKeybinds"), 0, true, FgPalette::AquaAccent, FallbackFont, 15);
+            FName("CloseKeybinds"), 0,
+            FLinearColor(0.14f, 0.82f, 0.90f, 0.96f), FLinearColor(1.00f, 0.80f, 0.24f, 0.98f),
+            FallbackFont, 1.f, false, bReducedMotion);
     }
     else if (Tab == 1)
     {
-        // Tab 1: Interactive Audio, Mouse & Display Sliders + Toggles!
         const float PadX = 36.f;
         const float ContentW = ModalW - PadX * 2.f;
-        float Sy = TabY + 56.f;
+        float Sy = TabY + TabH + 22.f;
 
         DrawSettingSlider(Mx + PadX, Sy, ContentW,
             FgPalette::Loc(bThai, TEXT("Master Volume"), TEXT("ระดับเสียงรวมทั้งหมด (Master)")),
             FString::Printf(TEXT("%d%%"), FMath::RoundToInt(Mode->GetMasterVolume() * 100.f)),
             FName("MasterVolume"), Mode->GetMasterVolume(), 0.f, 1.f, FgPalette::AquaAccent, FallbackFont);
-        Sy += 64.f;
+        Sy += 62.f;
 
         DrawSettingSlider(Mx + PadX, Sy, ContentW,
             FgPalette::Loc(bThai, TEXT("Chill Hub Music & Ocean Ambience"), TEXT("เสียงเพลงชิลล์ & บรรยากาศใต้ทะเล")),
             FString::Printf(TEXT("%d%%"), FMath::RoundToInt(Mode->GetAmbienceVolume() * 100.f)),
             FName("AmbienceVolume"), Mode->GetAmbienceVolume(), 0.f, 1.f, FgPalette::MorayEmerald, FallbackFont);
-        Sy += 64.f;
+        Sy += 62.f;
 
         DrawSettingSlider(Mx + PadX, Sy, ContentW,
             FgPalette::Loc(bThai, TEXT("Sound Effects & UI Feedback"), TEXT("เสียงเอฟเฟกต์การกัด & เสียงคลิก")),
             FString::Printf(TEXT("%d%%"), FMath::RoundToInt(Mode->GetSfxVolume() * 100.f)),
             FName("SfxVolume"), Mode->GetSfxVolume(), 0.f, 1.f, FgPalette::GoldAccent, FallbackFont);
-        Sy += 64.f;
+        Sy += 62.f;
 
         DrawSettingSlider(Mx + PadX, Sy, ContentW,
             FgPalette::Loc(bThai, TEXT("Mouse Look Sensitivity"), TEXT("ความไวการหันกล้องเมาส์")),
             FString::Printf(TEXT("%.2fx"), Mode->GetMouseSensitivity()),
             FName("MouseSensitivity"), Mode->GetMouseSensitivity(), 0.25f, 2.5f, FgPalette::AbyssBlue, FallbackFont);
-        Sy += 74.f;
+        Sy += 70.f;
 
-        // Bottom Toggle Grid (2 rows x 3 cols): Invert Y | Display | Quality (#90) + Screen Shake (#59) | Hit Stop (#59) | Language!
         const float TogW = (ContentW - 24.f) / 3.f;
-        DrawClickButton(Mx + PadX, Sy, TogW, 40.f,
-            FString::Printf(TEXT("%s : %s"), FgPalette::Loc(bThai, TEXT("INVERT Y"), TEXT("กลับแกน Y")),
-                Mode->IsInvertLookY() ? TEXT("ON") : TEXT("OFF")), TEXT(""),
-            FName("ToggleInvertY"), 0, Mode->IsInvertLookY(), FgPalette::AquaAccent, FallbackFont, 12);
+        DrawGlassChipBtn(Mx + PadX, Sy, TogW, 38.f,
+            FString::Printf(TEXT("%s : %s"), FgPalette::Loc(bThai, TEXT("INVERT Y"), TEXT("กลับแกน Y")), Mode->IsInvertLookY() ? TEXT("ON") : TEXT("OFF")),
+            FName("ToggleInvertY"), 0, Mode->IsInvertLookY(), FgPalette::AquaAccent, 12);
 
         const int32 WinIdx = Mode->GetWindowModeIndex();
         const TCHAR* WinLabel = WinIdx == 2 ? FgPalette::Loc(bThai, TEXT("FULLSCREEN"), TEXT("เต็มจอ"))
             : (WinIdx == 1 ? FgPalette::Loc(bThai, TEXT("BORDERLESS"), TEXT("ไร้ขอบ"))
                            : FgPalette::Loc(bThai, TEXT("WINDOWED"), TEXT("หน้าต่าง")));
-        DrawClickButton(Mx + PadX + TogW + 12.f, Sy, TogW, 40.f,
-            FString::Printf(TEXT("%s : %s"), FgPalette::Loc(bThai, TEXT("DISPLAY"), TEXT("จอ")), WinLabel), TEXT(""),
-            FName("CycleWindowMode"), 0, WinIdx != 0, FgPalette::GoldAccent, FallbackFont, 12);
+        DrawGlassChipBtn(Mx + PadX + TogW + 12.f, Sy, TogW, 38.f,
+            FString::Printf(TEXT("%s : %s"), FgPalette::Loc(bThai, TEXT("DISPLAY"), TEXT("จอ")), WinLabel),
+            FName("CycleWindowMode"), 0, WinIdx != 0, FgPalette::GoldAccent, 12);
 
         const int32 QualIdx = Mode->GetGraphicsQuality();
         const TCHAR* QualLabel = QualIdx == 0 ? FgPalette::Loc(bThai, TEXT("LOW"), TEXT("ต่ำ"))
             : (QualIdx == 1 ? FgPalette::Loc(bThai, TEXT("MEDIUM"), TEXT("กลาง"))
                             : FgPalette::Loc(bThai, TEXT("HIGH"), TEXT("สูง")));
-        DrawClickButton(Mx + PadX + (TogW + 12.f) * 2.f, Sy, TogW, 40.f,
-            FString::Printf(TEXT("%s : %s"), FgPalette::Loc(bThai, TEXT("QUALITY"), TEXT("กราฟิก")), QualLabel), TEXT(""),
-            FName("CycleQuality"), 0, QualIdx == 2, FgPalette::AbyssBlue, FallbackFont, 12);
+        DrawGlassChipBtn(Mx + PadX + (TogW + 12.f) * 2.f, Sy, TogW, 38.f,
+            FString::Printf(TEXT("%s : %s"), FgPalette::Loc(bThai, TEXT("QUALITY"), TEXT("กราฟิก")), QualLabel),
+            FName("CycleQuality"), 0, QualIdx == 2, FgPalette::AbyssBlue, 12);
 
-        Sy += 48.f;
-        DrawClickButton(Mx + PadX, Sy, TogW, 40.f,
-            FString::Printf(TEXT("%s : %s"), FgPalette::Loc(bThai, TEXT("SHAKE"), TEXT("จอสั่น")),
-                Mode->IsScreenShakeEnabled() ? TEXT("ON") : TEXT("OFF")), TEXT(""),
-            FName("ToggleScreenShake"), 0, Mode->IsScreenShakeEnabled(), FgPalette::AquaAccent, FallbackFont, 12);
-
-        DrawClickButton(Mx + PadX + TogW + 12.f, Sy, TogW, 40.f,
-            FString::Printf(TEXT("%s : %s"), FgPalette::Loc(bThai, TEXT("HIT STOP"), TEXT("จังหวะกระแทก")),
-                Mode->IsHitStopEnabled() ? TEXT("ON") : TEXT("OFF")), TEXT(""),
-            FName("ToggleHitStop"), 0, Mode->IsHitStopEnabled(), FgPalette::GoldAccent, FallbackFont, 12);
-
-        DrawClickButton(Mx + PadX + (TogW + 12.f) * 2.f, Sy, TogW, 40.f,
-            FgPalette::Loc(bThai, TEXT("LANG : ENGLISH"), TEXT("ภาษา : ไทย")), TEXT(""),
-            FName("ToggleLang"), 0, bThai, FgPalette::MorayEmerald, FallbackFont, 12);
+        Sy += 46.f;
+        DrawGlassChipBtn(Mx + PadX, Sy, TogW, 38.f,
+            FString::Printf(TEXT("%s : %s"), FgPalette::Loc(bThai, TEXT("SHAKE"), TEXT("จอสั่น")), Mode->IsScreenShakeEnabled() ? TEXT("ON") : TEXT("OFF")),
+            FName("ToggleScreenShake"), 0, Mode->IsScreenShakeEnabled(), FgPalette::AquaAccent, 12);
+        DrawGlassChipBtn(Mx + PadX + TogW + 12.f, Sy, TogW, 38.f,
+            FString::Printf(TEXT("%s : %s"), FgPalette::Loc(bThai, TEXT("HIT STOP"), TEXT("จังหวะกระแทก")), Mode->IsHitStopEnabled() ? TEXT("ON") : TEXT("OFF")),
+            FName("ToggleHitStop"), 0, Mode->IsHitStopEnabled(), FgPalette::GoldAccent, 12);
+        DrawGlassChipBtn(Mx + PadX + (TogW + 12.f) * 2.f, Sy, TogW, 38.f,
+            FgPalette::Loc(bThai, TEXT("LANG : ENGLISH"), TEXT("ภาษา : ไทย")),
+            FName("ToggleLang"), 0, bThai, FgPalette::MorayEmerald, 12);
 
         const float FootY = My + ModalH - 56.f;
-        DrawClickButton(Mx + 24.f, FootY, 224.f, 40.f,
-            FgPalette::Loc(bThai, TEXT("REPLAY TUTORIAL"), TEXT("เล่นบทสอนอีกครั้ง")), TEXT(""),
-            FName("ResetTutorial"), 0, !Mode->IsTutorialCompleted(), FgPalette::MorayEmerald, FallbackFont, 13);
-        DrawClickButton(Mx + ModalW - 24.f - 210.f, FootY, 210.f, 40.f,
+        DrawGlassChipBtn(Mx + 28.f, FootY, 224.f, 40.f,
+            FgPalette::Loc(bThai, TEXT("REPLAY TUTORIAL"), TEXT("เล่นบทสอนอีกครั้ง")),
+            FName("ResetTutorial"), 0, !Mode->IsTutorialCompleted(), FgPalette::MorayEmerald, 13);
+        DrawHeroCtaButton(Mx + ModalW - 28.f - 216.f, FootY, 216.f, 40.f,
             FgPalette::Loc(bThai, TEXT("DONE / CLOSE"), TEXT("เสร็จสิ้น / ปิด")), TEXT(""),
-            FName("CloseKeybinds"), 0, true, FgPalette::AquaAccent, FallbackFont, 15);
+            FName("CloseKeybinds"), 0,
+            FLinearColor(0.14f, 0.82f, 0.90f, 0.96f), FLinearColor(1.00f, 0.80f, 0.24f, 0.98f),
+            FallbackFont, 1.f, false, bReducedMotion);
     }
     else
     {
-        // Tab 2 (#150 Gamepad + #151 Accessibility): Colorblind Filter, UI Text Scale, Reduced Motion, Directional Subtitles, Haptics!
-        const float PadX = 32.f;
+        // Tab 2 (#150 Gamepad + #151 Accessibility): Borderless AAA v4 Frosted Rows!
+        const float PadX = 28.f;
         const float RowW = ModalW - PadX * 2.f;
-        float Ry = TabY + 54.f;
-        const float RowH = 56.f;
+        float Ry = TabY + TabH + 18.f;
+        const float RowH = 62.f;
         const float BtnW = 248.f;
 
         auto DrawAccessRow = [&](const FString& Label, const FString& Desc, const FString& ValText,
             FName Action, bool bActive, const FLinearColor& Accent)
         {
-            DrawChamferPanel(Mx + PadX, Ry, RowW, RowH, 7.f, FgPalette::DarkCard,
-                bActive ? Accent : FLinearColor(0.24f, 0.38f, 0.48f, 0.65f), 0.04f);
-            DrawVecText(Label, Mx + PadX + 16.f, Ry + 9.f, FgPalette::TextWhite, 14, FallbackFont, true);
-            DrawVecText(Desc, Mx + PadX + 16.f, Ry + 31.f, FgPalette::TextMuted, 11, FallbackFont, false);
-            DrawClickButton(Mx + PadX + RowW - BtnW - 10.f, Ry + 8.f, BtnW, 40.f, ValText, TEXT(""),
-                Action, 0, bActive, Accent, FallbackFont, 13);
-            Ry += RowH + 10.f;
+            DrawHGrad(Mx + PadX, Ry + 2.f, RowW, RowH - 4.f, Accent, bActive ? 0.14f : 0.04f, 0.01f);
+            DrawRect(FgPalette::WithAlpha(Accent, bActive ? 0.95f : 0.36f), Mx + PadX, Ry + 8.f, 3.5f, RowH - 16.f);
+            DrawRect(FLinearColor(0.74f, 0.90f, 1.f, 0.08f), Mx + PadX, Ry + RowH - 1.f, RowW, 1.f);
+
+            DrawVecText(Label, Mx + PadX + 16.f, Ry + 10.f, FgPalette::TextWhite, 14, FallbackFont, true);
+            DrawVecText(Desc, Mx + PadX + 16.f, Ry + 33.f, FgPalette::TextMuted, 11, FallbackFont, false);
+            DrawGlassChipBtn(Mx + PadX + RowW - BtnW - 6.f, Ry + 11.f, BtnW, 38.f, ValText, Action, 0, bActive, Accent, 12);
+            Ry += RowH + 4.f;
         };
 
         const EColorblindMode Cb = Mode->GetColorblindMode();
-        const TCHAR* CbName = Cb == EColorblindMode::Protanopia ? FgPalette::Loc(bThai, TEXT("PROTANOPIA (ตาบอดแดง)"), TEXT("PROTANOPIA (ตาบอดแดง)"))
-            : (Cb == EColorblindMode::Deuteranopia ? FgPalette::Loc(bThai, TEXT("DEUTERANOPIA (ตาบอดเขียว)"), TEXT("DEUTERANOPIA (ตาบอดเขียว)"))
-            : (Cb == EColorblindMode::Tritanopia ? FgPalette::Loc(bThai, TEXT("TRITANOPIA (ตาบอดน้ำเงิน)"), TEXT("TRITANOPIA (ตาบอดน้ำเงิน)"))
+        const TCHAR* CbName = Cb == EColorblindMode::Protanopia ? FgPalette::Loc(bThai, TEXT("PROTANOPIA (RED)"), TEXT("PROTANOPIA (ตาบอดแดง)"))
+            : (Cb == EColorblindMode::Deuteranopia ? FgPalette::Loc(bThai, TEXT("DEUTERANOPIA (GREEN)"), TEXT("DEUTERANOPIA (ตาบอดเขียว)"))
+            : (Cb == EColorblindMode::Tritanopia ? FgPalette::Loc(bThai, TEXT("TRITANOPIA (BLUE)"), TEXT("TRITANOPIA (ตาบอดน้ำเงิน)"))
                                                  : FgPalette::Loc(bThai, TEXT("OFF (STANDARD)"), TEXT("ปิด (สีปกติ)"))));
         DrawAccessRow(
             FgPalette::Loc(bThai, TEXT("COLORBLIND FILTER"), TEXT("โหมดปรับสีสำหรับผู้ตาบอดสี")),
@@ -3062,7 +3150,7 @@ void ANurseryHUD::DrawSettingsModal(ANurseryPreviewMode* Mode, UFont* FallbackFo
         DrawAccessRow(
             FgPalette::Loc(bThai, TEXT("GAMEPAD HAPTICS & RUMBLE"), TEXT("ระบบสั่นจอยเกม (HAPTICS)")),
             FgPalette::Loc(bThai, TEXT("Controller vibration on bites, kills, Frenzy & Apex Boss hits"),
-                TEXT("สั่นจอยตอนกัด ฆ่าเหยื่อ โหมดคลั่ง และปะทะบอส (ใช้ D-Pad/A/B/LB/RB คุมเมนูได้ทุกหน้า)")),
+                TEXT("สั่นจอยตอนกัด ฆ่าเหยื่อ โหมดคลั่ง และปะทะบอส")),
             Mode->IsGamepadHapticsEnabled() ? FgPalette::Loc(bThai, TEXT("ON (ACTIVE)"), TEXT("เปิดใช้งาน"))
                                             : FgPalette::Loc(bThai, TEXT("OFF"), TEXT("ปิด")),
             FName("ToggleHaptics"), Mode->IsGamepadHapticsEnabled(), FgPalette::AbyssBlue);
@@ -3071,10 +3159,12 @@ void ANurseryHUD::DrawSettingsModal(ANurseryPreviewMode* Mode, UFont* FallbackFo
         DrawVecText(FgPalette::Loc(bThai,
             TEXT("Gamepad UI: [D-Pad/Stick] Move · [A] Select · [B] Back · [LB/RB] Switch Tabs"),
             TEXT("คุมเมนูด้วยจอย: [D-Pad/แกนซ้าย] เลื่อน · [A] ตกลง · [B] ย้อนกลับ · [LB/RB] เปลี่ยนแท็บ")),
-            Mx + 26.f, FootY + 12.f, FgPalette::GoldAccent, 11, FallbackFont, true);
-        DrawClickButton(Mx + ModalW - 24.f - 210.f, FootY, 210.f, 40.f,
+            Mx + 28.f, FootY + 13.f, FgPalette::GoldAccent, 11, FallbackFont, true);
+        DrawHeroCtaButton(Mx + ModalW - 28.f - 216.f, FootY, 216.f, 40.f,
             FgPalette::Loc(bThai, TEXT("DONE / CLOSE"), TEXT("เสร็จสิ้น / ปิด")), TEXT(""),
-            FName("CloseKeybinds"), 0, true, FgPalette::AquaAccent, FallbackFont, 15);
+            FName("CloseKeybinds"), 0,
+            FLinearColor(0.14f, 0.82f, 0.90f, 0.96f), FLinearColor(1.00f, 0.80f, 0.24f, 0.98f),
+            FallbackFont, 1.f, false, bReducedMotion);
     }
 }
 
@@ -3236,78 +3326,328 @@ void ANurseryHUD::DrawBiteTeeth(const FVector2D& Centre, float Spread, const FLi
     }
 }
 
+void ANurseryHUD::DrawDiamondMarker(const FVector2D& Centre, float Radius, const FLinearColor& Fill, const FLinearColor& Border)
+{
+    if (!Canvas || Radius <= 1.f)
+        return;
+    const FVector2D Top(Centre.X, Centre.Y - Radius);
+    const FVector2D Right(Centre.X + Radius, Centre.Y);
+    const FVector2D Bottom(Centre.X, Centre.Y + Radius);
+    const FVector2D Left(Centre.X - Radius, Centre.Y);
+    if (Fill.A > 0.01f)
+    {
+        FCanvasTriangleItem T1(Top, Right, Bottom, GWhiteTexture);
+        T1.SetColor(Fill);
+        T1.BlendMode = SE_BLEND_Translucent;
+        Canvas->DrawItem(T1);
+        FCanvasTriangleItem T2(Top, Bottom, Left, GWhiteTexture);
+        T2.SetColor(Fill);
+        T2.BlendMode = SE_BLEND_Translucent;
+        Canvas->DrawItem(T2);
+    }
+    if (Border.A > 0.01f)
+    {
+        Canvas->K2_DrawLine(Top, Right, 1.5f, Border);
+        Canvas->K2_DrawLine(Right, Bottom, 1.5f, Border);
+        Canvas->K2_DrawLine(Bottom, Left, 1.5f, Border);
+        Canvas->K2_DrawLine(Left, Top, 1.5f, Border);
+    }
+}
+
+void ANurseryHUD::DrawPeripheralThreatArc(const ANurserySwimmer* Player, const ANurseryPreviewMode* Mode)
+{
+    if (!Canvas || !Player || !Mode)
+        return;
+
+    FVector ThreatLoc = FVector::ZeroVector;
+    float Urgency = 0.f;
+    bool bIsBoss = false;
+    if (!Mode->TryGetNearestThreatDirection(Player, ThreatLoc, Urgency, bIsBoss))
+        return;
+
+    APlayerController* PC = GetOwningPlayerController();
+    FVector CamLoc = Player->GetActorLocation();
+    FRotator CamRot = Player->GetActorRotation();
+    if (PC && PC->PlayerCameraManager)
+    {
+        CamLoc = PC->PlayerCameraManager->GetCameraLocation();
+        CamRot = PC->PlayerCameraManager->GetCameraRotation();
+    }
+    FVector ToThreat = ThreatLoc - CamLoc;
+    ToThreat.Z = 0.0;
+    if (ToThreat.IsNearlyZero())
+        return;
+    ToThreat.Normalize();
+
+    const FVector Fwd = FVector(CamRot.Vector().X, CamRot.Vector().Y, 0.0).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+    const FVector Right = FVector(-Fwd.Y, Fwd.X, 0.0);
+    const float FwdDot = static_cast<float>(FVector::DotProduct(Fwd, ToThreat));
+    const float RightDot = static_cast<float>(FVector::DotProduct(Right, ToThreat));
+    // Screen angle in degrees where 90 = top (ahead), 0 = right, 180 = left, 270 = bottom (behind).
+    const float ScreenDeg = FMath::RadiansToDegrees(FMath::Atan2(FwdDot, RightDot));
+
+    // Only display peripheral threat radar when predator is off-axis (side/behind) OR winding up close!
+    if (FwdDot > 0.80f && Urgency < 0.85f)
+        return;
+
+    const float OffCenterWeight = FMath::Clamp((1.f - FMath::Max(0.f, FwdDot)) * 2.2f + (Urgency > 0.85f ? 0.55f : 0.f), 0.35f, 1.f);
+    const float TimeSec = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+    const float Pulse = Mode->IsReducedMotionEnabled() ? 0.88f : (0.68f + 0.32f * FMath::Sin(TimeSec * (Urgency > 0.78f ? 11.f : 5.5f)));
+    const float Alpha = FMath::Clamp((0.42f + 0.52f * Urgency) * OffCenterWeight * Pulse, 0.f, 0.94f);
+    if (Alpha <= 0.05f)
+        return;
+
+    const FLinearColor ArcCol = (Urgency > 0.72f || bIsBoss)
+        ? FLinearColor(0.98f, 0.16f, 0.18f, Alpha)
+        : FLinearColor(1.00f, 0.58f, 0.14f, Alpha);
+    const FVector2D ScreenC(Canvas->SizeX * 0.5f, Canvas->SizeY * 0.5f);
+    const float RingR = 128.f;
+    const float HalfSpan = 16.f + 10.f * Urgency;
+    DrawArcSegment(ScreenC, RingR - 4.5f, RingR + 1.5f, ScreenDeg - HalfSpan, ScreenDeg + HalfSpan,
+        ArcCol, FLinearColor(ArcCol.R, ArcCol.G, ArcCol.B, Alpha * 0.65f));
+
+    // Outward-pointing predator direction chevron
+    const float Rad = FMath::DegreesToRadians(ScreenDeg);
+    const FVector2D Dir(FMath::Cos(Rad), -FMath::Sin(Rad));
+    const FVector2D Perp(-Dir.Y, Dir.X);
+    const FVector2D Tip = ScreenC + Dir * (RingR + 13.f);
+    const FVector2D BaseA = ScreenC + Dir * (RingR + 4.f) + Perp * 6.5f;
+    const FVector2D BaseB = ScreenC + Dir * (RingR + 4.f) - Perp * 6.5f;
+    FCanvasTriangleItem Chev(Tip, BaseA, BaseB, GWhiteTexture);
+    Chev.SetColor(ArcCol);
+    Chev.BlendMode = SE_BLEND_Translucent;
+    Canvas->DrawItem(Chev);
+}
+
 void ANurseryHUD::DrawBottomCenterCluster(const ANurserySwimmer* Player, const ANurseryPreviewMode* Mode, UFont* FallbackFont)
 {
-    const float Cx = Canvas->SizeX * 0.5f;
-    const float BaseY = Canvas->SizeY - 38.f;
+    // AAA v4 Sculpted Hydro-Glass Predator Console (Subnautica x Maneater x Horizon):
+    // Feathered bottom scrim (zero blocky outlines), Left HP wing with delayed damage ghost trail,
+    // Center radial stamina arc + Stage/ATK medallion, Right Gut/Growth wing + integrated Ability [E]
+    // medallion, and full-width bottom Growth EXP hairline track.
+    const float W = Canvas->SizeX;
+    const float H = Canvas->SizeY;
+    const float Cx = W * 0.5f;
+    const float BaseY = H - 46.f;
+    const float Dt = GetWorld() ? FMath::Clamp(GetWorld()->GetDeltaSeconds(), 0.001f, 0.05f) : 0.016f;
+    const float TimeSec = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+    const bool bThai = Mode && Mode->IsThai();
+    const bool bReducedMotion = Mode && Mode->IsReducedMotionEnabled();
     const int32 Stage = Player->GetStage();
     const EPlayerSpecies Species = Player->GetPlayerSpecies();
+    const FLinearColor Navy(0.002f, 0.010f, 0.022f, 1.f);
 
-    const FVector2D DomeCentre(Cx, BaseY + 4.f);
-    DrawArcSegment(DomeCentre, 0.f, 72.f, 0.f, 180.f, FgPalette::DarkBezel, FgPalette::RimLight);
+    // 1. Soft feathered bottom scrim so vitals remain 100% legible over sunlit white coral sand!
+    DrawVGrad(0.f, H - 134.f, W, 134.f, Navy, 0.f, 0.62f);
 
-    constexpr int32 ArcSegs = 8;
-    const float StaminaFrac = FMath::Clamp(Player->GetStamina() / 100.f, 0.f, 1.f);
-    const float ActiveArcSegs = StaminaFrac * ArcSegs;
-    for (int32 i = 0; i < ArcSegs; ++i)
-    {
-        const float SegStart = 170.f - i * (160.f / ArcSegs);
-        const float SegEnd = 170.f - (i + 1) * (160.f / ArcSegs) + 2.8f;
-        const bool bLit = (i + 0.35f) <= ActiveArcSegs;
-        DrawArcSegment(DomeCentre, 46.f, 66.f, SegEnd, SegStart,
-            bLit ? FgPalette::StaminaGold : FgPalette::StaminaEmpty,
-            FLinearColor(0.02f, 0.025f, 0.03f, 0.96f));
-    }
+    // Smoothly interpolate vitals & delayed HP damage ghost trail
+    const float HealthFrac = FMath::Clamp(Player->GetHealth() / FMath::Max(1.f, Player->GetMaxHealth()), 0.f, 1.f);
+    if (HealthFrac > HealthTrailFrac)
+        HealthTrailFrac = HealthFrac;
+    else
+        HealthTrailFrac = FMath::FInterpConstantTo(HealthTrailFrac, HealthFrac, Dt, 0.34f);
 
-    const float WingW = 172.f;
-    const float WingH = 16.f;
-    const float WingY = BaseY - 12.f;
-    const float HealthFrac = Player->GetHealth() / FMath::Max(1.f, Player->GetMaxHealth());
-    DrawSegmentedBar(Cx - 76.f - WingW, WingY, WingW, WingH, 10,
-        HealthFrac, FgPalette::HealthRed, FgPalette::HealthEmpty, true);
+    const float RawStam = FMath::Clamp(Player->GetStamina() / 100.f, 0.f, 1.f);
+    SmoothedStaminaFrac = FMath::FInterpTo(SmoothedStaminaFrac, RawStam, Dt, 12.f);
 
-    const float FoodFrac = Player->GetGut() / NurseryRules::StomachCapacity;
-    DrawSegmentedBar(Cx + 76.f, WingY, WingW, WingH, 10,
-        FoodFrac, FgPalette::FoodGreen, FgPalette::FoodEmpty, false);
+    const float RawGut = FMath::Clamp(Player->GetGut() / NurseryRules::StomachCapacity, 0.f, 1.f);
+    SmoothedGutFrac = FMath::FInterpTo(SmoothedGutFrac, RawGut, Dt, 10.f);
 
-    const FString StageStr = FString::FromInt(Stage);
-    const FVector2D StgSz = MeasureVecText(StageStr, 30, FallbackFont);
-    DrawVecText(StageStr, Cx - StgSz.X * 0.5f, BaseY - 46.f,
-        Stage >= 4 ? FgPalette::GoldAccent : FgPalette::TextWhite, 30, FallbackFont, true);
-
-    const FString DmgStr = FString::FromInt(Player->GetBiteDamage());
-    const FVector2D DmgSz = MeasureVecText(DmgStr, 15, FallbackFont);
-    DrawVecText(DmgStr, Cx - DmgSz.X * 0.5f, BaseY - 11.f, FLinearColor(1.f, 0.34f, 0.26f, 1.f), 15, FallbackFont, true);
-
-    UTexture2D* SkillIcon = Player->IsClownfish() ? DartIconTexture.Get()
-        : (Player->IsMoray() ? CoilStrikeIconTexture.Get() : LungeIconTexture.Get());
-    const FLinearColor SkillRim = Player->IsClownfish() ? FgPalette::AquaAccent
-        : (Player->IsMoray() ? FgPalette::MorayEmerald : FgPalette::GoldAccent);
-    const float CooldownFrac = Player->GetAbilityCooldownRemaining() / FMath::Max(0.1f, Player->GetAbilityCooldownDuration());
-    const bool bAbilityActive = Player->IsAbilityActive();
-    const FString AbilityKey = Mode ? Mode->GetKeybindLabel(ENurseryKeyAction::Ability) : TEXT("E");
-    DrawIconBox(Cx + 78.f, BaseY - 66.f, 46.f, SkillIcon, AbilityKey, SkillRim, CooldownFrac, bAbilityActive, FallbackFont);
-    if (Player->GetAbilityCooldownRemaining() > 0.05f && !bAbilityActive)
-    {
-        const FString CdStr = FString::Printf(TEXT("%.1f"), Player->GetAbilityCooldownRemaining());
-        const FVector2D CdSz = MeasureVecText(CdStr, 15, FallbackFont);
-        DrawVecText(CdStr, Cx + 78.f + (46.f - CdSz.X) * 0.5f, BaseY - 52.f, FgPalette::TextWhite, 15, FallbackFont, true);
-    }
-
-    const float ExpX = Cx - 76.f - WingW;
-    const float ExpW = (WingW + 76.f) * 2.f;
-    const float ExpY = BaseY + 13.f;
     const float PrevThreshold = NurseryRules::StageNutritionThreshold(Stage, Species);
     const float NextThreshold = NurseryRules::StageNutritionThreshold(Stage + 1, Species);
-    const float ExpFrac = NextThreshold > PrevThreshold
+    const float RawExp = NextThreshold > PrevThreshold
         ? FMath::Clamp((Player->GetDigested() - PrevThreshold) / (NextThreshold - PrevThreshold), 0.f, 1.f)
         : 1.f;
+    SmoothedExpFrac = FMath::FInterpTo(SmoothedExpFrac, RawExp, Dt, 8.f);
 
-    DrawVecText(TEXT("Exp"), ExpX - 36.f, ExpY - 5.f, FgPalette::TextWhite, 13, FallbackFont, true);
-    DrawRect(FgPalette::DarkBezel, ExpX - 2.f, ExpY - 1.f, ExpW + 4.f, 9.f);
-    if (ExpFrac > 0.005f)
+    // 2. LEFT WING — Vitality / HP Bar with White-Gold Delayed Damage Ghost Trail (right-to-left toward center)
+    const float WingW = 200.f;
+    const float WingH = 13.f;
+    const float WingY = BaseY - 8.f;
+    const float HpX = Cx - 66.f - WingW;
     {
-        DrawRect(Stage >= 4 ? FgPalette::GoldAccent : FgPalette::ExpSilver, ExpX, ExpY + 1.f, ExpW * ExpFrac, 5.f);
+        const bool bLowHp = HealthFrac < 0.35f;
+        const float LowPulse = (bLowHp && !bReducedMotion) ? (0.65f + 0.35f * FMath::Sin(TimeSec * 8.f)) : 1.f;
+        const FLinearColor HpCol = bLowHp
+            ? FLinearColor(1.0f, 0.16f + 0.14f * LowPulse, 0.18f, 1.f)
+            : FLinearColor(0.92f, 0.20f, 0.24f, 0.98f);
+
+        // Header labels above bar: [HP] on left, [100 / 100] right-aligned near center
+        DrawVecText(FgPalette::Loc(bThai, TEXT("VITALITY"), TEXT("พลังชีวิต")), HpX, WingY - 19.f,
+            FgPalette::WithAlpha(FgPalette::TextMuted, 0.92f), 10, FallbackFont, true);
+        const FString HpVal = FString::Printf(TEXT("%d / %d"), FMath::CeilToInt(Player->GetHealth()), FMath::RoundToInt(Player->GetMaxHealth()));
+        const FVector2D Hsz = MeasureVecText(HpVal, 12, FallbackFont);
+        DrawVecText(HpVal, HpX + WingW - Hsz.X, WingY - 21.f, bLowHp ? HpCol : FgPalette::TextWhite, 12, FallbackFont, true);
+
+        // Translucent hydro-glass trough
+        DrawRect(FLinearColor(0.008f, 0.016f, 0.026f, 0.84f), HpX, WingY, WingW, WingH);
+        Canvas->K2_DrawLine(FVector2D(HpX, WingY), FVector2D(HpX + WingW, WingY), 1.f, FLinearColor(0.60f, 0.78f, 0.92f, 0.28f));
+        Canvas->K2_DrawLine(FVector2D(HpX, WingY + WingH), FVector2D(HpX + WingW, WingY + WingH), 1.f, FLinearColor(0.60f, 0.78f, 0.92f, 0.22f));
+
+        // Delayed Damage Ghost Trail (fills right-to-left)
+        if (HealthTrailFrac > HealthFrac + 0.005f)
+        {
+            const float TrailW = (WingW - 2.f) * HealthTrailFrac;
+            DrawRect(FLinearColor(1.0f, 0.86f, 0.54f, 0.88f), HpX + WingW - 1.f - TrailW, WingY + 1.f, TrailW, WingH - 2.f);
+        }
+
+        // Active HP Bar (fills right-to-left toward center medallion)
+        const float FillW = (WingW - 2.f) * HealthFrac;
+        if (FillW > 1.f)
+        {
+            const float Fx = HpX + WingW - 1.f - FillW;
+            DrawRect(HpCol, Fx, WingY + 1.f, FillW, WingH - 2.f);
+            DrawRect(FLinearColor(1.f, 0.85f, 0.85f, 0.34f), Fx, WingY + 1.f, FillW, 3.5f);
+            // Leading spark cap
+            DrawRect(FLinearColor(1.f, 0.96f, 0.94f, 0.92f), Fx, WingY, 2.5f, WingH);
+        }
+        // Subtle 25/50/75% graduation ticks
+        for (int32 t = 1; t <= 3; ++t)
+            DrawRect(FLinearColor(0.006f, 0.014f, 0.024f, 0.55f), HpX + WingW * (t * 0.25f), WingY + 1.f, 1.f, WingH - 2.f);
+    }
+
+    // 3. RIGHT WING — Gut / Growth Energy Bar (left-to-right from center medallion)
+    const float GutX = Cx + 66.f;
+    {
+        DrawVecText(FgPalette::Loc(bThai, TEXT("STOMACH"), TEXT("อาหารในท้อง")), GutX, WingY - 19.f,
+            FgPalette::WithAlpha(FgPalette::TextMuted, 0.92f), 10, FallbackFont, true);
+        const FString GutVal = FString::Printf(TEXT("%d%%"), FMath::RoundToInt(SmoothedGutFrac * 100.f));
+        const FVector2D Gsz = MeasureVecText(GutVal, 12, FallbackFont);
+        DrawVecText(GutVal, GutX + WingW - Gsz.X, WingY - 21.f, FgPalette::MorayEmerald, 12, FallbackFont, true);
+
+        DrawRect(FLinearColor(0.008f, 0.016f, 0.026f, 0.84f), GutX, WingY, WingW, WingH);
+        Canvas->K2_DrawLine(FVector2D(GutX, WingY), FVector2D(GutX + WingW, WingY), 1.f, FLinearColor(0.60f, 0.78f, 0.92f, 0.28f));
+        Canvas->K2_DrawLine(FVector2D(GutX, WingY + WingH), FVector2D(GutX + WingW, WingY + WingH), 1.f, FLinearColor(0.60f, 0.78f, 0.92f, 0.22f));
+
+        const float FillW = (WingW - 2.f) * SmoothedGutFrac;
+        if (FillW > 1.f)
+        {
+            const FLinearColor GutCol(0.24f, 0.90f, 0.52f, 0.96f);
+            DrawRect(GutCol, GutX + 1.f, WingY + 1.f, FillW, WingH - 2.f);
+            DrawRect(FLinearColor(0.86f, 1.f, 0.94f, 0.34f), GutX + 1.f, WingY + 1.f, FillW, 3.5f);
+            DrawRect(FLinearColor(0.96f, 1.f, 0.98f, 0.92f), GutX + 1.f + FillW - 2.5f, WingY, 2.5f, WingH);
+        }
+        for (int32 t = 1; t <= 3; ++t)
+            DrawRect(FLinearColor(0.006f, 0.014f, 0.024f, 0.55f), GutX + WingW * (t * 0.25f), WingY + 1.f, 1.f, WingH - 2.f);
+    }
+
+    // 4. CENTER MEDALLION — Silky 32-Segment Circular Glass Core + Curved Radial Stamina Arc + Stage/ATK Readout!
+    {
+        const FVector2D MedC(Cx, BaseY - 2.f);
+        // True 32-segment smooth circular translucent ocean glass core (zero pentagon facets or seam line!)
+        const FLinearColor CoreFill(0.008f, 0.020f, 0.036f, 0.92f);
+        constexpr int32 CircleSegs = 32;
+        for (int32 c = 0; c < CircleSegs; ++c)
+        {
+            const float A0 = (c * UE_TWO_PI) / CircleSegs;
+            const float A1 = ((c + 1) * UE_TWO_PI) / CircleSegs;
+            FCanvasTriangleItem Slice(MedC,
+                MedC + FVector2D(FMath::Cos(A0) * 44.f, FMath::Sin(A0) * 44.f),
+                MedC + FVector2D(FMath::Cos(A1) * 44.f, FMath::Sin(A1) * 44.f), GWhiteTexture);
+            Slice.SetColor(CoreFill);
+            Slice.BlendMode = SE_BLEND_Translucent;
+            Canvas->DrawItem(Slice);
+        }
+        DrawRing(MedC, 44.f, 1.5f, Stage >= 4 ? FgPalette::GoldAccent : FLinearColor(0.45f, 0.72f, 0.88f, 0.55f));
+
+        // Sleek 16-segment radial stamina arc sweeping across top 210° (-15° to 195°)
+        constexpr int32 ArcSegs = 16;
+        const float SweepStart = 195.f;
+        const float SweepSpan = 210.f;
+        const float StepDeg = SweepSpan / ArcSegs;
+        const bool bLowStam = SmoothedStaminaFrac < 0.22f;
+        const FLinearColor StamActiveCol = bLowStam
+            ? FgPalette::AmberWarn
+            : FMath::Lerp(FgPalette::AquaAccent, FgPalette::GoldAccent, FMath::Clamp(SmoothedStaminaFrac, 0.f, 1.f));
+        for (int32 i = 0; i < ArcSegs; ++i)
+        {
+            const float A0 = SweepStart - i * StepDeg;
+            const float A1 = SweepStart - (i + 1) * StepDeg + 1.6f;
+            const float SegFrac = FMath::Clamp(SmoothedStaminaFrac * ArcSegs - i, 0.f, 1.f);
+            DrawArcSegment(MedC, 47.f, 56.f, A1, A0,
+                SegFrac > 0.25f ? StamActiveCol : FLinearColor(0.04f, 0.08f, 0.12f, 0.78f),
+                FLinearColor(0.01f, 0.02f, 0.03f, 0.70f));
+        }
+
+        // Clear semantic labels inside medallion: [STG] -> [1..4] -> [ATK 19]
+        const FString StgEyebrow = FgPalette::Loc(bThai, TEXT("STG"), TEXT("ขั้น"));
+        const FVector2D Esz = MeasureVecText(StgEyebrow, 9, FallbackFont);
+        DrawVecText(StgEyebrow, Cx - Esz.X * 0.5f, MedC.Y - 34.f, FgPalette::TextMuted, 9, FallbackFont, true);
+
+        const FString StageStr = FString::FromInt(Stage);
+        const FVector2D StgSz = MeasureVecText(StageStr, 26, FallbackFont);
+        DrawVecText(StageStr, Cx - StgSz.X * 0.5f, MedC.Y - 22.f,
+            Stage >= 4 ? FgPalette::GoldAccent : FgPalette::TextWhite, 26, FallbackFont, true);
+
+        const FString AtkStr = FString::Printf(TEXT("ATK %d"), Player->GetBiteDamage());
+        const FVector2D Asz = MeasureVecText(AtkStr, 10, FallbackFont);
+        DrawVecText(AtkStr, Cx - Asz.X * 0.5f, MedC.Y + 13.f, FLinearColor(1.f, 0.68f, 0.34f, 1.f), 10, FallbackFont, true);
+    }
+
+    // 5. INTEGRATED SIGNATURE ABILITY MEDALLION (Symmetrically anchored at right end of console!)
+    {
+        UTexture2D* SkillIcon = Player->IsClownfish() ? DartIconTexture.Get()
+            : (Player->IsMoray() ? CoilStrikeIconTexture.Get() : LungeIconTexture.Get());
+        const FLinearColor SkillRim = Player->IsClownfish() ? FgPalette::AquaAccent
+            : (Player->IsMoray() ? FgPalette::MorayEmerald : FgPalette::GoldAccent);
+        const float CooldownFrac = Player->GetAbilityCooldownRemaining() / FMath::Max(0.1f, Player->GetAbilityCooldownDuration());
+        const bool bAbilityActive = Player->IsAbilityActive();
+        const bool bReady = CooldownFrac <= 0.01f;
+        const FString AbilityKey = Mode ? Mode->GetKeybindLabel(ENurseryKeyAction::Ability) : TEXT("E");
+
+        const float IconSize = 48.f;
+        const float Ix = GutX + WingW + 16.f;
+        const float Iy = BaseY - 34.f;
+        if (bReady || bAbilityActive)
+        {
+            DrawChamferPanel(Ix - 3.f, Iy - 3.f, IconSize + 6.f, IconSize + 6.f, 8.f,
+                FgPalette::WithAlpha(SkillRim, bAbilityActive ? 0.24f : 0.10f), FLinearColor::Transparent, 0.f);
+        }
+        DrawIconBox(Ix, Iy, IconSize, SkillIcon, TEXT(""), bReady ? SkillRim : FLinearColor(0.32f, 0.44f, 0.54f, 0.7f),
+            CooldownFrac, bAbilityActive, FallbackFont);
+
+        if (Player->GetAbilityCooldownRemaining() > 0.05f && !bAbilityActive)
+        {
+            const FString CdStr = FString::Printf(TEXT("%.1f"), Player->GetAbilityCooldownRemaining());
+            const FVector2D CdSz = MeasureVecText(CdStr, 15, FallbackFont);
+            DrawVecText(CdStr, Ix + (IconSize - CdSz.X) * 0.5f, Iy + (IconSize - CdSz.Y) * 0.5f - 1.f, FgPalette::TextWhite, 15, FallbackFont, true);
+        }
+
+        // Integrated keycap badge cleanly anchored to bottom-right corner of the ability medallion
+        const FVector2D Ksz = MeasureVecText(AbilityKey, 10, FallbackFont);
+        const float CapW = FMath::Max(20.f, Ksz.X + 10.f);
+        const float CapH = 17.f;
+        const float CapX = Ix + IconSize - CapW + 4.f;
+        const float CapY = Iy + IconSize - CapH + 4.f;
+        DrawChamferPanel(CapX, CapY, CapW, CapH, 3.f,
+            FLinearColor(0.010f, 0.024f, 0.040f, 0.96f), bReady ? SkillRim : FgPalette::RimLight, 0.05f);
+        DrawVecText(AbilityKey, CapX + (CapW - Ksz.X) * 0.5f, CapY + (CapH - Ksz.Y) * 0.5f - 1.f,
+            bReady ? FgPalette::TextWhite : FgPalette::TextMuted, 10, FallbackFont, true);
+    }
+
+    // 6. BOTTOM FULL-WIDTH HAIRLINE GROWTH EXP TRACK (cleanly integrated — zero hanging labels!)
+    {
+        const float ExpX = HpX;
+        const float ExpW = (GutX + WingW) - HpX;
+        const float ExpY = BaseY + 26.f;
+        const float ExpH = 4.5f;
+
+        DrawRect(FLinearColor(0.010f, 0.020f, 0.032f, 0.85f), ExpX, ExpY, ExpW, ExpH);
+        const FLinearColor ExpCol = Stage >= 4 ? FgPalette::GoldAccent : FgPalette::ExpSilver;
+        if (SmoothedExpFrac > 0.005f)
+        {
+            const float Ew = ExpW * SmoothedExpFrac;
+            DrawRect(ExpCol, ExpX, ExpY, Ew, ExpH);
+            DrawRect(FLinearColor(1.f, 1.f, 1.f, 0.88f), ExpX + Ew - 2.f, ExpY - 0.5f, 2.f, ExpH + 1.f);
+        }
+        DrawVecText(FgPalette::Loc(bThai, TEXT("GROWTH EXP"), TEXT("ค่าประสบการณ์เติบโต")),
+            ExpX, ExpY - 14.f, FgPalette::WithAlpha(FgPalette::TextMuted, 0.88f), 9, FallbackFont, true);
+        const FString ExpPct = Stage >= 4
+            ? FgPalette::Loc(bThai, TEXT("APEX MAX"), TEXT("ขั้นสูงสุด"))
+            : FString::Printf(TEXT("%d%%"), FMath::RoundToInt(SmoothedExpFrac * 100.f));
+        const FVector2D Epsz = MeasureVecText(ExpPct, 9, FallbackFont);
+        DrawVecText(ExpPct, ExpX + ExpW - Epsz.X, ExpY - 14.f,
+            Stage >= 4 ? FgPalette::GoldAccent : FgPalette::WithAlpha(FgPalette::TextWhite, 0.90f), 9, FallbackFont, true);
     }
 }
 
@@ -3322,60 +3662,91 @@ void ANurseryHUD::DrawPauseModal(ANurseryPreviewMode* Mode, UFont* FallbackFont)
         return;
     }
 
+    Buttons.Reset();
+    Sliders.Reset();
+    bHubStyledFocus = true;
+
     const float W = Canvas->SizeX;
     const float H = Canvas->SizeY;
     const bool bThai = Mode->IsThai();
+    const bool bReducedMotion = Mode->IsReducedMotionEnabled();
+    const FLinearColor Navy(0.002f, 0.010f, 0.022f, 1.f);
 
-    DrawRect(FLinearColor(0.004f, 0.012f, 0.024f, 0.74f), 0.f, 0.f, W, H);
+    DrawRect(FLinearColor(0.002f, 0.009f, 0.020f, 0.78f), 0.f, 0.f, W, H);
+    DrawVGrad(0.f, 0.f, W, 120.f, Navy, 0.55f, 0.f);
+    DrawVGrad(0.f, H - 120.f, W, 120.f, Navy, 0.f, 0.55f);
 
-    const float ModalW = 442.f;
-    const float ModalH = 442.f;
+    const float ModalW = 456.f;
+    const float ModalH = 446.f;
     const float Mx = (W - ModalW) * 0.5f;
     const float My = (H - ModalH) * 0.5f;
-    DrawChamferPanel(Mx, My, ModalW, ModalH, 12.f, FgPalette::DarkBezel, FgPalette::AquaAccent, 0.05f);
-    DrawRect(FLinearColor(0.24f, 0.94f, 0.98f, 0.10f), Mx + 12.f, My + 2.f, ModalW - 24.f, 68.f);
+
+    DrawGlassCard(Mx, My, ModalW, ModalH, 12.f, FgPalette::AquaAccent, 1.f, false);
+    DrawVGrad(Mx + 2.f, My + 3.f, ModalW - 4.f, 82.f, FgPalette::AquaAccent, 0.12f, 0.f);
+
+    // Editorial Pause Header
+    const FString Eyebrow = FgPalette::Loc(bThai, TEXT("DIVE SUSPENDED"), TEXT("หยุดการดำน้ำชั่วคราว"));
+    const FVector2D Ebsz = MeasureVecText(Eyebrow, 10, FallbackFont);
+    DrawVecText(Eyebrow, (W - Ebsz.X) * 0.5f, My + 14.f, FgPalette::AquaAccent, 10, FallbackFont, true);
 
     const FString Title = FgPalette::Loc(bThai, TEXT("PAUSED"), TEXT("พักเกมชั่วคราว"));
-    const FVector2D Tsz = MeasureVecText(Title, 28, FallbackFont);
-    DrawVecText(Title, (W - Tsz.X) * 0.5f, My + 14.f, FgPalette::TextWhite, 28, FallbackFont, true);
+    const FVector2D Tsz = MeasureVecText(Title, 26, FallbackFont);
+    DrawVecText(Title, (W - Tsz.X) * 0.5f, My + 27.f, FgPalette::TextWhite, 26, FallbackFont, true);
 
     const FString LockNote = FgPalette::Loc(bThai,
-        TEXT("Return to Main Hub to switch Fish, Map, or Mode"),
+        TEXT("Return to Sanctuary to switch Fish, Map, or Mode"),
         TEXT("กลับหน้าหลักก่อนเท่านั้นจึงจะเปลี่ยนปลา แผนที่ หรือโหมดได้"));
-    const FVector2D Nsz = MeasureVecText(LockNote, 12, FallbackFont);
-    DrawVecText(LockNote, (W - Nsz.X) * 0.5f, My + 48.f, FgPalette::GoldAccent, 12, FallbackFont, false);
+    const FVector2D Nsz = MeasureVecText(LockNote, 11, FallbackFont);
+    DrawVecText(LockNote, (W - Nsz.X) * 0.5f, My + 61.f, FgPalette::GoldAccent, 11, FallbackFont, false);
 
     const float BtnX = Mx + 32.f;
     const float BtnW = ModalW - 64.f;
-    float By = My + 86.f;
+    float By = My + 92.f;
 
-    DrawClickButton(BtnX, By, BtnW, 50.f,
-        FgPalette::Loc(bThai, TEXT("RESUME DIVE"), TEXT("เล่นต่อ")),
-        FString::Printf(TEXT("[%s]"), *Mode->GetKeybindLabel(ENurseryKeyAction::Pause)),
-        FName("ResumeDive"), 0, true, FgPalette::AquaAccent, FallbackFont, 16);
-    By += 62.f;
+    // 1. Sole Luminous Hero CTA: RESUME DIVE
+    DrawHeroCtaButton(BtnX, By, BtnW, 56.f,
+        FgPalette::Loc(bThai, TEXT("RESUME DIVE"), TEXT("เล่นต่อทันที")),
+        FString::Printf(TEXT("%s [%s]"), FgPalette::Loc(bThai, TEXT("Press"), TEXT("กดปุ่ม")), *Mode->GetKeybindLabel(ENurseryKeyAction::Pause)),
+        FName("ResumeDive"), 0,
+        FLinearColor(0.14f, 0.82f, 0.90f, 0.96f), FLinearColor(1.00f, 0.80f, 0.24f, 0.98f),
+        FallbackFont, 1.f, true, bReducedMotion);
+    By += 74.f;
 
-    DrawClickButton(BtnX, By, BtnW, 48.f,
-        FgPalette::Loc(bThai, TEXT("RESTART CURRENT DIVE"), TEXT("เริ่มดำน้ำรอบนี้ใหม่")),
-        FgPalette::Loc(bThai, TEXT("Fresh start with current Fish, Map & Mode"), TEXT("เริ่มใหม่ทันทีด้วยปลา แผนที่ และโหมดเดิม")),
-        FName("RestartDive"), 0, false, FgPalette::AbyssBlue, FallbackFont, 15);
-    By += 60.f;
+    // 2. Borderless Hub-v4 Style Pause Action List
+    struct FPauseItem { FString Label; FString Sub; FName Action; FLinearColor Accent; };
+    TArray<FPauseItem> Items;
+    Items.Add({ FgPalette::Loc(bThai, TEXT("RESTART CURRENT DIVE"), TEXT("เริ่มดำน้ำรอบนี้ใหม่")),
+        FgPalette::Loc(bThai, TEXT("Fresh dive with current Fish, Map & Mode"), TEXT("เริ่มใหม่ทันทีด้วยปลา แผนที่ และโหมดเดิม")),
+        FName("RestartDive"), FgPalette::AbyssBlue });
+    Items.Add({ FgPalette::Loc(bThai, TEXT("SETTINGS & ACCESSIBILITY"), TEXT("ตั้งค่าปุ่ม เสียง & การเข้าถึง")),
+        FgPalette::Loc(bThai, TEXT("15 Keybinds · Audio · Display · Colorblind"), TEXT("15 ปุ่ม · เสียง · หน้าจอ · โหมดตาบอดสี")),
+        FName("OpenKeybinds"), FgPalette::GoldAccent });
+    Items.Add({ FgPalette::Loc(bThai, TEXT("RETURN TO SANCTUARY"), TEXT("กลับหน้าเมนูหลัก")),
+        FgPalette::Loc(bThai, TEXT("Bank Dive Report Pearls & Switch Fish/Map"), TEXT("รับไข่มุกสรุปผล & ออกไปเปลี่ยนปลา/แผนที่")),
+        FName("ReturnHub"), FgPalette::MorayEmerald });
+    Items.Add({ FgPalette::Loc(bThai, TEXT("QUIT TO DESKTOP"), TEXT("ออกจากเกม")),
+        FgPalette::Loc(bThai, TEXT("Progress & Pearls are auto-saved"), TEXT("ความคืบหน้าและไข่มุกถูกบันทึกอัตโนมัติ")),
+        FName("QuitGame"), FgPalette::HealthRed });
 
-    DrawClickButton(BtnX, By, BtnW, 50.f,
-        FgPalette::Loc(bThai, TEXT("SETTINGS & KEYBINDS"), TEXT("ตั้งค่าปุ่ม เสียง & เมาส์")),
-        FgPalette::Loc(bThai, TEXT("15 Keybinds · Audio · Sensitivity · Display"), TEXT("ปรับ 15 ปุ่ม · เสียง · ความไวเมาส์ · หน้าจอ")),
-        FName("OpenKeybinds"), 0, false, FgPalette::GoldAccent, FallbackFont, 15);
-    By += 62.f;
+    const float RowH = 62.f;
+    for (int32 i = 0; i < Items.Num(); ++i)
+    {
+        const FPauseItem& It = Items[i];
+        bool bHover = false;
+        const float L = RegisterUiItem(BtnX, By, BtnW, RowH - 2.f, It.Action, 0, bHover);
 
-    DrawClickButton(BtnX, By, BtnW, 54.f,
-        FgPalette::Loc(bThai, TEXT("RETURN TO MAIN HUB"), TEXT("กลับหน้าเมนูหลัก")),
-        FgPalette::Loc(bThai, TEXT("Collect Dive Report Pearls & Switch Fish/Map"), TEXT("รับไข่มุกสรุปผล & ออกไปเปลี่ยนปลา/แผนที่")),
-        FName("ReturnHub"), 0, false, FgPalette::MorayEmerald, FallbackFont, 15);
-    By += 66.f;
-
-    DrawClickButton(BtnX, By, BtnW, 44.f,
-        FgPalette::Loc(bThai, TEXT("QUIT TO DESKTOP"), TEXT("ออกจากเกม")), TEXT(""),
-        FName("QuitGame"), 0, false, FgPalette::HealthRed, FallbackFont, 15);
+        DrawRect(FLinearColor(0.74f, 0.90f, 1.f, 0.08f), BtnX, By + RowH - 2.f, BtnW, 1.f);
+        if (L > 0.01f)
+        {
+            DrawHGrad(BtnX, By + 2.f, BtnW, RowH - 5.f, It.Accent, 0.26f * L, 0.f);
+            DrawRect(FgPalette::WithAlpha(It.Accent, L), BtnX, By + 7.f, 3.5f, RowH - 14.f);
+        }
+        const float Shift = 14.f + 6.f * L;
+        const FLinearColor LblCol = FMath::Lerp(FLinearColor(0.88f, 0.94f, 0.98f, 0.94f), It.Accent, L * 0.85f);
+        DrawVecText(It.Label, BtnX + Shift, By + 10.f, LblCol, 15, FallbackFont, true);
+        DrawVecText(It.Sub, BtnX + Shift, By + 32.f, FMath::Lerp(FgPalette::TextMuted, FgPalette::TextWhite, L * 0.65f), 11, FallbackFont, false);
+        By += RowH;
+    }
 }
 
 void ANurseryHUD::DrawHUD()
@@ -3460,25 +3831,23 @@ void ANurseryHUD::DrawHUD()
         if (Mode->IsKeybindsModalOpen())
             DrawSettingsModal(Mode, FallbackFont);
 
-        // #152 AAA Achievement Unlocked Toast (visible even in Hub/Evolution Lab!)
+        // #152 AAA v4 Glass Achievement Unlocked Toast (visible even in Hub/Evolution Lab!)
         if (Mode->GetAchievementToastTime() > 0.f)
         {
             const float Alpha = FMath::Clamp(Mode->GetAchievementToastTime() / 0.7f, 0.f, 1.f);
-            const float Tw = 356.f, Th = 62.f;
+            const float Tw = 352.f, Th = 64.f;
             const float Tx = Canvas->SizeX - Tw - 22.f;
             const float Ty = Canvas->SizeY - Th - 22.f;
-            DrawChamferPanel(Tx, Ty, Tw, Th, 9.f,
-                FLinearColor(0.05f, 0.09f, 0.14f, 0.95f * Alpha),
-                FgPalette::WithAlpha(FgPalette::GoldAccent, Alpha), 0.10f * Alpha);
-            DrawArcSegment(FVector2D(Tx + 28.f, Ty + 31.f), 0.f, 14.f, 0.f, 360.f,
+            DrawGlassCard(Tx, Ty, Tw, Th, 9.f, FgPalette::GoldAccent, Alpha, true);
+            DrawDiamondMarker(FVector2D(Tx + 28.f, Ty + 32.f), 13.f,
                 FgPalette::WithAlpha(FgPalette::GoldAccent, Alpha),
-                FgPalette::WithAlpha(FLinearColor(0.95f, 0.45f, 0.08f, 1.f), Alpha));
+                FgPalette::WithAlpha(FgPalette::TextWhite, 0.85f * Alpha));
             DrawVecText(FgPalette::Loc(bThai, TEXT("TROPHY UNLOCKED  ·  +20 PEARLS"), TEXT("ปลดล็อกถ้วยรางวัล  ·  +20 ไข่มุก")),
-                Tx + 52.f, Ty + 8.f, FgPalette::WithAlpha(FgPalette::GoldAccent, Alpha), 10, FallbackFont, true);
-            DrawVecText(Mode->GetAchievementToastTitle(), Tx + 52.f, Ty + 24.f,
+                Tx + 50.f, Ty + 9.f, FgPalette::WithAlpha(FgPalette::GoldAccent, Alpha), 10, FallbackFont, true);
+            DrawVecText(Mode->GetAchievementToastTitle(), Tx + 50.f, Ty + 24.f,
                 FgPalette::WithAlpha(FgPalette::TextWhite, Alpha), 14, FallbackFont, true);
-            DrawVecText(Mode->GetAchievementToastDesc(), Tx + 52.f, Ty + 43.f,
-                FgPalette::WithAlpha(FgPalette::AquaAccent, Alpha), 10, FallbackFont, false);
+            DrawVecText(Mode->GetAchievementToastDesc(), Tx + 50.f, Ty + 43.f,
+                FgPalette::WithAlpha(FgPalette::TextMuted, Alpha), 10, FallbackFont, false);
         }
 
         // Smooth Cold-Boot Deep Ocean Fade-In Curtain (first 0.75s)
@@ -3515,34 +3884,41 @@ void ANurseryHUD::DrawHUD()
         return;
     }
 
-    // 2. Crimson Bite / Low-Vitality Edge Vignette + Underwater Heartbeat Audio.
+    // 2. AAA v4 Feathered 4-Edge Danger / Low-Vitality Vignette (zero harsh rectangle picture frames!) + Heartbeat Audio
+    const float W = Canvas->SizeX;
+    const float H = Canvas->SizeY;
+    const FLinearColor Navy(0.002f, 0.010f, 0.022f, 1.f);
+    const bool bReducedMotion = Mode->IsReducedMotionEnabled();
     const float HealthFrac = Player->GetHealth() / FMath::Max(1.f, Player->GetMaxHealth());
     const bool bLowHealth = HealthFrac < 0.35f && !Mode->IsRoundWon();
     const bool bPredatorAlert = !Mode->IsRoundWon()
         && (Mode->IsPlayerThreatened() || Mode->IsRivalContesting() || (Player->IsClownfish() && Mode->IsNestUnderThreat()));
     const float HurtAlpha = Player->GetOuchTime() > 0.f
-        ? FMath::Clamp(Player->GetOuchTime() / 0.48f, 0.f, 1.f) * 0.42f
+        ? FMath::Clamp(Player->GetOuchTime() / 0.48f, 0.f, 1.f) * (bReducedMotion ? 0.22f : 0.48f)
         : 0.f;
     const float TimeSec = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
-    const float PulseWave = 0.5f + 0.5f * FMath::Sin(TimeSec * (bLowHealth ? 5.2f : 3.4f));
-    const float DangerAlpha = bLowHealth ? (0.10f + 0.14f * PulseWave)
-        : (bPredatorAlert ? (0.05f + 0.08f * PulseWave) : 0.f);
+    const float PulseWave = bReducedMotion ? 0.55f : (0.5f + 0.5f * FMath::Sin(TimeSec * (bLowHealth ? 5.2f : 3.4f)));
+    const float DangerAlpha = bLowHealth ? (0.14f + 0.16f * PulseWave)
+        : (bPredatorAlert ? (0.06f + 0.10f * PulseWave) : 0.f);
     const float EdgeAlpha = FMath::Max(HurtAlpha, DangerAlpha);
     if (EdgeAlpha > 0.01f)
     {
-        const FLinearColor EdgeColor = (bLowHealth || HurtAlpha > 0.01f)
-            ? FLinearColor(0.88f, 0.10f, 0.12f, EdgeAlpha)
-            : FLinearColor(0.96f, 0.48f, 0.12f, EdgeAlpha);
-        const float Edge = bLowHealth || HurtAlpha > 0.01f ? 26.f : 18.f;
-        DrawRect(EdgeColor, 0.f, 0.f, Canvas->SizeX, Edge);
-        DrawRect(EdgeColor, 0.f, Canvas->SizeY - Edge, Canvas->SizeX, Edge);
-        DrawRect(EdgeColor, 0.f, Edge, Edge, Canvas->SizeY - Edge * 2.f);
-        DrawRect(EdgeColor, Canvas->SizeX - Edge, Edge, Edge, Canvas->SizeY - Edge * 2.f);
+        const FLinearColor EdgeCol = (bLowHealth || HurtAlpha > 0.01f)
+            ? FLinearColor(0.86f, 0.08f, 0.12f, 1.f)
+            : FLinearColor(0.96f, 0.46f, 0.10f, 1.f);
+        const float Band = (bLowHealth || HurtAlpha > 0.01f) ? 74.f : 48.f;
+        DrawVGrad(0.f, 0.f, W, Band, EdgeCol, EdgeAlpha, 0.f);
+        DrawVGrad(0.f, H - Band, W, Band, EdgeCol, 0.f, EdgeAlpha);
+        DrawHGrad(0.f, 0.f, Band, H, EdgeCol, EdgeAlpha * 0.85f, 0.f);
+        DrawHGrad(W - Band, 0.f, Band, H, EdgeCol, 0.f, EdgeAlpha * 0.85f);
     }
     if (bLowHealth && Session == ENurserySessionState::Playing)
     {
         NurseryAudio::PlayDangerPulse(GetWorld());
     }
+
+    // Subtle top atmospheric feather so telemetry & boss nameplate read cleanly over bright surface water!
+    DrawVGrad(0.f, 0.f, W, 92.f, Navy, 0.52f, 0.f);
 
     const int32 Stage = Player->GetStage();
     const EPlayerSpecies PlayerSpecies = Player->GetPlayerSpecies();
@@ -3553,130 +3929,214 @@ void ANurseryHUD::DrawHUD()
     const FString PauseKey = Mode->GetKeybindLabel(ENurseryKeyAction::Pause);
     const FString HelpKey = Mode->GetKeybindLabel(ENurseryKeyAction::Help);
 
-    // 3. Minimalist Top-Left Stat / Objective Whisper
+    // 3A. TOP-CENTER OCEAN TELEMETRY STRIP (Subnautica x Horizon style — dedicated center lane, ZERO collision!)
     {
         const ENurserySpecies SpecKind = Player->IsClownfish() ? ENurserySpecies::Clownfish
             : (Player->IsMoray() ? ENurserySpecies::Moray : ENurserySpecies::CoralHind);
         const float BaseCm = Player->IsMoray() ? 150.f : NurseryRules::GetProfile(SpecKind).BodyLengthCm;
         const float SizeCm = BaseCm * (Player->GetCurrentScale() / NurseryRules::StageScale(1, PlayerSpecies));
-        const FString MapTag = ANurseryPreviewMode::GetMapDisplayName(Mode->GetActiveMap(), bThai);
-        DrawVecText(FString::Printf(TEXT("%s: %.0f cm   ·   %s: %.1fm   ·   %s   ·   %s   ·   [%s] %s"),
-            FgPalette::Loc(bThai, TEXT("Size"), TEXT("ขนาด")), SizeCm,
-            FgPalette::Loc(bThai, TEXT("Depth"), TEXT("ลึก")), DepthM, *MapTag,
-            *Mode->GetTimeOfDayLabel(bThai),
-            *PauseKey, FgPalette::Loc(bThai, TEXT("Menu"), TEXT("เมนู"))),
-            20.f, 14.f, Mode->IsNightDiveActive() ? FgPalette::AquaAccent : FgPalette::TextWhite, 14, FallbackFont, true);
-        DrawVecText(Mode->GetObjectiveText(Player),
-            20.f, 38.f, FgPalette::GoldAccent, 14, FallbackFont, true);
+        const FString MapTag = ANurseryPreviewMode::GetMapDisplayName(Mode->GetActiveMap(), bThai).ToUpper();
+        const FString DepthSeg = FString::Printf(TEXT("%s %.1fm"), FgPalette::Loc(bThai, TEXT("DEPTH"), TEXT("ลึก")), DepthM);
+        const FString TodSeg = Mode->GetTimeOfDayLabel(bThai);
+        const FString SizeSeg = FString::Printf(TEXT("%.0f cm"), SizeCm);
+        const FString FullStrip = FString::Printf(TEXT("%s   ·   %s   ·   %s   ·   %s"), *DepthSeg, *MapTag, *TodSeg, *SizeSeg);
+        const FVector2D Fsz = MeasureVecText(FullStrip, 12, FallbackFont);
+        const float StripW = FMath::Max(360.f, Fsz.X + 64.f);
+        const float Sx = (W - StripW) * 0.5f;
+        const float Sy = 12.f;
 
+        // Soft feathered horizontal telemetry ribbon (no chunky border box!)
+        DrawHGrad(Sx, Sy, StripW * 0.5f, 24.f, Navy, 0.f, 0.70f);
+        DrawHGrad(Sx + StripW * 0.5f, Sy, StripW * 0.5f, 24.f, Navy, 0.70f, 0.f);
+        DrawHGrad(Sx + 24.f, Sy + 23.f, (StripW - 48.f) * 0.5f, 1.f, FgPalette::AquaAccent, 0.f, 0.55f);
+        DrawHGrad(Sx + StripW * 0.5f, Sy + 23.f, (StripW - 48.f) * 0.5f, 1.f, FgPalette::AquaAccent, 0.55f, 0.f);
+
+        // Draw colored semantic segments cleanly centered
+        const FString Sep = TEXT("   ·   ");
+        const FVector2D SepSz = MeasureVecText(Sep, 12, FallbackFont);
+        const FVector2D Dsz = MeasureVecText(DepthSeg, 12, FallbackFont);
+        const FVector2D Msz = MeasureVecText(MapTag, 12, FallbackFont);
+        const FVector2D Tsz = MeasureVecText(TodSeg, 12, FallbackFont);
+        const FVector2D Ssz = MeasureVecText(SizeSeg, 12, FallbackFont);
+        float Tx = (W - (Dsz.X + Msz.X + Tsz.X + Ssz.X + SepSz.X * 3.f)) * 0.5f;
+        const float Ty = Sy + 4.f;
+        DrawVecText(DepthSeg, Tx, Ty, FgPalette::AquaAccent, 12, FallbackFont, true); Tx += Dsz.X;
+        DrawVecText(Sep, Tx, Ty, FgPalette::TextMuted, 12, FallbackFont, false); Tx += SepSz.X;
+        DrawVecText(MapTag, Tx, Ty, FgPalette::TextWhite, 12, FallbackFont, true); Tx += Msz.X;
+        DrawVecText(Sep, Tx, Ty, FgPalette::TextMuted, 12, FallbackFont, false); Tx += SepSz.X;
+        DrawVecText(TodSeg, Tx, Ty, Mode->IsNightDiveActive() ? FgPalette::MorayEmerald : FgPalette::GoldAccent, 12, FallbackFont, true); Tx += Tsz.X;
+        DrawVecText(Sep, Tx, Ty, FgPalette::TextMuted, 12, FallbackFont, false); Tx += SepSz.X;
+        DrawVecText(SizeSeg, Tx, Ty, FgPalette::TextMuted, 12, FallbackFont, true);
+    }
+
+    // 3B. TOP-LEFT COMPACT OBJECTIVE & CONTEXTUAL STATUS RAIL (Strict MaxWidth 316px — NEVER hits Boss Bar!)
+    {
+        const float RailX = 22.f;
+        const float RailMaxW = 316.f;
+        float Ry = 14.f;
+
+        // Primary Objective Strip (borderless left-accent wash!)
+        const FString ObjText = Mode->GetObjectiveText(Player);
+        int32 ObjPx = 13;
+        while (ObjPx > 10 && MeasureVecText(ObjText, ObjPx, FallbackFont).X > (RailMaxW - 18.f))
+            --ObjPx;
+        DrawHGrad(RailX, Ry, RailMaxW, 38.f, FgPalette::GoldAccent, 0.16f, 0.f);
+        DrawRect(FgPalette::GoldAccent, RailX, Ry + 3.f, 3.f, 32.f);
+        DrawVecText(FgPalette::Loc(bThai, TEXT("OBJECTIVE"), TEXT("เป้าหมาย")),
+            RailX + 12.f, Ry + 2.f, FgPalette::GoldAccent, 9, FallbackFont, true);
+        DrawVecText(ObjText, RailX + 12.f, Ry + 15.f, FgPalette::TextWhite, ObjPx, FallbackFont, true);
+        Ry += 44.f;
+
+        // Contextual Environmental / Buff / Threat Pill (appears ONLY when active!)
+        FString CtxLabel;
+        FLinearColor CtxCol = FgPalette::AquaAccent;
         if (Player->IsInCreviceAmbush() && !Mode->IsRoundWon())
         {
-            DrawVecText(FgPalette::Loc(bThai, TEXT("CREVICE AMBUSH  ·  +35% DMG · 2x STAMINA"),
-                TEXT("ซุ่มซอกหิน  ·  พลังกัด +35% · ฟื้นสตามินา 2×")),
-                20.f, 62.f, FgPalette::MorayEmerald, 14, FallbackFont, true);
+            CtxLabel = FgPalette::Loc(bThai, TEXT("CREVICE AMBUSH · +35% DMG · 2x STAM"), TEXT("ซุ่มซอกหิน · กัด +35% · ฟื้นสตามินา 2×"));
+            CtxCol = FgPalette::MorayEmerald;
         }
         else if (Player->IsInWhaleSlipstream())
         {
-            DrawVecText(FgPalette::Loc(bThai,
-                TEXT("WHALE SHARK SLIPSTREAM  ·  +28% SPEED · SAFE REFUGE"),
-                TEXT("เกาะกระแสน้ำฉลามวาฬ  ·  เร็วขึ้น +28% · ปลอดภัยจากนักล่า")),
-                20.f, 62.f, FgPalette::AquaAccent, 14, FallbackFont, true);
+            CtxLabel = FgPalette::Loc(bThai, TEXT("WHALE SLIPSTREAM · +28% SPD · SAFE"), TEXT("กระแสน้ำฉลามวาฬ · ไว +28% · ปลอดภัย"));
+            CtxCol = FgPalette::AquaAccent;
         }
         else if (Mode->IsWhaleSharkOverhead(Player))
         {
-            DrawVecText(FgPalette::Loc(bThai, TEXT("WHALE SHARK GLIDING OVERHEAD"), TEXT("ฉลามวาฬยักษ์กำลังว่ายผ่านด้านบน")),
-                20.f, 62.f, FgPalette::AquaAccent, 14, FallbackFont, true);
+            CtxLabel = FgPalette::Loc(bThai, TEXT("WHALE SHARK GLIDING OVERHEAD"), TEXT("ฉลามวาฬยักษ์ว่ายผ่านด้านบน"));
+            CtxCol = FgPalette::AquaAccent;
         }
         else if (Player->IsClownfish() && !Mode->IsRoundWon())
         {
             if (Mode->IsNestUnderThreat())
-                DrawVecText(FgPalette::Loc(bThai, TEXT("! NEST UNDER THREAT — RETURN"), TEXT("! รังกำลังถูกคุกคาม — รีบกลับรัง")),
-                    20.f, 62.f, FgPalette::HealthRed, 15, FallbackFont, true);
+            {
+                CtxLabel = FgPalette::Loc(bThai, TEXT("! NEST UNDER THREAT — RETURN"), TEXT("! รังกำลังถูกคุกคาม — รีบกลับรัง"));
+                CtxCol = FgPalette::HealthRed;
+            }
             else if (Mode->GetNestState() == ENestState::Eggs)
-                DrawVecText(FString::Printf(TEXT("%s: %.1fs"), FgPalette::Loc(bThai, TEXT("Eggs Hatching"), TEXT("ไข่กำลังฟัก")), Mode->GetEggTimeRemaining()),
-                    20.f, 62.f, FgPalette::GoldAccent, 14, FallbackFont, true);
+            {
+                CtxLabel = FString::Printf(TEXT("%s: %.1fs"), FgPalette::Loc(bThai, TEXT("EGGS HATCHING"), TEXT("ไข่กำลังฟัก")), Mode->GetEggTimeRemaining());
+                CtxCol = FgPalette::GoldAccent;
+            }
             else if (Mode->GetNestState() == ENestState::Fry)
-                DrawVecText(FString::Printf(TEXT("%s %d/3  ·  %s %d/3 ([%s])"),
-                    FgPalette::Loc(bThai, TEXT("Fry Fed"), TEXT("ป้อนลูกปลา")), Mode->GetBroodFed(),
-                    FgPalette::Loc(bThai, TEXT("Food"), TEXT("อาหาร")), Mode->GetProvisions(), *InteractKey),
-                    20.f, 62.f, FgPalette::AquaAccent, 14, FallbackFont, true);
+            {
+                CtxLabel = FString::Printf(TEXT("%s %d/3 · %s %d/3 ([%s])"),
+                    FgPalette::Loc(bThai, TEXT("FRY FED"), TEXT("ป้อนลูกปลา")), Mode->GetBroodFed(),
+                    FgPalette::Loc(bThai, TEXT("FOOD"), TEXT("อาหาร")), Mode->GetProvisions(), *InteractKey);
+                CtxCol = FgPalette::AquaAccent;
+            }
             else if (Mode->IsPlayerInShelter(Player->GetActorLocation()))
-                DrawVecText(FgPalette::Loc(bThai, TEXT("SAFE IN SHELTER"), TEXT("ปลอดภัยในที่หลบภัย")),
-                    20.f, 62.f, FgPalette::FoodGreen, 14, FallbackFont, true);
+            {
+                CtxLabel = FgPalette::Loc(bThai, TEXT("SAFE IN ANEMONE SHELTER"), TEXT("ปลอดภัยในที่หลบภัย"));
+                CtxCol = FgPalette::FoodGreen;
+            }
+        }
+
+        if (!CtxLabel.IsEmpty())
+        {
+            int32 CtxPx = 11;
+            while (CtxPx > 9 && MeasureVecText(CtxLabel, CtxPx, FallbackFont).X > (RailMaxW - 18.f))
+                --CtxPx;
+            DrawHGrad(RailX, Ry, RailMaxW, 24.f, CtxCol, 0.22f, 0.f);
+            DrawRect(CtxCol, RailX, Ry + 2.f, 3.f, 20.f);
+            DrawVecText(CtxLabel, RailX + 12.f, Ry + 4.f, CtxCol, CtxPx, FallbackFont, true);
+            Ry += 28.f;
+        }
+
+        // Subtle controls whisper at top-left (only when Help is closed)
+        if (!Mode->IsHelpVisible())
+        {
+            const FString HintWhisper = FString::Printf(TEXT("[%s] %s  ·  [%s] %s  ·  [%s] %s"),
+                *PauseKey, FgPalette::Loc(bThai, TEXT("Menu"), TEXT("เมนู")),
+                *HelpKey, FgPalette::Loc(bThai, TEXT("Keys"), TEXT("ปุ่ม")),
+                *Mode->GetKeybindLabel(ENurseryKeyAction::PhotoMode), FgPalette::Loc(bThai, TEXT("Photo"), TEXT("ถ่ายภาพ")));
+            DrawVecText(HintWhisper, RailX + 2.f, Ry + 2.f, FgPalette::WithAlpha(FgPalette::TextMuted, 0.78f), 10, FallbackFont, true);
         }
     }
 
-    // 4. Minimalist Top-Right Pills (Gold Biomass Coin + Timed Score + Optional FPS)
+    // 4. TOP-RIGHT EDITORIAL VALUE-OVER-LABEL STATS + BORDERLESS DIVE CONTRACTS RAIL
     {
-        float RightX = Canvas->SizeX - 20.f;
-        if (Mode->IsPerfVisible())
-        {
-            const float FrameMs = FMath::Max(0.1f, Mode->GetSmoothedFrameMs());
-            const FString FpsStr = FString::Printf(TEXT("FPS: %.0f"), 1000.f / FrameMs);
-            const FVector2D Fsz = MeasureVecText(FpsStr, 15, FallbackFont);
-            RightX -= (Fsz.X + 20.f);
-            DrawChamferPanel(RightX, 14.f, Fsz.X + 20.f, 28.f, 6.f, FgPalette::DarkCard, FgPalette::RimLight, 0.04f);
-            DrawVecText(FpsStr, RightX + 10.f, 18.f, FgPalette::TextWhite, 15, FallbackFont, false);
-            RightX -= 10.f;
-        }
-        {
-            const FString BioStr = FString::FromInt(Player->GetBiomassScore());
-            const FVector2D Bsz = MeasureVecText(BioStr, 16, FallbackFont);
-            const float PillW = Bsz.X + 38.f;
-            RightX -= PillW;
-            DrawChamferPanel(RightX, 14.f, PillW, 28.f, 6.f, FgPalette::DarkCard, FgPalette::GoldAccent, 0.05f);
-            DrawArcSegment(FVector2D(RightX + 15.f, 28.f), 0.f, 7.f, 0.f, 360.f, FgPalette::GoldAccent, FLinearColor(0.95f, 0.45f, 0.08f, 1.f));
-            DrawVecText(BioStr, RightX + 28.f, 17.f, FgPalette::GoldAccent, 16, FallbackFont, false);
-            RightX -= 10.f;
-        }
+        struct FHudStat { FString Val; FString Lab; FLinearColor Col; bool bPearl; };
+        TArray<FHudStat> Stats;
         if (Mode->GetDiveMode() == ENurseryDiveMode::Timed)
         {
             const int32 TotalSec = FMath::CeilToInt(FMath::Max(0.f, Mode->GetTimedRemaining()));
-            const FString TimeStr = FString::Printf(TEXT("%02d:%02d   ·   %d"), TotalSec / 60, TotalSec % 60, Mode->GetTimedScore(Player));
-            const FVector2D Tsz = MeasureVecText(TimeStr, 15, FallbackFont);
-            RightX -= (Tsz.X + 22.f);
-            DrawChamferPanel(RightX, 14.f, Tsz.X + 22.f, 28.f, 6.f, FgPalette::DarkCard, FgPalette::GoldAccent, 0.05f);
-            DrawVecText(TimeStr, RightX + 11.f, 18.f, FgPalette::GoldAccent, 15, FallbackFont, false);
+            Stats.Add({ FString::Printf(TEXT("%02d:%02d"), TotalSec / 60, TotalSec % 60),
+                FgPalette::Loc(bThai, TEXT("TIME"), TEXT("เวลา")),
+                TotalSec <= 60 ? FgPalette::HealthRed : FgPalette::GoldAccent, false });
+            Stats.Add({ FString::FromInt(Mode->GetTimedScore(Player)),
+                FgPalette::Loc(bThai, TEXT("SCORE"), TEXT("คะแนน")), FgPalette::TextWhite, false });
         }
         else if (Mode->GetDiveMode() == ENurseryDiveMode::Survival)
         {
             const int32 CurSec = FMath::FloorToInt(Mode->GetSurvivalElapsed());
-            const int32 BestSec = FMath::FloorToInt(Mode->GetBestSurvivalSeconds());
-            const FString SurvStr = FString::Printf(TEXT("SURV %02d:%02d  ·  BEST %02d:%02d"),
-                CurSec / 60, CurSec % 60, BestSec / 60, BestSec % 60);
-            const FVector2D Ssz = MeasureVecText(SurvStr, 14, FallbackFont);
-            RightX -= (Ssz.X + 22.f);
-            DrawChamferPanel(RightX, 14.f, Ssz.X + 22.f, 28.f, 6.f, FgPalette::DarkCard, FgPalette::HealthRed, 0.05f);
-            DrawVecText(SurvStr, RightX + 11.f, 18.f, FgPalette::HealthRed, 14, FallbackFont, false);
+            Stats.Add({ FString::Printf(TEXT("%02d:%02d"), CurSec / 60, CurSec % 60),
+                FgPalette::Loc(bThai, TEXT("SURVIVAL"), TEXT("เอาตัวรอด")), FgPalette::HealthRed, false });
+        }
+        Stats.Add({ FString::FromInt(Player->GetBiomassScore()),
+            FgPalette::Loc(bThai, TEXT("BIOMASS"), TEXT("มวลชีวภาพ")), FgPalette::GoldAccent, true });
+        if (Mode->IsPerfVisible())
+        {
+            const float FrameMs = FMath::Max(0.1f, Mode->GetSmoothedFrameMs());
+            Stats.Add({ FString::Printf(TEXT("%.0f"), 1000.f / FrameMs), TEXT("FPS"), FgPalette::AquaAccent, false });
         }
 
-        // #134 Compact Dive Contracts Tracker (3 whisper-clean rows top-right below pills!)
+        float Rx = W - 22.f;
+        const float Ty = 12.f;
+        for (int32 i = Stats.Num() - 1; i >= 0; --i)
+        {
+            const FHudStat& S = Stats[i];
+            const FVector2D Vsz = MeasureVecText(S.Val, 20, FallbackFont);
+            const FVector2D Lsz = MeasureVecText(S.Lab, 9, FallbackFont);
+            const float IconW = S.bPearl ? 16.f : 0.f;
+            const float Bw = FMath::Max(Vsz.X + IconW, Lsz.X);
+            DrawVecText(S.Val, Rx - Vsz.X, Ty, S.Col, 20, FallbackFont, true);
+            DrawVecText(S.Lab, Rx - Lsz.X, Ty + Vsz.Y, FgPalette::WithAlpha(FgPalette::TextMuted, 0.90f), 9, FallbackFont, true);
+            if (S.bPearl)
+            {
+                DrawArcSegment(FVector2D(Rx - Vsz.X - 9.f, Ty + Vsz.Y * 0.5f + 1.f), 0.f, 5.f, 0.f, 360.f,
+                    FgPalette::GoldAccent, FLinearColor(0.95f, 0.45f, 0.08f, 1.f));
+            }
+            Rx -= (Bw + 18.f);
+            if (i > 0)
+                DrawRect(FLinearColor(0.76f, 0.92f, 1.f, 0.18f), Rx + 9.f, Ty + 3.f, 1.f, 30.f);
+        }
+
+        // #134 Borderless Dave-the-Diver Style Dive Contracts Rail (zero heavy 3-box wall!)
         const TArray<FDiveContract>& Contracts = Mode->GetActiveContracts();
         if (Contracts.Num() > 0 && Session == ENurserySessionState::Playing)
         {
-            const float Cw = 276.f;
-            const float Cx = Canvas->SizeX - Cw - 20.f;
-            float Cy = 50.f;
-            DrawVecText(FgPalette::Loc(bThai, TEXT("DIVE CONTRACTS"), TEXT("ภารกิจรอบนี้")),
-                Cx + 6.f, Cy, FgPalette::GoldAccent, 11, FallbackFont, true);
+            const float Cw = 268.f;
+            const float Cx = W - Cw - 22.f;
+            float Cy = 66.f;
+            const FString ConHead = FgPalette::Loc(bThai, TEXT("DIVE CONTRACTS"), TEXT("ภารกิจรอบนี้"));
+            const FVector2D Chsz = MeasureVecText(ConHead, 10, FallbackFont);
+            DrawRect(FgPalette::GoldAccent, Cx + Cw - 14.f, Cy + 5.f, 14.f, 2.f);
+            DrawVecText(ConHead, Cx + Cw - Chsz.X - 20.f, Cy, FgPalette::GoldAccent, 10, FallbackFont, true);
             Cy += 16.f;
+
             for (const FDiveContract& C : Contracts)
             {
-                const FLinearColor BorderCol = C.bCompleted ? FgPalette::MorayEmerald : FgPalette::WithAlpha(FgPalette::RimLight, 0.50f);
-                DrawChamferPanel(Cx, Cy, Cw, 26.f, 5.f, FgPalette::WithAlpha(FgPalette::DarkCard, 0.84f), BorderCol, 0.03f);
+                const FLinearColor Acc = C.bCompleted ? FgPalette::MorayEmerald : FgPalette::AquaAccent;
+                DrawHGrad(Cx, Cy, Cw, 26.f, C.bCompleted ? FgPalette::MorayEmerald : Navy, 0.08f, C.bCompleted ? 0.24f : 0.68f);
+                DrawRect(Acc, Cx + Cw - 3.f, Cy + 3.f, 3.f, 20.f);
+
+                DrawDiamondMarker(FVector2D(Cx + 10.f, Cy + 13.f), 4.f,
+                    C.bCompleted ? FgPalette::MorayEmerald : FLinearColor(0.08f, 0.14f, 0.20f, 0.90f),
+                    Acc);
+
                 const FString Desc = ANurseryPreviewMode::GetContractDescription(C, bThai);
-                DrawVecText(Desc, Cx + 10.f, Cy + 5.f, C.bCompleted ? FgPalette::MorayEmerald : FgPalette::TextWhite, 11, FallbackFont, false);
                 const FString Prog = C.bCompleted
-                    ? FString::Printf(TEXT("DONE +%d"), C.RewardPearls)
+                    ? FString::Printf(TEXT("+%d"), C.RewardPearls)
                     : FString::Printf(TEXT("%d/%d"), C.Progress, C.Target);
                 const FVector2D Psz = MeasureVecText(Prog, 11, FallbackFont);
+                DrawVecText(Desc, Cx + 21.f, Cy + 5.f, C.bCompleted ? FgPalette::MorayEmerald : FgPalette::TextWhite, 11, FallbackFont, true);
                 DrawVecText(Prog, Cx + Cw - Psz.X - 10.f, Cy + 5.f, C.bCompleted ? FgPalette::GoldAccent : FgPalette::AquaAccent, 11, FallbackFont, true);
-                Cy += 30.f;
+                Cy += 28.f;
             }
         }
     }
 
-    // 4B. #146 AAA Top-Center Named Apex Boss HP Bar & Apex Bounty Slain Celebration Banner!
+    // 4B. #146 CINEMATIC BORDERLESS APEX BOSS HEALTH BAR (Monster Hunter Wilds x Elden Ring Style + Delayed Gold Damage Trail!)
     if (Session == ENurserySessionState::Playing)
     {
         FString BossName, BossTitle;
@@ -3685,41 +4145,76 @@ void ANurseryHUD::DrawHUD()
         EApexBossId BossId = EApexBossId::None;
         if (Mode->HasActiveBossNearby(Player, BossName, BossTitle, BossCurHp, BossMaxHp, bBossEnraged, BossId))
         {
-            const float Bw = FMath::Min(530.f, Canvas->SizeX - 560.f);
-            const float Bh = 58.f;
-            const float Bx = (Canvas->SizeX - Bw) * 0.5f;
-            const float By = 68.f;
             const float Frac = FMath::Clamp(static_cast<float>(BossCurHp) / static_cast<float>(FMath::Max(1, BossMaxHp)), 0.f, 1.f);
-            const float Pulse = 0.65f + 0.35f * FMath::Sin(TimeSec * (bBossEnraged ? 11.f : 4.f));
-            const FLinearColor BorderCol = bBossEnraged
-                ? FLinearColor(1.0f, 0.16f + 0.25f * Pulse, 0.14f, 1.f)
-                : FgPalette::GoldAccent;
+            if (static_cast<int32>(BossId) != LastBossTrailId || Frac > BossHpTrailFrac)
+            {
+                BossHpTrailFrac = Frac;
+                LastBossTrailId = static_cast<int32>(BossId);
+            }
+            else
+            {
+                BossHpTrailFrac = FMath::FInterpConstantTo(BossHpTrailFrac, Frac, Dt, 0.28f);
+            }
 
-            DrawChamferPanel(Bx, By, Bw, Bh, 8.f,
-                FLinearColor(0.06f, 0.014f, 0.020f, 0.90f), BorderCol, bBossEnraged ? 0.12f : 0.06f);
+            const float Bw = FMath::Min(500.f, W - 660.f);
+            const float Bx = (W - Bw) * 0.5f;
+            const float By = 48.f;
+            const float Pulse = bReducedMotion ? 0.75f : (0.65f + 0.35f * FMath::Sin(TimeSec * (bBossEnraged ? 11.f : 4.f)));
+            const FLinearColor AccentCol = bBossEnraged ? FLinearColor(1.0f, 0.20f + 0.22f * Pulse, 0.16f, 1.f) : FgPalette::GoldAccent;
 
-            const FString HeadLine = bBossEnraged
-                ? FString::Printf(TEXT("%s  ·  %s"), *BossName, FgPalette::Loc(bThai, TEXT("ENRAGED!"), TEXT("คลั่งดุเดือด!")))
-                : FString::Printf(TEXT("%s  ·  %s"), *BossName, *BossTitle);
-            DrawVecText(HeadLine, Bx + 14.f, By + 8.f, bBossEnraged ? FgPalette::HealthRed : FgPalette::GoldAccent, 12, FallbackFont, true);
+            // Soft centered atmospheric backdrop wash (NO clunky outer rectangle box!)
+            DrawHGrad(Bx - 24.f, By - 4.f, (Bw + 48.f) * 0.5f, 54.f, bBossEnraged ? FLinearColor(0.24f, 0.02f, 0.02f, 1.f) : Navy, 0.f, 0.72f);
+            DrawHGrad(Bx + Bw * 0.5f, By - 4.f, (Bw + 48.f) * 0.5f, 54.f, bBossEnraged ? FLinearColor(0.24f, 0.02f, 0.02f, 1.f) : Navy, 0.72f, 0.f);
 
-            const FString HpStr = FString::Printf(TEXT("%d / %d HP"), BossCurHp, BossMaxHp);
+            // Documentary Boss Nameplate (auto-fit width so EN/TH Name + Title NEVER collide with HP!)
+            const FString HpStr = FString::Printf(TEXT("%d / %d"), BossCurHp, BossMaxHp);
             const FVector2D Hpsz = MeasureVecText(HpStr, 12, FallbackFont);
-            DrawVecText(HpStr, Bx + Bw - Hpsz.X - 14.f, By + 8.f, FgPalette::TextWhite, 12, FallbackFont, true);
+            DrawVecText(HpStr, Bx + Bw - Hpsz.X, By + 2.f, FgPalette::TextWhite, 12, FallbackFont, true);
 
-            const float BarX = Bx + 14.f;
-            const float BarY = By + 30.f;
-            const float BarW = Bw - 28.f;
-            const float BarH = 16.f;
-            DrawRect(FLinearColor(0.03f, 0.02f, 0.03f, 0.96f), BarX, BarY, BarW, BarH);
-            const FLinearColor FillCol = bBossEnraged
-                ? FLinearColor(1.0f, 0.22f, 0.14f, 1.f)
-                : FLinearColor(0.88f, 0.16f, 0.20f, 1.f);
-            DrawRect(FillCol, BarX + 1.f, BarY + 1.f, (BarW - 2.f) * Frac, BarH - 2.f);
-            DrawRect(FLinearColor(1.f, 0.72f, 0.45f, 0.35f), BarX + 1.f, BarY + 1.f, (BarW - 2.f) * Frac, 4.f);
-            // 50% Enrage Phase notch marker!
-            Canvas->K2_DrawLine(FVector2D(BarX + BarW * 0.5f, BarY - 2.f), FVector2D(BarX + BarW * 0.5f, BarY + BarH + 2.f),
-                2.f, FgPalette::GoldAccent);
+            const FString NameUpper = BossName.ToUpper();
+            const float MaxNameArea = Bw - Hpsz.X - 14.f;
+            int32 NamePx = 15;
+            while (NamePx > 12 && MeasureVecText(NameUpper, NamePx, FallbackFont).X > MaxNameArea)
+                --NamePx;
+            const FVector2D Nsz = MeasureVecText(NameUpper, NamePx, FallbackFont);
+            DrawVecText(NameUpper, Bx, By + (15 - NamePx) * 0.5f, bBossEnraged ? FgPalette::HealthRed : FgPalette::TextWhite, NamePx, FallbackFont, true);
+
+            const FString SubTitle = bBossEnraged
+                ? FString::Printf(TEXT("  ·  %s"), FgPalette::Loc(bThai, TEXT("ENRAGED!"), TEXT("คลั่งดุเดือด!")))
+                : FString::Printf(TEXT("  ·  %s"), *BossTitle);
+            const float AvailSubW = MaxNameArea - Nsz.X;
+            if (AvailSubW > 70.f)
+            {
+                int32 SubPx = 11;
+                while (SubPx > 9 && MeasureVecText(SubTitle, SubPx, FallbackFont).X > AvailSubW)
+                    --SubPx;
+                if (MeasureVecText(SubTitle, SubPx, FallbackFont).X <= AvailSubW)
+                    DrawVecText(SubTitle, Bx + Nsz.X, By + 3.f, bBossEnraged ? FgPalette::AmberWarn : FgPalette::GoldAccent, SubPx, FallbackFont, true);
+            }
+
+            // Sleek Razor-Crisp Boss Bar (11px) with Delayed Gold Damage Trail + 50% Diamond Enrage Notch
+            const float BarY = By + 24.f;
+            const float BarH = 11.f;
+            DrawRect(FLinearColor(0.012f, 0.008f, 0.014f, 0.90f), Bx, BarY, Bw, BarH);
+            Canvas->K2_DrawLine(FVector2D(Bx, BarY), FVector2D(Bx + Bw, BarY), 1.2f, FgPalette::WithAlpha(AccentCol, 0.78f));
+            Canvas->K2_DrawLine(FVector2D(Bx, BarY + BarH), FVector2D(Bx + Bw, BarY + BarH), 1.f, FgPalette::WithAlpha(AccentCol, 0.48f));
+
+            // Delayed Golden Damage Trail
+            if (BossHpTrailFrac > Frac + 0.004f)
+                DrawRect(FLinearColor(1.0f, 0.84f, 0.36f, 0.90f), Bx + 1.f, BarY + 1.f, (Bw - 2.f) * BossHpTrailFrac, BarH - 2.f);
+
+            // Active Boss Crimson Bar
+            const FLinearColor FillCol = bBossEnraged ? FLinearColor(1.0f, 0.22f, 0.14f, 1.f) : FLinearColor(0.86f, 0.15f, 0.20f, 1.f);
+            const float FillW = (Bw - 2.f) * Frac;
+            if (FillW > 1.f)
+            {
+                DrawRect(FillCol, Bx + 1.f, BarY + 1.f, FillW, BarH - 2.f);
+                DrawRect(FLinearColor(1.f, 0.78f, 0.56f, 0.38f), Bx + 1.f, BarY + 1.f, FillW, 3.f);
+                DrawRect(FLinearColor(1.f, 0.94f, 0.86f, 0.92f), Bx + 1.f + FillW - 2.f, BarY, 2.f, BarH);
+            }
+            // Golden Diamond Notch marking the 50% Enraged Threshold!
+            DrawDiamondMarker(FVector2D(Bx + Bw * 0.5f, BarY + BarH * 0.5f), 5.f,
+                bBossEnraged ? FgPalette::HealthRed : FgPalette::GoldAccent, FgPalette::TextWhite);
         }
 
         if (Mode->GetBossBannerTime() > 0.f)
@@ -3727,76 +4222,81 @@ void ANurseryHUD::DrawHUD()
             const float Alpha = FMath::Clamp(Mode->GetBossBannerTime() / 0.8f, 0.f, 1.f);
             const FString BText = Mode->GetBossBannerText();
             const FVector2D Bsz = MeasureVecText(BText, 18, FallbackFont);
-            const float Pw = Bsz.X + 46.f;
-            const float Px = (Canvas->SizeX - Pw) * 0.5f;
-            const float Py = 136.f;
-            DrawChamferPanel(Px, Py, Pw, 44.f, 9.f,
-                FLinearColor(0.14f, 0.04f, 0.02f, 0.94f * Alpha),
-                FgPalette::WithAlpha(FgPalette::GoldAccent, Alpha), 0.10f * Alpha);
-            DrawVecText(BText, Px + 23.f, Py + 11.f, FgPalette::WithAlpha(FgPalette::GoldAccent, Alpha), 18, FallbackFont, true);
+            const float Pw = Bsz.X + 52.f;
+            const float Px = (W - Pw) * 0.5f;
+            const float Py = 112.f;
+            DrawGlassCard(Px, Py, Pw, 44.f, 9.f, FgPalette::GoldAccent, Alpha, true);
+            DrawVecText(BText, Px + 26.f, Py + 11.f, FgPalette::WithAlpha(FgPalette::GoldAccent, Alpha), 18, FallbackFont, true);
         }
     }
 
-    // 5. Sculpted Bottom-Center Gauge Cluster + #132 Feeding Frenzy Combo Bar
+    // 4C. 360° PERIPHERAL PREDATOR THREAT RADAR ARC (Subnautica x Maneater situational awareness!)
+    if (Session == ENurserySessionState::Playing)
+    {
+        DrawPeripheralThreatArc(Player, Mode);
+    }
+
+    // 5. Sculpted Hydro-Glass Bottom-Center Predator Console + Dynamic Feeding Frenzy Combo Bar
     DrawBottomCenterCluster(Player, Mode, FallbackFont);
     if (Session == ENurserySessionState::Playing && (Player->IsFrenzyActive() || Player->GetComboStreak() > 0))
     {
-        const float Cx = Canvas->SizeX * 0.5f;
-        const float Fy = Canvas->SizeY - 122.f;
+        const float Cx = W * 0.5f;
+        const float Fy = H - 134.f;
         if (Player->IsFrenzyActive())
         {
             const float Frac = FMath::Clamp(Player->GetFrenzyTimeRemaining() / NurseryRules::FrenzyDurationSeconds, 0.f, 1.f);
-            const float Pulse = 0.72f + 0.28f * FMath::Sin(TimeSec * 12.f);
+            const float Pulse = bReducedMotion ? 0.82f : (0.72f + 0.28f * FMath::Sin(TimeSec * 12.f));
             const FLinearColor FrenzyCol(1.0f, 0.62f + 0.22f * Pulse, 0.14f, 1.f);
-            const float Bw = 340.f;
-            DrawChamferPanel(Cx - Bw * 0.5f, Fy - 26.f, Bw, 42.f, 7.f,
-                FLinearColor(0.16f, 0.06f, 0.01f, 0.90f), FrenzyCol, 0.10f);
+            const float Bw = 348.f;
+            DrawGlassCard(Cx - Bw * 0.5f, Fy - 26.f, Bw, 42.f, 7.f, FrenzyCol, 1.f, true);
             const FString Label = bThai
                 ? FString::Printf(TEXT("โหมดคลั่ง FRENZY!  x%d  ·  %.1fวิ  ·  ดาเมจ +50%%"), Player->GetComboStreak(), Player->GetFrenzyTimeRemaining())
                 : FString::Printf(TEXT("FEEDING FRENZY!  x%d  ·  %.1fs  ·  +50%% DMG"), Player->GetComboStreak(), Player->GetFrenzyTimeRemaining());
-            const FVector2D Lsz = MeasureVecText(Label, 13, FallbackFont);
-            DrawVecText(Label, Cx - Lsz.X * 0.5f, Fy - 22.f, FrenzyCol, 13, FallbackFont, true);
-            DrawRect(FLinearColor(0.06f, 0.03f, 0.01f, 0.95f), Cx - Bw * 0.5f + 12.f, Fy + 2.f, Bw - 24.f, 8.f);
-            DrawRect(FrenzyCol, Cx - Bw * 0.5f + 12.f, Fy + 2.f, (Bw - 24.f) * Frac, 8.f);
-            // Subtle warm golden screen edge shimmer while in Frenzy (suppressed under Reduced Motion Accessibility mode!)
-            if (!Mode->IsReducedMotionEnabled())
+            const FVector2D Lsz = MeasureVecText(Label, 12, FallbackFont);
+            DrawVecText(Label, Cx - Lsz.X * 0.5f, Fy - 19.f, FrenzyCol, 12, FallbackFont, true);
+            DrawRect(FLinearColor(0.05f, 0.02f, 0.01f, 0.92f), Cx - Bw * 0.5f + 14.f, Fy + 2.f, Bw - 28.f, 6.f);
+            DrawRect(FrenzyCol, Cx - Bw * 0.5f + 14.f, Fy + 2.f, (Bw - 28.f) * Frac, 6.f);
+            // Soft feathered golden Frenzy edge glow (suppressed under Reduced Motion!)
+            if (!bReducedMotion)
             {
-                DrawRect(FLinearColor(1.0f, 0.68f, 0.12f, 0.12f * Pulse), 0.f, 0.f, Canvas->SizeX, 12.f);
-                DrawRect(FLinearColor(1.0f, 0.68f, 0.12f, 0.12f * Pulse), 0.f, Canvas->SizeY - 12.f, Canvas->SizeX, 12.f);
+                const FLinearColor GlowCol(1.0f, 0.68f, 0.14f, 1.f);
+                DrawVGrad(0.f, 0.f, W, 32.f, GlowCol, 0.14f * Pulse, 0.f);
+                DrawVGrad(0.f, H - 32.f, W, 32.f, GlowCol, 0.f, 0.14f * Pulse);
             }
         }
         else
         {
             const float DecayFrac = FMath::Clamp(Player->GetComboTimer() / NurseryRules::ComboWindowSeconds, 0.f, 1.f);
             const float ChargeFrac = FMath::Clamp(static_cast<float>(Player->GetFrenzyCharge()) / static_cast<float>(NurseryRules::FrenzyChargeTarget), 0.f, 1.f);
-            const float Bw = 248.f;
-            DrawChamferPanel(Cx - Bw * 0.5f, Fy - 22.f, Bw, 36.f, 6.f, FgPalette::DarkCard, FgPalette::GoldAccent, 0.06f);
+            const float Bw = 252.f;
+            DrawGlassCard(Cx - Bw * 0.5f, Fy - 22.f, Bw, 36.f, 6.f, FgPalette::GoldAccent, 1.f, false);
             const FString Label = FString::Printf(TEXT("COMBO x%d   ·   FRENZY %d/%d"),
                 Player->GetComboStreak(), Player->GetFrenzyCharge(), NurseryRules::FrenzyChargeTarget);
-            const FVector2D Lsz = MeasureVecText(Label, 12, FallbackFont);
-            DrawVecText(Label, Cx - Lsz.X * 0.5f, Fy - 18.f, FgPalette::GoldAccent, 12, FallbackFont, true);
-            DrawRect(FLinearColor(0.06f, 0.10f, 0.14f, 0.90f), Cx - Bw * 0.5f + 10.f, Fy + 2.f, Bw - 20.f, 5.f);
-            DrawRect(FgPalette::AmberWarn, Cx - Bw * 0.5f + 10.f, Fy + 2.f, (Bw - 20.f) * ChargeFrac, 5.f);
-            DrawRect(FgPalette::AquaAccent, Cx - Bw * 0.5f + 10.f, Fy + 8.f, (Bw - 20.f) * DecayFrac, 2.f);
+            const FVector2D Lsz = MeasureVecText(Label, 11, FallbackFont);
+            DrawVecText(Label, Cx - Lsz.X * 0.5f, Fy - 15.f, FgPalette::GoldAccent, 11, FallbackFont, true);
+            DrawRect(FLinearColor(0.05f, 0.09f, 0.14f, 0.90f), Cx - Bw * 0.5f + 12.f, Fy + 2.f, Bw - 24.f, 4.f);
+            DrawRect(FgPalette::AmberWarn, Cx - Bw * 0.5f + 12.f, Fy + 2.f, (Bw - 24.f) * ChargeFrac, 4.f);
+            DrawRect(FgPalette::AquaAccent, Cx - Bw * 0.5f + 12.f, Fy + 8.f, (Bw - 24.f) * DecayFrac, 2.f);
         }
     }
 
-    // #138 / #49 Interactive First-Dive Tutorial Card (Bottom-Left — zero center clutter!)
+    // #138 / #49 Interactive First-Dive Tutorial Card (AAA v4 Glass Card — Bottom-Left, zero center clutter!)
     if (Session == ENurserySessionState::Playing && Mode->IsTutorialActive() && !Mode->IsHelpVisible())
     {
         const int32 Step = Mode->GetTutorialStep();
-        const float Tw = 356.f;
-        const float Th = 92.f;
-        const float Tx = 20.f;
-        const float Ty = Canvas->SizeY - Th - 20.f;
-        DrawChamferPanel(Tx, Ty, Tw, Th, 8.f, FgPalette::DarkBezel, FgPalette::AquaAccent, 0.05f);
+        const float Tw = 336.f;
+        const float Th = 88.f;
+        const float Tx = 22.f;
+        const float Ty = H - Th - 22.f;
+        DrawGlassCard(Tx, Ty, Tw, Th, 8.f, FgPalette::AquaAccent, 1.f, false);
 
         const FString HeaderStr = bThai
             ? FString::Printf(TEXT("ฝึกดำน้ำครั้งแรก  ·  ขั้นที่ %d / 5"), Step + 1)
             : FString::Printf(TEXT("FIRST DIVE TRAINING  ·  STEP %d / 5"), Step + 1);
-        DrawVecText(HeaderStr, Tx + 14.f, Ty + 10.f, FgPalette::AquaAccent, 12, FallbackFont, true);
-        DrawVecText(FgPalette::Loc(bThai, TEXT("[TAB] Skip"), TEXT("[TAB] ข้าม")),
-            Tx + Tw - 78.f, Ty + 10.f, FgPalette::TextMuted, 11, FallbackFont, false);
+        DrawVecText(HeaderStr, Tx + 14.f, Ty + 10.f, FgPalette::AquaAccent, 11, FallbackFont, true);
+        const FString SkipStr = FgPalette::Loc(bThai, TEXT("[TAB] Skip"), TEXT("[TAB] ข้าม"));
+        const FVector2D Sksz = MeasureVecText(SkipStr, 10, FallbackFont);
+        DrawVecText(SkipStr, Tx + Tw - Sksz.X - 14.f, Ty + 10.f, FgPalette::TextMuted, 10, FallbackFont, false);
 
         const FString FwdKey = Mode->GetKeybindLabel(ENurseryKeyAction::SwimForward);
         const FString SprKey = Mode->GetKeybindLabel(ENurseryKeyAction::Sprint);
@@ -3817,47 +4317,54 @@ void ANurseryHUD::DrawHUD()
             StepPrompt = bThai ? FString::Printf(TEXT("กด [%s] ใช้สกิลประจำสายพันธุ์ (รับ +40 ไข่มุก!)"), *AbilKey)
                                : FString::Printf(TEXT("Press [%s] to unleash Species Ability (+40 Pearls!)"), *AbilKey);
 
-        DrawVecText(StepPrompt, Tx + 14.f, Ty + 34.f, FgPalette::TextWhite, 13, FallbackFont, true);
+        int32 SpPx = 12;
+        while (SpPx > 10 && MeasureVecText(StepPrompt, SpPx, FallbackFont).X > (Tw - 28.f))
+            --SpPx;
+        DrawVecText(StepPrompt, Tx + 14.f, Ty + 33.f, FgPalette::TextWhite, SpPx, FallbackFont, true);
         const float StepBarFrac = Step <= 1 ? Mode->GetTutorialStepFrac() : (static_cast<float>(Step) / 5.f);
-        DrawRect(FLinearColor(0.06f, 0.12f, 0.16f, 0.90f), Tx + 14.f, Ty + 66.f, Tw - 28.f, 8.f);
-        DrawRect(FgPalette::GoldAccent, Tx + 14.f, Ty + 66.f, (Tw - 28.f) * FMath::Clamp(StepBarFrac, 0.08f, 1.f), 8.f);
+        DrawRect(FLinearColor(0.05f, 0.10f, 0.16f, 0.90f), Tx + 14.f, Ty + 64.f, Tw - 28.f, 6.f);
+        DrawRect(FgPalette::GoldAccent, Tx + 14.f, Ty + 64.f, (Tw - 28.f) * FMath::Clamp(StepBarFrac, 0.08f, 1.f), 6.f);
     }
 
-    // 6. World-Projected Shelter, Den & Guide Markers
+    // 6. Horizon-Style Diamond World-Projected Shelter, Den & Guide Waypoints with Distance (m)
+    auto DrawWorldDiamondTag = [&](const FVector& WorldPos, const FString& Label, const FLinearColor& Col)
+    {
+        const FVector Screen = Project(WorldPos + FVector(0.f, 0.f, 24.f));
+        if (Screen.Z <= 0.f)
+            return;
+        const float DistM = static_cast<float>(FVector::Dist(Player->GetActorLocation(), WorldPos)) * 0.01f;
+        const float Mx = FMath::Clamp(Screen.X, 46.f, W - 170.f);
+        const float My = FMath::Clamp(Screen.Y, 64.f, H - 146.f);
+        DrawDiamondMarker(FVector2D(Mx, My), 6.5f, FLinearColor(0.01f, 0.03f, 0.05f, 0.85f), Col);
+        DrawDiamondMarker(FVector2D(Mx, My), 2.8f, Col, FLinearColor::Transparent);
+        const FString FullTag = FString::Printf(TEXT("%s  %.0fm"), *Label, DistM);
+        DrawVecText(FullTag, Mx + 12.f, My - 8.f, Col, 12, FallbackFont, true);
+    };
+
     if (Mode->IsRivalContesting())
     {
-        const FVector ScreenPos = Project(Mode->GetHideoutLocation());
-        if (ScreenPos.Z > 0.f)
-        {
-            const float Mx = FMath::Clamp(ScreenPos.X, 60.f, Canvas->SizeX - 160.f);
-            const float My = FMath::Clamp(ScreenPos.Y, 80.f, Canvas->SizeY - 120.f);
-            DrawVecText(FgPalette::Loc(bThai, TEXT("HIDE SHELTER"), TEXT("ที่หลบภัย")), Mx, My, FgPalette::FoodGreen, 14, FallbackFont, true);
-        }
+        DrawWorldDiamondTag(Mode->GetHideoutLocation(), FgPalette::Loc(bThai, TEXT("HIDE SHELTER"), TEXT("ที่หลบภัย")), FgPalette::FoodGreen);
     }
 
     if (Mode->GetDiveMode() == ENurseryDiveMode::Nursery && !Player->IsClownfish() && Stage == 3 && !Mode->IsRoundWon())
     {
-        const FVector DenScreen = Project(Mode->GetDenLocation());
-        if (DenScreen.Z > 0.f)
-        {
-            const float Mx = FMath::Clamp(DenScreen.X, 60.f, Canvas->SizeX - 160.f);
-            const float My = FMath::Clamp(DenScreen.Y, 80.f, Canvas->SizeY - 120.f);
-            DrawVecText(Mode->IsDenGuardCleared()
+        DrawWorldDiamondTag(Mode->GetDenLocation(),
+            Mode->IsDenGuardCleared()
                 ? FgPalette::Loc(bThai, TEXT("DEN · HOLD 12s"), TEXT("โพรงจ่าฝูง · ยึด 12 วิ"))
                 : FgPalette::Loc(bThai, TEXT("DEN · GUARDED"), TEXT("โพรงจ่าฝูง · มีผู้เฝ้า")),
-                Mx, My, FgPalette::GoldAccent, 14, FallbackFont, true);
-        }
+            FgPalette::GoldAccent);
 
         const float HoldFrac = FMath::Clamp(Mode->GetDenHoldTime() / NurseryRules::DenHoldRequiredSeconds, 0.f, 1.f);
         if (HoldFrac > 0.005f)
         {
-            const float BarW = 220.f;
-            const float Bx = (Canvas->SizeX - BarW) * 0.5f;
-            const float By = 78.f;
-            DrawPill(Bx, By, BarW, 14.f, FgPalette::DarkBezel, FgPalette::GoldAccent);
-            DrawRect(FgPalette::GoldAccent, Bx + 2.f, By + 2.f, (BarW - 4.f) * HoldFrac, 10.f);
+            const float BarW = 240.f;
+            const float Bx = (W - BarW) * 0.5f;
+            const float By = 116.f;
+            DrawGlassCard(Bx - 12.f, By - 28.f, BarW + 24.f, 46.f, 7.f, FgPalette::GoldAccent, 1.f, false);
             DrawVecText(FString::Printf(TEXT("%s %.1fs"), FgPalette::Loc(bThai, TEXT("CLAIMING DEN"), TEXT("กำลังยึดโพรง")), Mode->GetDenHoldTime()),
-                Bx + 34.f, By - 22.f, FgPalette::GoldAccent, 14, FallbackFont, true);
+                Bx + 44.f, By - 22.f, FgPalette::GoldAccent, 12, FallbackFont, true);
+            DrawRect(FLinearColor(0.04f, 0.06f, 0.09f, 0.92f), Bx, By + 2.f, BarW, 8.f);
+            DrawRect(FgPalette::GoldAccent, Bx, By + 2.f, BarW * HoldFrac, 8.f);
         }
     }
 
@@ -3867,43 +4374,53 @@ void ANurseryHUD::DrawHUD()
     if (Mode->TryGetGuideWaypoint(Player, GuideWorld, GuideLabel, GuideColor))
     {
         const FVector Screen = Project(GuideWorld + FVector(0.f, 0.f, 24.f));
-        if (Screen.Z > 0.f && Screen.X > 40.f && Screen.X < Canvas->SizeX - 120.f
-            && Screen.Y > 60.f && Screen.Y < Canvas->SizeY - 120.f)
+        if (Screen.Z > 0.f && Screen.X > 40.f && Screen.X < W - 140.f
+            && Screen.Y > 64.f && Screen.Y < H - 146.f)
         {
-            DrawRing(FVector2D(Screen.X, Screen.Y), 6.f, 1.8f, GuideColor);
-            DrawVecText(GuideLabel, Screen.X + 12.f, Screen.Y - 10.f, GuideColor, 13, FallbackFont, true);
+            DrawWorldDiamondTag(GuideWorld, GuideLabel, GuideColor);
         }
     }
 
-    // 7. Contextual Eat / Hold Prompts
+    // 7. Contextual Eat / Hold Glass Pill Prompts (floating cleanly above Console!)
     const FMealPrompt Meal = Mode->QueryPlayerMeal(Player);
     if (Mode->IsHoldingPrey() && !Mode->IsRoundWon())
     {
-        const FString HoldText = FString::Printf(TEXT("%s %s  ·  [%s] %s  ·  %s [%s]"),
+        const FString HoldText = FString::Printf(TEXT("%s %s  ·  [%s] %s  ·  [%s] %s"),
             FgPalette::Loc(bThai, TEXT("HOLDING"), TEXT("กำลังคาบ")),
             *Mode->GetHeldPreyName().ToUpper(),
-            *SwallowKey,
-            FgPalette::Loc(bThai, TEXT("SWALLOW"), TEXT("กลืน")),
-            FgPalette::Loc(bThai, TEXT("RELEASE"), TEXT("ปล่อย")),
-            *BiteKey);
-        const FVector2D Tsz = MeasureVecText(HoldText, 15, FallbackFont);
-        DrawVecText(HoldText, (Canvas->SizeX - Tsz.X) * 0.5f, Canvas->SizeY - 140.f, FgPalette::GoldAccent, 15, FallbackFont, true);
+            *SwallowKey, FgPalette::Loc(bThai, TEXT("SWALLOW"), TEXT("กลืน")),
+            *BiteKey, FgPalette::Loc(bThai, TEXT("RELEASE"), TEXT("ปล่อย")));
+        const FVector2D Tsz = MeasureVecText(HoldText, 13, FallbackFont);
+        const float Pw = Tsz.X + 34.f;
+        DrawGlassCard((W - Pw) * 0.5f, H - 178.f, Pw, 28.f, 6.f, FgPalette::GoldAccent, 1.f, false);
+        DrawVecText(HoldText, (W - Tsz.X) * 0.5f, H - 172.f, FgPalette::GoldAccent, 13, FallbackFont, true);
     }
     else if (Meal.bAvailable && !Mode->IsRoundWon())
     {
-        const FString Prompt = FString::Printf(TEXT("[%s] %s"), *SwallowKey, *Meal.Label.ToUpper());
-        const FVector2D Tsz = MeasureVecText(Prompt, 15, FallbackFont);
-        DrawVecText(Prompt, (Canvas->SizeX - Tsz.X) * 0.5f, Canvas->SizeY - 140.f, FgPalette::AquaAccent, 15, FallbackFont, true);
+        const FString Prompt = FString::Printf(TEXT("[%s]  %s"), *SwallowKey, *Meal.Label.ToUpper());
+        const FVector2D Tsz = MeasureVecText(Prompt, 13, FallbackFont);
+        const float Pw = Tsz.X + 32.f;
+        DrawGlassCard((W - Pw) * 0.5f, H - 178.f, Pw, 28.f, 6.f, FgPalette::AquaAccent, 1.f, false);
+        DrawVecText(Prompt, (W - Tsz.X) * 0.5f, H - 172.f, FgPalette::AquaAccent, 13, FallbackFont, true);
     }
 
-    // 8. Top-Center Victory / Evolution / Threat Banner
+    // 8. Top-Center Victory / Event / Evolution / Warning Glass Banners (positioned cleanly below Telemetry!)
+    auto DrawTopBanner = [&](const FString& Text, const FLinearColor& Accent, int32 Px = 16)
+    {
+        const FVector2D Tsz = MeasureVecText(Text, Px, FallbackFont);
+        const float Pw = Tsz.X + 44.f;
+        const float Bx = (W - Pw) * 0.5f;
+        const float By = 112.f;
+        DrawGlassCard(Bx, By, Pw, 38.f, 8.f, Accent, 1.f, true);
+        DrawVecText(Text, Bx + 22.f, By + (38.f - Tsz.Y) * 0.5f - 1.f, Accent, Px, FallbackFont, true);
+    };
+
     if (Mode->IsRoundWon())
     {
         const FString Banner = Mode->GetDiveMode() == ENurseryDiveMode::Timed
             ? FString::Printf(TEXT("%s %d/100  ·  [R]"), FgPalette::Loc(bThai, TEXT("VICTORY! SCORE"), TEXT("ชนะแล้ว! คะแนน")), Mode->GetTimedScore(Player))
             : FgPalette::Loc(bThai, TEXT("APEX STAGE 4!  ·  PRESS [R] TO PLAY AGAIN"), TEXT("ถึงขั้นสูงสุด STAGE 4!  ·  กด [R] เล่นอีกครั้ง"));
-        const FVector2D Tsz = MeasureVecText(Banner, 24, FallbackFont);
-        DrawVecText(Banner, (Canvas->SizeX - Tsz.X) * 0.5f, 38.f, FgPalette::GoldAccent, 24, FallbackFont, true);
+        DrawTopBanner(Banner, FgPalette::GoldAccent, 20);
     }
     else if (Mode->IsRoundLost())
     {
@@ -3911,78 +4428,54 @@ void ANurseryHUD::DrawHUD()
         const FString Banner = Mode->GetDiveMode() == ENurseryDiveMode::Survival
             ? FString::Printf(TEXT("%s %02d:%02d  ·  [R]"), FgPalette::Loc(bThai, TEXT("DEVOURED · SURVIVED"), TEXT("ถูกกินแล้ว · รอดชีวิตได้")), SurvSec / 60, SurvSec % 60)
             : FString::Printf(TEXT("%s %d/100  ·  [R]"), FgPalette::Loc(bThai, TEXT("TIME UP · SCORE"), TEXT("หมดเวลา · คะแนน")), Mode->GetTimedScore(Player));
-        const FVector2D Tsz = MeasureVecText(Banner, 24, FallbackFont);
-        DrawVecText(Banner, (Canvas->SizeX - Tsz.X) * 0.5f, 38.f, FgPalette::HealthRed, 24, FallbackFont, true);
+        DrawTopBanner(Banner, FgPalette::HealthRed, 20);
     }
     else if (Mode->GetOceanEventBannerTime() > 0.f)
     {
-        const FString EvText = Mode->GetOceanEventBannerText();
-        const FVector2D Esv = MeasureVecText(EvText, 18, FallbackFont);
-        const float PillW = Esv.X + 36.f;
-        const float PillX = (Canvas->SizeX - PillW) * 0.5f;
         const FLinearColor EvAccent = Mode->GetActiveOceanEvent() == EOceanEventKind::SharkRaid
             ? FgPalette::HealthRed
             : (Mode->GetActiveOceanEvent() == EOceanEventKind::GiantCarcass ? FgPalette::GoldAccent : FgPalette::AquaAccent);
-        DrawChamferPanel(PillX, 34.f, PillW, 38.f, 8.f, FgPalette::DarkBezel, EvAccent, 0.06f);
-        DrawVecText(EvText, PillX + 18.f, 43.f, EvAccent, 18, FallbackFont, true);
+        DrawTopBanner(Mode->GetOceanEventBannerText(), EvAccent, 16);
     }
     else if (Mode->GetDiscoveryBannerTime() > 0.f)
     {
-        const FString DiscText = Mode->GetDiscoveryBannerText();
-        const FVector2D Dsz = MeasureVecText(DiscText, 17, FallbackFont);
-        const float PillW = Dsz.X + 36.f;
-        const float PillX = (Canvas->SizeX - PillW) * 0.5f;
-        DrawChamferPanel(PillX, 34.f, PillW, 38.f, 8.f, FgPalette::DarkBezel, FgPalette::MorayEmerald, 0.07f);
-        DrawVecText(DiscText, PillX + 18.f, 43.f, FgPalette::MorayEmerald, 17, FallbackFont, true);
+        DrawTopBanner(Mode->GetDiscoveryBannerText(), FgPalette::MorayEmerald, 15);
     }
     else if (Mode->GetContractToastTime() > 0.f)
     {
-        const FString CText = Mode->GetContractToastText();
-        const FVector2D Csz = MeasureVecText(CText, 16, FallbackFont);
-        const float PillW = Csz.X + 36.f;
-        const float PillX = (Canvas->SizeX - PillW) * 0.5f;
-        DrawChamferPanel(PillX, 34.f, PillW, 38.f, 8.f, FgPalette::DarkBezel, FgPalette::GoldAccent, 0.07f);
-        DrawVecText(CText, PillX + 18.f, 44.f, FgPalette::GoldAccent, 16, FallbackFont, true);
+        DrawTopBanner(Mode->GetContractToastText(), FgPalette::GoldAccent, 15);
     }
     else if (Mode->GetTutorialDoneBannerTime() > 0.f)
     {
-        const FString TText = FgPalette::Loc(bThai,
+        DrawTopBanner(FgPalette::Loc(bThai,
             TEXT("FIRST DIVE TRAINING COMPLETE!  +40 PEARLS FOR EVOLUTION LAB"),
-            TEXT("ผ่านการฝึกดำน้ำครั้งแรกแล้ว!  รับ +40 ไข่มุกไว้อัปเกรดที่ศูนย์วิวัฒนาการ"));
-        const FVector2D Tsz = MeasureVecText(TText, 16, FallbackFont);
-        const float PillW = Tsz.X + 36.f;
-        const float PillX = (Canvas->SizeX - PillW) * 0.5f;
-        DrawChamferPanel(PillX, 34.f, PillW, 38.f, 8.f, FgPalette::DarkBezel, FgPalette::GoldAccent, 0.08f);
-        DrawVecText(TText, PillX + 18.f, 44.f, FgPalette::GoldAccent, 16, FallbackFont, true);
+            TEXT("ผ่านการฝึกดำน้ำครั้งแรกแล้ว!  รับ +40 ไข่มุกไว้อัปเกรดที่ศูนย์วิวัฒนาการ")),
+            FgPalette::GoldAccent, 14);
     }
     else if (Player->GetGrowthBannerTime() > 0.f)
     {
-        const FString Banner = FString::Printf(TEXT("STAGE %d  ·  %s %d"), Stage, FgPalette::Loc(bThai, TEXT("DAMAGE"), TEXT("พลังกัด")), Player->GetBiteDamage());
-        const FVector2D Tsz = MeasureVecText(Banner, 26, FallbackFont);
-        DrawVecText(Banner, (Canvas->SizeX - Tsz.X) * 0.5f, 42.f, FgPalette::GoldAccent, 26, FallbackFont, true);
+        DrawTopBanner(FString::Printf(TEXT("STAGE %d EVOLVED  ·  %s %d"), Stage,
+            FgPalette::Loc(bThai, TEXT("ATK"), TEXT("พลังกัด")), Player->GetBiteDamage()),
+            FgPalette::GoldAccent, 20);
     }
     else if (bLowHealth)
     {
-        const FString Warn = FgPalette::Loc(bThai, TEXT("LOW HEALTH — EAT OR RETREAT"), TEXT("เลือดต่ำมาก — รีบหาอาหารหรือหนี!"));
-        const FVector2D Tsz = MeasureVecText(Warn, 18, FallbackFont);
-        DrawVecText(Warn, (Canvas->SizeX - Tsz.X) * 0.5f, 44.f, FgPalette::HealthRed, 18, FallbackFont, true);
+        DrawTopBanner(FgPalette::Loc(bThai, TEXT("CRITICAL VITALITY — EAT OR RETREAT"), TEXT("เลือดต่ำวิกฤต — รีบหาอาหารหรือหนี!")),
+            FgPalette::HealthRed, 15);
     }
     else if (Player->GetLeviathanDeflectTime() > 0.f)
     {
-        const FString Warn = FgPalette::Loc(bThai,
-            TEXT("WHALE SHARK TOO MASSIVE TO BITE! RIDE ITS SLIPSTREAM INSTEAD"),
-            TEXT("ฉลามวาฬตัวใหญ่เกินกว่าจะกัดได้! ว่ายเกาะกระแสน้ำด้านข้างเพื่อเร่งความเร็ว"));
-        const FVector2D Tsz = MeasureVecText(Warn, 16, FallbackFont);
-        DrawVecText(Warn, (Canvas->SizeX - Tsz.X) * 0.5f, 44.f, FgPalette::AquaAccent, 16, FallbackFont, true);
+        DrawTopBanner(FgPalette::Loc(bThai,
+            TEXT("WHALE SHARK TOO MASSIVE TO BITE — RIDE ITS SLIPSTREAM!"),
+            TEXT("ฉลามวาฬตัวใหญ่เกินกว่าจะกัด — ว่ายเกาะกระแสน้ำด้านข้างเพื่อเร่งความเร็ว!")),
+            FgPalette::AquaAccent, 14);
     }
     else if (Mode->IsPlayerThreatened() && !Mode->IsRoundWon())
     {
-        const FString Warn = FString::Printf(TEXT("%s [%s] %s"),
-            FgPalette::Loc(bThai, TEXT("! PREDATOR STALKING — USE"), TEXT("! นักล่ากำลังไล่ล่า — กด")),
-            *AbilKey,
-            FgPalette::Loc(bThai, TEXT("OR EVADE"), TEXT("หรือหลบหนี")));
-        const FVector2D Tsz = MeasureVecText(Warn, 16, FallbackFont);
-        DrawVecText(Warn, (Canvas->SizeX - Tsz.X) * 0.5f, 44.f, FgPalette::GoldAccent, 16, FallbackFont, true);
+        DrawTopBanner(FString::Printf(TEXT("%s [%s] %s"),
+            FgPalette::Loc(bThai, TEXT("PREDATOR LOCKED ON — USE"), TEXT("นักล่าล็อกเป้าหมาย — กด")),
+            *AbilKey, FgPalette::Loc(bThai, TEXT("OR EVADE"), TEXT("หรือหักหลบ"))),
+            FgPalette::AmberWarn, 14);
     }
 
     // 9. Bite Teeth Crosshair, Suction Ring & Floating Damage Numbers
@@ -4032,44 +4525,41 @@ void ANurseryHUD::DrawHUD()
             FLinearColor(1.f, 0.86f, 0.28f, Alpha), 22, FallbackFont, true);
     }
 
-    // 9B. #151 Directional Accessibility Audio Subtitles (bottom-center above gauge cluster) & #152 Achievement Unlocked Toast!
+    // 9B. #151 Directional Accessibility Audio Subtitles & #152 AAA v4 Glass Achievement Toast!
     if (Session == ENurserySessionState::Playing && Mode->IsAudioSubtitlesEnabled())
     {
         const TArray<FAudioSubtitleEntry>& Subs = Mode->GetActiveSubtitles();
-        float SubY = Canvas->SizeY - 178.f;
+        float SubY = H - 210.f;
         for (int32 s = Subs.Num() - 1; s >= 0; --s)
         {
             const FAudioSubtitleEntry& E = Subs[s];
             const float Alpha = FMath::Clamp(E.TimeRemaining / 0.65f, 0.f, 1.f);
-            const FVector2D Ssz = MeasureVecText(E.Text, 13, FallbackFont);
-            const float Pw = Ssz.X + 28.f;
-            const float Px = (Canvas->SizeX - Pw) * 0.5f;
-            DrawChamferPanel(Px, SubY, Pw, 26.f, 5.f,
-                FLinearColor(0.008f, 0.014f, 0.024f, 0.88f * Alpha),
-                FgPalette::WithAlpha(E.Color, 0.78f * Alpha), 0.03f * Alpha);
-            DrawVecText(E.Text, Px + 14.f, SubY + 5.f, FgPalette::WithAlpha(E.Color, Alpha), 13, FallbackFont, true);
-            SubY -= 30.f;
+            const FVector2D Ssz = MeasureVecText(E.Text, 12, FallbackFont);
+            const float Pw = Ssz.X + 32.f;
+            const float Px = (W - Pw) * 0.5f;
+            DrawHGrad(Px, SubY, Pw, 25.f, Navy, 0.82f * Alpha, 0.82f * Alpha);
+            DrawRect(FgPalette::WithAlpha(E.Color, 0.95f * Alpha), Px, SubY + 2.f, 3.f, 21.f);
+            DrawVecText(E.Text, Px + 16.f, SubY + 4.f, FgPalette::WithAlpha(E.Color, Alpha), 12, FallbackFont, true);
+            SubY -= 29.f;
         }
     }
 
     if (Mode->GetAchievementToastTime() > 0.f)
     {
         const float Alpha = FMath::Clamp(Mode->GetAchievementToastTime() / 0.7f, 0.f, 1.f);
-        const float Tw = 356.f, Th = 62.f;
-        const float Tx = Canvas->SizeX - Tw - 22.f;
-        const float Ty = Canvas->SizeY - Th - 22.f;
-        DrawChamferPanel(Tx, Ty, Tw, Th, 9.f,
-            FLinearColor(0.05f, 0.09f, 0.14f, 0.95f * Alpha),
-            FgPalette::WithAlpha(FgPalette::GoldAccent, Alpha), 0.10f * Alpha);
-        DrawArcSegment(FVector2D(Tx + 28.f, Ty + 31.f), 0.f, 14.f, 0.f, 360.f,
+        const float Tw = 352.f, Th = 64.f;
+        const float Tx = W - Tw - 22.f;
+        const float Ty = H - Th - 22.f;
+        DrawGlassCard(Tx, Ty, Tw, Th, 9.f, FgPalette::GoldAccent, Alpha, true);
+        DrawDiamondMarker(FVector2D(Tx + 28.f, Ty + 32.f), 13.f,
             FgPalette::WithAlpha(FgPalette::GoldAccent, Alpha),
-            FgPalette::WithAlpha(FLinearColor(0.95f, 0.45f, 0.08f, 1.f), Alpha));
+            FgPalette::WithAlpha(FgPalette::TextWhite, 0.85f * Alpha));
         DrawVecText(FgPalette::Loc(bThai, TEXT("TROPHY UNLOCKED  ·  +20 PEARLS"), TEXT("ปลดล็อกถ้วยรางวัล  ·  +20 ไข่มุก")),
-            Tx + 52.f, Ty + 8.f, FgPalette::WithAlpha(FgPalette::GoldAccent, Alpha), 10, FallbackFont, true);
-        DrawVecText(Mode->GetAchievementToastTitle(), Tx + 52.f, Ty + 24.f,
+            Tx + 50.f, Ty + 9.f, FgPalette::WithAlpha(FgPalette::GoldAccent, Alpha), 10, FallbackFont, true);
+        DrawVecText(Mode->GetAchievementToastTitle(), Tx + 50.f, Ty + 24.f,
             FgPalette::WithAlpha(FgPalette::TextWhite, Alpha), 14, FallbackFont, true);
-        DrawVecText(Mode->GetAchievementToastDesc(), Tx + 52.f, Ty + 43.f,
-            FgPalette::WithAlpha(FgPalette::AquaAccent, Alpha), 10, FallbackFont, false);
+        DrawVecText(Mode->GetAchievementToastDesc(), Tx + 50.f, Ty + 43.f,
+            FgPalette::WithAlpha(FgPalette::TextMuted, Alpha), 10, FallbackFont, false);
     }
 
     // 10. Pause Modal (Mouse-Clickable + Full Gamepad Navigation + Tabbed Settings + Custom Aquatic Cursor!)
@@ -4084,16 +4574,16 @@ void ANurseryHUD::DrawHUD()
         return;
     }
 
-    // 11. Toggleable Dynamic Controls Overlay ([H])
+    // 11. Toggleable Dynamic Controls Overlay ([H]) — AAA v4 Glass Card
     if (Mode->IsHelpVisible())
     {
-        const float Hx = 20.f;
-        const float Hy = 94.f;
-        DrawChamferPanel(Hx, Hy, 464.f, 236.f, 8.f, FgPalette::DarkBezel, FgPalette::RimLight, 0.04f);
+        const float Hx = 22.f;
+        const float Hy = 98.f;
+        DrawGlassCard(Hx, Hy, 464.f, 238.f, 9.f, FgPalette::AquaAccent, 1.f, false);
         DrawVecText(FString::Printf(TEXT("%s  ([%s] %s)"),
             FgPalette::Loc(bThai, TEXT("CONTROLS"), TEXT("ปุ่มควบคุม")),
             *HelpKey, FgPalette::Loc(bThai, TEXT("CLOSE"), TEXT("ปิด"))),
-            Hx + 16.f, Hy + 10.f, FgPalette::GoldAccent, 15, FallbackFont, false);
+            Hx + 18.f, Hy + 12.f, FgPalette::AquaAccent, 14, FallbackFont, true);
 
         const FString MoveLine = FString::Printf(TEXT("[%s/%s/%s/%s] %s  |  [%s/%s] %s"),
             *Mode->GetKeybindLabel(ENurseryKeyAction::SwimForward),
@@ -4104,29 +4594,29 @@ void ANurseryHUD::DrawHUD()
             *Mode->GetKeybindLabel(ENurseryKeyAction::SwimUp),
             *Mode->GetKeybindLabel(ENurseryKeyAction::SwimDown),
             FgPalette::Loc(bThai, TEXT("Up/Down"), TEXT("ขึ้น/ลง")));
-        DrawVecText(MoveLine, Hx + 16.f, Hy + 40.f, FgPalette::TextWhite, 13, FallbackFont, false);
+        DrawVecText(MoveLine, Hx + 18.f, Hy + 42.f, FgPalette::TextWhite, 13, FallbackFont, false);
 
         DrawVecText(FString::Printf(TEXT("[%s] %s  |  [%s] %s"),
             *Mode->GetKeybindLabel(ENurseryKeyAction::Sprint),
             FgPalette::Loc(bThai, TEXT("Sprint"), TEXT("เร่งว่าย")),
             *BiteKey,
             FgPalette::Loc(bThai, TEXT("Bite / Hold Prey"), TEXT("กัด / คาบเหยื่อ"))),
-            Hx + 16.f, Hy + 66.f, FgPalette::TextWhite, 13, FallbackFont, false);
+            Hx + 18.f, Hy + 68.f, FgPalette::TextWhite, 13, FallbackFont, false);
 
         DrawVecText(FString::Printf(TEXT("[%s] %s  |  [%s] %s"),
             *SwallowKey,
             FgPalette::Loc(bThai, TEXT("Swallow / Eat"), TEXT("กลืน / กินอาหาร")),
             *InteractKey,
             FgPalette::Loc(bThai, TEXT("Tend Nest"), TEXT("วางไข่ / ป้อนลูกปลา"))),
-            Hx + 16.f, Hy + 92.f, FgPalette::TextWhite, 13, FallbackFont, false);
+            Hx + 18.f, Hy + 94.f, FgPalette::TextWhite, 13, FallbackFont, false);
 
         DrawVecText(FString::Printf(TEXT("[%s] %s"),
             *AbilKey,
             FgPalette::Loc(bThai, TEXT("Species Ability (Lunge / Dart / Coil)"), TEXT("สกิลสายพันธุ์ (พุ่งกัด / พุ่งหนี / ฉก)"))),
-            Hx + 16.f, Hy + 118.f, FgPalette::GoldAccent, 13, FallbackFont, false);
+            Hx + 18.f, Hy + 120.f, FgPalette::GoldAccent, 13, FallbackFont, false);
 
         DrawVecText(FgPalette::Loc(bThai, TEXT("Mouse Wheel : Zoom camera in / out"), TEXT("ลูกกลิ้งเมาส์ : ซูมกล้องเข้า-ออก")),
-            Hx + 16.f, Hy + 144.f, FgPalette::TextWhite, 13, FallbackFont, false);
+            Hx + 18.f, Hy + 146.f, FgPalette::TextWhite, 13, FallbackFont, false);
 
         DrawVecText(FString::Printf(TEXT("[%s] %s  |  [%s] %s  |  [%s] FPS"),
             *PauseKey,
@@ -4134,12 +4624,12 @@ void ANurseryHUD::DrawHUD()
             *Mode->GetKeybindLabel(ENurseryKeyAction::PhotoMode),
             FgPalette::Loc(bThai, TEXT("Photo Mode"), TEXT("ถ่ายภาพ")),
             *Mode->GetKeybindLabel(ENurseryKeyAction::PerfFps)),
-            Hx + 16.f, Hy + 170.f, FgPalette::AquaAccent, 13, FallbackFont, false);
+            Hx + 18.f, Hy + 172.f, FgPalette::AquaAccent, 13, FallbackFont, false);
 
         DrawVecText(FgPalette::Loc(bThai,
             TEXT("Tip: Press Pause -> Main Hub to change Fish, Map, or Mode"),
             TEXT("หมายเหตุ: กดพักเกม -> กลับหน้าหลัก เพื่อเปลี่ยนปลา แผนที่ หรือโหมด")),
-            Hx + 16.f, Hy + 198.f, FgPalette::MorayEmerald, 12, FallbackFont, false);
+            Hx + 18.f, Hy + 200.f, FgPalette::MorayEmerald, 12, FallbackFont, false);
     }
 
     LastMousePos = MousePos;
