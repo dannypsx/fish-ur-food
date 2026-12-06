@@ -79,9 +79,6 @@ private:
     FVector2D MeasureVecText(const FString& Text, int32 PixelSize, UFont* FallbackFont) const;
     void DrawVecText(const FString& Text, float X, float Y, const FLinearColor& Color,
         int32 PixelSize, UFont* FallbackFont, bool bOutline = true);
-    void DrawPill(float X, float Y, float W, float H, const FLinearColor& Fill, const FLinearColor& Border);
-    void DrawChamferPanel(float X, float Y, float W, float H, float Cut,
-        const FLinearColor& Fill, const FLinearColor& Border, float SheenAlpha = 0.08f);
     void DrawHGrad(float X, float Y, float W, float H, const FLinearColor& Color, float A0, float A1);
     void DrawVGrad(float X, float Y, float W, float H, const FLinearColor& Color, float A0, float A1);
     void DrawFlatVecText(const FString& Text, float X, float Y, const FLinearColor& Color,
@@ -96,8 +93,9 @@ private:
         const FLinearColor& Fill, const FLinearColor& Border, float TopSheenAlpha = 0.06f);
     void DrawFantasyStar(const FVector2D& Centre, float Radius, const FLinearColor& Color);
     void DrawSoftGlowOrb(const FVector2D& Centre, float Radius, const FLinearColor& Color);
-    void DrawGlassCard(float X, float Y, float W, float H, float Cut,
+    void DrawGlassCard(float X, float Y, float W, float H, float Radius,
         const FLinearColor& AccentColor, float Alpha = 1.f, bool bHighlighted = false);
+    void DrawPrestigeStarBadge(float RightX, float TopY, int32 PrestigeLevel, bool bThai, UFont* FallbackFont, float Alpha = 1.f);
     float RegisterUiItem(float X, float Y, float W, float H, FName Action, int32 Payload, bool& bOutHover);
     bool DrawHeroCtaButton(float X, float Y, float W, float H, const FString& Label, const FString& SubLabel,
         FName Action, int32 Payload, const FLinearColor& BaseCol, const FLinearColor& HoverCol,
@@ -122,6 +120,7 @@ private:
     void DrawSettingsModal(ANurseryPreviewMode* Mode, UFont* FallbackFont);
     void DrawPauseModal(ANurseryPreviewMode* Mode, UFont* FallbackFont);
     void DrawDeathModal(ANurseryPreviewMode* Mode, UFont* FallbackFont);
+    void DrawOvergrowthFinaleModal(ANurserySwimmer* Player, ANurseryPreviewMode* Mode, UFont* FallbackFont);
     void ProcessGamepadUiNavigation(APlayerController* PC, ANurserySwimmer* Player, ANurseryPreviewMode* Mode);
     void ExecuteButtonAction(const FUiButton& Btn, ANurserySwimmer* Player, ANurseryPreviewMode* Mode);
 
@@ -169,6 +168,7 @@ private:
     int32 LastContractProgressSum = 0;
     float TopRightRevealTimer = 0.f;
     float TopRightRevealAlpha = 0.f;
+    float OvergrowthFinaleElapsed = 0.f;
 
     void DrawDiamondMarker(const FVector2D& Centre, float Radius, const FLinearColor& Fill, const FLinearColor& Border);
     void DrawPeripheralThreatArc(const ANurserySwimmer* Player, const ANurseryPreviewMode* Mode);
