@@ -157,7 +157,9 @@ bool ANurseryPreviewMode::AdvancePredatorHunt(FReefFish& Predator, float DeltaSe
     const FVector PlayerPos = Player ? Player->GetActorLocation() : Position;
     const double DistanceSq = FVector::DistSquared(Position, PlayerPos);
     const bool bWhaleRefuge = Player && Player->IsInWhaleSlipstream();
-    const bool bSheltered = bWhaleRefuge || (Player && Player->IsClownfish() && IsPlayerInShelter(PlayerPos));
+    const bool bSheltered = bWhaleRefuge
+        || (Player && Player->IsAirborne())
+        || (Player && Player->IsClownfish() && IsPlayerInShelter(PlayerPos));
     const double EffectiveDetect = DetectionRange * (Player ? static_cast<double>(GetMutationStealthDetectMult(Player->GetPlayerSpecies())) : 1.0);
     const bool bVisible = Player && !bSheltered && DistanceSq <= FMath::Square(EffectiveDetect)
         && !BlocksSight(Position, PlayerPos);
@@ -490,6 +492,7 @@ void ANurseryPreviewMode::AdvanceApexBoss(FReefFish& Boss, float DeltaSeconds, A
     const FVector PlayerPos = Player ? Player->GetActorLocation() : Position;
     const double DistSq = FVector::DistSquared(Position, PlayerPos);
     const bool bSheltered = (Player && Player->IsInWhaleSlipstream())
+        || (Player && Player->IsAirborne())
         || (Player && Player->IsClownfish() && IsPlayerInShelter(PlayerPos))
         || (Player && Player->HasReefDartEvasion());
     const double DetectRange = (bOldScar ? 1280.0 : (bIronjaw ? 1180.0 : 1040.0))

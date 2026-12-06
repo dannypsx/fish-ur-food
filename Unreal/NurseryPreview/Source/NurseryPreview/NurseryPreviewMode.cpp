@@ -146,14 +146,20 @@ namespace
         const double Z = Forward * .01;
         const double X = Across * .01;
         const double Drop = FMath::Clamp((Z - 4.0) / 26.0, 0.0, 1.0);
-        // Sculpted multi-octave Andaman reef seabed (#140): rolling dunes + sand-current ripples + reef scour hollows!
+        // Sculpted multi-octave Andaman reef seabed (#140) + Phase 2 (#160) 260m 3-Ring Depth Zones (4-28m)!
+        // Preserves R <= 3300cm 100% identically so every inner reef site, arch, den & smoke test stays millimeter-exact!
         const double Macro = 1.4 * FMath::Sin(.135 * X) + 1.2 * FMath::Cos(.17 * Z);
         const double Dunes = 0.28 * FMath::Sin(.41 * X + .32 * Z) * FMath::Cos(.29 * Z - .24 * X)
             + 0.14 * FMath::Sin(.85 * X - .73 * Z)
             + 0.055 * FMath::Sin(2.15 * X + 1.45 * Z + 0.6 * FMath::Cos(0.55 * Z));
         const double EdgeDist = FMath::Sqrt(Forward * Forward + Across * Across);
-        const double Rim = FMath::SmoothStep(3300.0, 4800.0, EdgeDist) * 3.8;
-        return 100.0 * (-7.0 + Macro + Dunes - 5.0 * Drop * Drop * (3.0 - 2.0 * Drop) + Rim);
+        // Ring 2 (Mid Reef Terraces, R = 48..98m -> ~9-17m deep), Ring 3 (Outer Deep Drop-Off, R = 98..132m -> ~17-27m deep),
+        // and natural abyssal ocean slope beyond R = 128m (never an artificial sand wall around the horizon!).
+        const double MidTerraceDrop = FMath::SmoothStep(4400.0, 8600.0, EdgeDist) * -5.4;
+        const double OuterTrenchDrop = FMath::SmoothStep(9200.0, 12400.0, EdgeDist) * -7.8;
+        const double OuterAbyssFade = FMath::SmoothStep(12800.0, 16500.0, EdgeDist) * -6.5;
+        return 100.0 * (-7.0 + Macro + Dunes - 5.0 * Drop * Drop * (3.0 - 2.0 * Drop)
+            + MidTerraceDrop + OuterTrenchDrop + OuterAbyssFade);
     }
 
     UStaticMesh* FindMesh(const TCHAR* Path, const TCHAR* Fallback = TEXT("/Engine/BasicShapes/Cube.Cube"))
@@ -250,9 +256,9 @@ namespace
         Surface->RegisterComponent();
         Surface->SetCollisionProfileName(TEXT("BlockAll"));
         Surface->SetCollisionObjectType(ECC_WorldStatic);
-        // #140 High-resolution 181x181 sculpted seabed (64,800 tris) with RVT-style VertexColor blending (R=Coral Rubble/Scour, G=Steep Bedrock, B=Depth)!
-        constexpr int32 Side = 181;
-        constexpr double Step = 60.;
+        // #140 / Phase 2 (#160): Expansive 332m x 332m (191x191) sculpted 3-zone Andaman seabed with RVT-style VertexColor blending!
+        constexpr int32 Side = 191;
+        constexpr double Step = 175.;
         TArray<FVector> Vertices, Normals;
         TArray<int32> Indices;
         TArray<FVector2D> UV;
@@ -858,6 +864,17 @@ void ANurserySwimmer::ResetToStart(const FVector& StartLocation, EPlayerSpecies 
     AbilityCooldownRemaining = 0.f;
     SuctionTimer = 0.f;
     bActiveSprint = false;
+    SwimMedium = ESwimMedium::Underwater;
+    AirVelocity = FVector::ZeroVector;
+    AirElapsed = 0.f;
+    AirRollAngle = 0.f;
+    BreachPeakZ = NurseryOcean::WaterSurfaceBaseZ;
+    LastBreachPeakMeters = 0.f;
+    BreachBannerTimer = 0.f;
+    PorpoiseChain = 0;
+    PorpoiseWindowTimer = 0.f;
+    SpearBoostTimer = 0.f;
+    ReentryPlungeTimer = 0.f;
     bSprintExhausted = false;
     Gut = 0.f;
     Digested = 0.f;
@@ -881,6 +898,48 @@ void ANurserySwimmer::ResetToStart(const FVector& StartLocation, EPlayerSpecies 
     Fish->SetScalarParameterValueOnMaterials(TEXT("PecRow"), IsClownfish() ? 1.f : 0.6f);
     SwimPhase = 0.f;
     AdvanceSwimPhase(0.f, 0.f);
+}
+
+void ANurserySwimmer::SimulateSurfaceControls(float ForwardIn, float VerticalIn, bool bSprintIn)
+{
+    SwimInput.X = FMath::Clamp(ForwardIn, -1.f, 1.f);
+    VerticalInput = FMath::Clamp(VerticalIn, -1.f, 1.f);
+    bSprinting = bSprintIn;
+    if (bSprintIn)
+        bSprintExhausted = false;
+}
+
+void ANurserySwimmer::TriggerBreachLaunch(const FVector& RawVelocity, bool bCarryingPrey)
+{
+    // Phase 2 (#162): Pure Momentum Cinematic Arcade Breach (2.5-3.8m apex) tuned per species!
+    const float SpeciesBoost = IsMoray() ? 1.44f : (IsClownfish() ? 1.24f : 1.38f);
+    const float MinLaunchVz = IsMoray() ? 760.f : (IsClownfish() ? 620.f : 740.f);
+    const float MaxLaunchVz = IsMoray() ? 980.f : (IsClownfish() ? 800.f : 950.f);
+
+    // Porpoise Chain (x1..x3) rewards smooth Spear Re-Entry rhythm with +15% extra height per chain tier!
+    const float ChainMult = 1.0f + 0.15f * static_cast<float>(FMath::Clamp(PorpoiseChain, 0, 3));
+    // Carrying a fish in your jaws during a breach looks epic and feels weighty (-20% launch height)!
+    const float PreyWeightMult = bCarryingPrey ? 0.80f : 1.0f;
+
+    const float RawVz = static_cast<float>(FMath::Max(RawVelocity.Z, 340.0));
+    const float LaunchVz = FMath::Clamp(RawVz * SpeciesBoost, MinLaunchVz, MaxLaunchVz) * ChainMult * PreyWeightMult;
+    const FVector HorizVel(RawVelocity.X, RawVelocity.Y, 0.0);
+    const FVector BoostedHoriz = HorizVel.SizeSquared() > 100.0
+        ? HorizVel * 1.12
+        : GetActorForwardVector().GetSafeNormal2D() * 440.0;
+
+    AirVelocity = FVector(BoostedHoriz.X, BoostedHoriz.Y, static_cast<double>(LaunchVz));
+    SwimMedium = ESwimMedium::Airborne;
+    AirElapsed = 0.f;
+    AirRollAngle = 0.f;
+    BreachPeakZ = GetActorLocation().Z;
+    ReentryPlungeTimer = 0.f;
+
+    if (ANurseryPreviewMode* Mode = GetWorld() ? Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()) : nullptr)
+    {
+        Mode->TriggerGamepadHaptics(0.46f, 0.11f, false);
+    }
+    NurseryAudio::PlayAbilityCue(GetWorld(), !IsClownfish());
 }
 
 void ANurserySwimmer::Tick(float DeltaSeconds)
@@ -1048,7 +1107,8 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     }
 
     // #132 Advance Feeding Frenzy Combo & Active Frenzy Timers
-    if (ComboTimer > 0.f)
+    // Phase 2 (#163): Freeze ComboTimer while soaring Airborne so mid-hunt breaches never drop your streak!
+    if (ComboTimer > 0.f && SwimMedium != ESwimMedium::Airborne)
     {
         ComboTimer = FMath::Max(0.f, ComboTimer - DeltaSeconds);
         if (ComboTimer <= 0.f)
@@ -1060,6 +1120,18 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     }
     if (FrenzyTimeRemaining > 0.f)
         FrenzyTimeRemaining = FMath::Max(0.f, FrenzyTimeRemaining - DeltaSeconds);
+    if (SpearBoostTimer > 0.f)
+        SpearBoostTimer = FMath::Max(0.f, SpearBoostTimer - DeltaSeconds);
+    if (BreachBannerTimer > 0.f)
+        BreachBannerTimer = FMath::Max(0.f, BreachBannerTimer - DeltaSeconds);
+    if (ReentryPlungeTimer > 0.f)
+        ReentryPlungeTimer = FMath::Max(0.f, ReentryPlungeTimer - DeltaSeconds);
+    if (PorpoiseWindowTimer > 0.f)
+    {
+        PorpoiseWindowTimer = FMath::Max(0.f, PorpoiseWindowTimer - DeltaSeconds);
+        if (PorpoiseWindowTimer <= 0.f && SwimMedium != ESwimMedium::Airborne)
+            PorpoiseChain = 0;
+    }
 
     constexpr float SprintDrainPerSecond = 20.f;
     constexpr float StaminaRecoveryPerSecond = 25.f;
@@ -1073,22 +1145,27 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     else if (Stamina >= SprintResumeStamina)
         bSprintExhausted = false;
 
-    bActiveSprint = bSprinting && SwimInput.X > 0.f && (!bSprintExhausted || IsFrenzyActive());
+    const bool bAirborneNow = SwimMedium == ESwimMedium::Airborne;
+    bActiveSprint = !bAirborneNow && bSprinting && SwimInput.X > 0.f && (!bSprintExhausted || IsFrenzyActive());
     const FVector NowPos = GetActorLocation();
     bCreviceAmbush = IsMoray() && NowPos.Z <= Seabed(NowPos.X, NowPos.Y) + 145.0;
     const float GillsMult = Mode ? Mode->GetEvolutionGillsMult(Species) : 1.0f;
-    const float RecoveryMult = GillsMult * (bCreviceAmbush ? 2.0f : 1.0f) * (bInWhaleSlipstream ? 2.2f : 1.0f);
+    // Phase 2 (#161): Oxygen-rich SurfaceSkim boosts Stamina recovery by +25%; Airborne pauses drain completely!
+    const float SurfaceSkimMult = (SwimMedium == ESwimMedium::SurfaceSkim) ? 1.25f : 1.0f;
+    const float RecoveryMult = GillsMult * SurfaceSkimMult * (bCreviceAmbush ? 2.0f : 1.0f) * (bInWhaleSlipstream ? 2.2f : 1.0f);
     const float StaminaRate = IsFrenzyActive()
         ? (StaminaRecoveryPerSecond * 2.5f)
-        : (bActiveSprint ? -SprintDrainPerSecond : (bInBite ? 0.f : StaminaRecoveryPerSecond * RecoveryMult));
+        : (bAirborneNow ? 0.f : (bActiveSprint ? -SprintDrainPerSecond : (bInBite ? 0.f : StaminaRecoveryPerSecond * RecoveryMult)));
     Stamina = FMath::Clamp(Stamina + StaminaRate * DeltaSeconds, 0.f, 100.f);
     BitePunch = FMath::Max(0.f, BitePunch - DeltaSeconds * 5.f);
     OuchTime = FMath::Max(0.f, OuchTime - DeltaSeconds);
     ImpactShakeTime = FMath::Max(0.f, ImpactShakeTime - DeltaSeconds);
     LeviathanDeflectTime = FMath::Max(0.f, LeviathanDeflectTime - DeltaSeconds);
     GrowthBannerTime = FMath::Max(0.f, GrowthBannerTime - DeltaSeconds);
-    Camera->FieldOfView = 76.f - BitePunch * 3.4f + (HasCoilStrike() ? 5.5f : 0.f)
-        + (bInWhaleSlipstream ? 3.5f : 0.f) + (IsFrenzyActive() ? 6.5f : 0.f);
+    const float TargetFov = 76.f - BitePunch * 3.4f + (HasCoilStrike() ? 5.5f : 0.f)
+        + (bInWhaleSlipstream ? 3.5f : 0.f) + (IsFrenzyActive() ? 6.5f : 0.f)
+        + (bAirborneNow ? 7.5f : 0.f) + (SpearBoostTimer > 0.f ? 4.0f : 0.f);
+    Camera->FieldOfView = FMath::FInterpTo(Camera->FieldOfView, TargetFov, DeltaSeconds, 7.5f);
 
     // Advance Unity-matching BiteResolver cycle (Windup 0.14s, Contact 0.14..0.25s, Finish 0.49s, Recovery 0.32s).
     float LungeSpeed = 0.f;
@@ -1161,8 +1238,9 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     const float SlipstreamMult = bInWhaleSlipstream ? 1.28f : 1.0f;
     const float FinsMult = Mode ? Mode->GetEvolutionFinsMult(Species) : 1.0f;
     const float FrenzySpeedMult = IsFrenzyActive() ? 1.30f : 1.0f;
+    const float SpearSpeedMult = SpearBoostTimer > 0.f ? (1.28f + 0.10f * static_cast<float>(PorpoiseChain)) : 1.0f;
     const float TargetPace = SwimInput.X > 0.f
-        ? SwimInput.X * (bActiveSprint ? 700.f : 370.f) * SlipstreamMult * FinsMult * FrenzySpeedMult
+        ? SwimInput.X * (bActiveSprint ? 700.f : 370.f) * SlipstreamMult * FinsMult * FrenzySpeedMult * SpearSpeedMult
         : SwimInput.X * 135.f * FinsMult;
     // Accelerating into water uses tail thrust; releasing W glides smoothly under hydrodynamic drag!
     const float AccelRate = FMath::Abs(TargetPace) > FMath::Abs(SwimPace) ? 6.2f : 2.85f;
@@ -1193,14 +1271,145 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
 
     const FVector AbilityMove = AdvanceAbility(DeltaSeconds);
     const FVector VerticalMove(0.0, 0.0, VerticalInput * (bActiveSprint ? 260.f : 185.f) * FinsMult);
-    const FVector Velocity = SwimForward * (SwimPace * KickPulse) + LungeDir * LungeSpeed + VerticalMove;
-
-    FVector Move = Velocity * DeltaSeconds + AbilityMove;
     const FVector Position = GetActorLocation();
-    Move.X = FMath::Clamp(Position.X + Move.X, -3900., 3900.) - Position.X;
-    Move.Y = FMath::Clamp(Position.Y + Move.Y, -3900., 3900.) - Position.Y;
-    Move.Z = FMath::Clamp(Position.Z + Move.Z, Seabed(Position.X + Move.X, Position.Y + Move.Y) + 52., -55.) - Position.Z;
-    AddActorWorldOffset(Move, true);
+    const double WorldNow = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+    const double SurfaceZ = NurseryOcean::SampleWaterSurfaceZ(Position.X, Position.Y, WorldNow);
+    FVector Move = FVector::ZeroVector;
+
+    // Helper: Organic 260m circular bay soft warm return current (replaces rigid invisible square box walls!)
+    auto ApplySoftBayBoundary = [DeltaSeconds](FVector& Pos, FVector& Vel)
+    {
+        const double RadSq = Pos.X * Pos.X + Pos.Y * Pos.Y;
+        if (RadSq > FMath::Square(NurseryOcean::BayCurrentStartRadiusCm))
+        {
+            const double Rad = FMath::Sqrt(RadSq);
+            const FVector2D Inward(-Pos.X / Rad, -Pos.Y / Rad);
+            const float T = static_cast<float>(FMath::Clamp(
+                (Rad - NurseryOcean::BayCurrentStartRadiusCm)
+                / (NurseryOcean::BayPlayableRadiusCm - NurseryOcean::BayCurrentStartRadiusCm), 0.0, 1.0));
+            const double PushSpeed = 380.0 * T * T;
+            Pos.X += Inward.X * PushSpeed * DeltaSeconds;
+            Pos.Y += Inward.Y * PushSpeed * DeltaSeconds;
+            Vel.X += Inward.X * PushSpeed * 1.4 * DeltaSeconds;
+            Vel.Y += Inward.Y * PushSpeed * 1.4 * DeltaSeconds;
+            if (Rad > NurseryOcean::BayPlayableRadiusCm)
+            {
+                const double ScaleBack = NurseryOcean::BayPlayableRadiusCm / Rad;
+                Pos.X *= ScaleBack;
+                Pos.Y *= ScaleBack;
+            }
+        }
+    };
+
+    if (SwimMedium == ESwimMedium::Airborne)
+    {
+        // Phase 2 (#162): Cinematic Arcade Ballistic Breach Physics (2.5-3.8m apex + subtle apex hang-time + mid-air pitch/roll!)
+        AirElapsed += DeltaSeconds;
+        const double Gravity = FMath::Abs(AirVelocity.Z) < 165.0 ? -810.0 : -1040.0;
+        AirVelocity.Z += Gravity * DeltaSeconds;
+        AirVelocity *= FMath::Pow(0.985f, DeltaSeconds);
+
+        // Subtle 18% mid-air steering so the player can tuck their nose downward for a clean Spear Dive!
+        const FVector AimVec = FRotator(ClampedPitch, SmoothedBodyRot.Yaw, 0.f).Vector();
+        AirVelocity.X = FMath::FInterpTo(AirVelocity.X, AimVec.X * AirVelocity.Size2D(), DeltaSeconds, 1.35f);
+        AirVelocity.Y = FMath::FInterpTo(AirVelocity.Y, AimVec.Y * AirVelocity.Size2D(), DeltaSeconds, 1.35f);
+        if (ClampedPitch < -10.f && AirVelocity.Z < 140.0)
+            AirVelocity.Z += static_cast<double>(ClampedPitch) * 3.8 * DeltaSeconds;
+
+        // Expressive aerial barrel-roll / twisting arch flair on A/D!
+        if (!FMath::IsNearlyZero(SwimInput.Y))
+            AirRollAngle = FMath::Clamp(AirRollAngle + SwimInput.Y * 215.f * DeltaSeconds, -72.f, 72.f);
+        else
+            AirRollAngle = FMath::FInterpTo(AirRollAngle, 0.f, DeltaSeconds, 3.2f);
+
+        FVector NextPos = Position + AirVelocity * DeltaSeconds;
+        ApplySoftBayBoundary(NextPos, AirVelocity);
+        const double NextSurfaceZ = NurseryOcean::SampleWaterSurfaceZ(NextPos.X, NextPos.Y, WorldNow);
+        if (Mode)
+            Mode->ApplyCoastalAntiBeaching(NextPos, AirVelocity, NextSurfaceZ);
+
+        BreachPeakZ = FMath::Max(BreachPeakZ, NextPos.Z);
+        Move = NextPos - Position;
+        SetActorLocation(NextPos, false);
+
+        // Splashdown Re-Entry Plunge check!
+        if (NextPos.Z <= NextSurfaceZ && AirElapsed > 0.12f && AirVelocity.Z < 0.0)
+        {
+            const float PeakMeters = FMath::Max(0.f, static_cast<float>((BreachPeakZ - NextSurfaceZ) * 0.01));
+            LastBreachPeakMeters = PeakMeters;
+            if (PeakMeters >= 1.2f)
+                BreachBannerTimer = 2.1f;
+
+            const float EntryPitchDeg = static_cast<float>(AirVelocity.Rotation().Pitch);
+            const bool bCleanSpearDive = (EntryPitchDeg < -25.f) && (PeakMeters >= 0.80f);
+            if (bCleanSpearDive)
+            {
+                PorpoiseChain = FMath::Clamp(PorpoiseChain + 1, 1, 3);
+                PorpoiseWindowTimer = 4.6f;
+                SpearBoostTimer = 1.65f;
+                RestoreStamina(22.f);
+                SwimPace = FMath::Max(SwimPace, 680.f);
+                TriggerImpactShake(0.42f);
+                if (Mode)
+                    Mode->TriggerGamepadHaptics(0.48f, 0.14f, false);
+            }
+            else
+            {
+                PorpoiseChain = 0;
+                PorpoiseWindowTimer = 0.f;
+                SwimPace = FMath::Max(SwimPace, 340.f);
+                TriggerImpactShake(0.72f);
+                if (Mode)
+                    Mode->TriggerGamepadHaptics(0.74f, 0.20f, true);
+            }
+            NurseryAudio::PlayDivePlunge(GetWorld());
+            SwimMedium = ESwimMedium::ReentryPlunge;
+            ReentryPlungeTimer = 0.36f;
+            AirRollAngle = 0.f;
+        }
+    }
+    else
+    {
+        const FVector Velocity = SwimForward * (SwimPace * KickPulse) + LungeDir * LungeSpeed + VerticalMove;
+        Move = Velocity * DeltaSeconds + AbilityMove;
+
+        FVector NextPos = Position + Move;
+        FVector EffVel = Move / FMath::Max(DeltaSeconds, 0.005f);
+        ApplySoftBayBoundary(NextPos, EffVel);
+
+        const double NextSurfaceZ = NurseryOcean::SampleWaterSurfaceZ(NextPos.X, NextPos.Y, WorldNow);
+        const double FloorZ = Seabed(NextPos.X, NextPos.Y) + 52.0;
+
+        // Phase 2 (#162): Pure Momentum Breach! No artificial jump button — dive deep & surge upward >= 340 cm/s!
+        if (NextPos.Z >= NextSurfaceZ - 4.0 && EffVel.Z >= 340.0)
+        {
+            NextPos.Z = NextSurfaceZ + 6.0;
+            if (Mode)
+                Mode->ApplyCoastalAntiBeaching(NextPos, EffVel, NextSurfaceZ);
+            SetActorLocation(NextPos, false);
+            TriggerBreachLaunch(EffVel, Mode && Mode->IsHoldingPrey());
+        }
+        else
+        {
+            if (NextPos.Z >= NextSurfaceZ - 16.0)
+            {
+                // Phase 2 (#161): Gentle SurfaceSkim along the Gerstner wave crest (no accidental launch!)
+                NextPos.Z = FMath::Clamp(NextPos.Z, FloorZ, NextSurfaceZ + 4.0);
+                SwimMedium = ESwimMedium::SurfaceSkim;
+            }
+            else
+            {
+                NextPos.Z = FMath::Max(NextPos.Z, FloorZ);
+                SwimMedium = ReentryPlungeTimer > 0.f ? ESwimMedium::ReentryPlunge : ESwimMedium::Underwater;
+            }
+
+            if (Mode && NextPos.Z > NextSurfaceZ - 60.0)
+                Mode->ApplyCoastalAntiBeaching(NextPos, EffVel, NextSurfaceZ);
+
+            Move = NextPos - Position;
+            AddActorWorldOffset(Move, true);
+        }
+    }
     if (Mode && Mode->IsTutorialActive())
     {
         if (Move.Size() > 1.f)
@@ -1209,29 +1418,41 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
             Mode->NotifyTutorialSprint(DeltaSeconds);
     }
 
-    // Natural buoyancy hover bob + auto-leveling pitch when stationary (fish NEVER nose-dives awkwardly while hovering!).
+    // Natural buoyancy hover bob + ballistic pitch alignment when Airborne!
     SuctionTimer = FMath::Max(0.f, SuctionTimer - DeltaSeconds);
     HoverTime += DeltaSeconds;
     const float ScaleRatio = CurrentScale / NurseryRules::StageScale(1, Species);
-    Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength, DesiredArmLength * FMath::Lerp(1.f, ScaleRatio, 0.55f), DeltaSeconds, 8.f);
+    const float AirArmBonus = (SwimMedium == ESwimMedium::Airborne) ? 52.f : 0.f;
+    Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength,
+        DesiredArmLength * FMath::Lerp(1.f, ScaleRatio, 0.55f) + AirArmBonus, DeltaSeconds, 7.5f);
 
-    const float SpeedFrac = FMath::Clamp(FMath::Abs(SwimPace) / 700.f, 0.f, 1.f);
+    const float SpeedFrac = SwimMedium == ESwimMedium::Airborne
+        ? FMath::Clamp(static_cast<float>(AirVelocity.Size()) / 860.f, 0.35f, 1.f)
+        : FMath::Clamp(FMath::Abs(SwimPace) / 700.f, 0.f, 1.f);
     const bool bForceAimPitch = IsBiteActive() || IsAbilityActive() || SwimInput.X > 0.05f;
     const float PitchAuthority = bForceAimPitch ? 1.f : FMath::SmoothStep(0.04f, 0.34f, SpeedFrac);
     const float IdlePitchBob = 3.2f * FMath::Sin(HoverTime * 1.45f) * (1.f - PitchAuthority);
-    const float DesiredPitch = FMath::Lerp(IdlePitchBob, ClampedPitch, PitchAuthority);
-    VisualPitch = FMath::FInterpTo(VisualPitch, DesiredPitch, DeltaSeconds, 7.5f);
+    const float DesiredPitch = SwimMedium == ESwimMedium::Airborne
+        ? FMath::Clamp(static_cast<float>(AirVelocity.Rotation().Pitch), -68.f, 68.f)
+        : FMath::Lerp(IdlePitchBob, ClampedPitch, PitchAuthority);
+    VisualPitch = FMath::FInterpTo(VisualPitch, DesiredPitch, DeltaSeconds, SwimMedium == ESwimMedium::Airborne ? 11.f : 7.5f);
 
-    // Authentic species roll banking + Clownfish iconic Labriform waddle yaw & buoyant bob!
+    // Authentic species roll banking + expressive aerial roll flair while Airborne!
     const float MaxBank = IsMoray() ? 28.f : (IsClownfish() ? 22.f : 20.f);
-    const float TargetRoll = TurnBend * MaxBank * FMath::Lerp(0.45f, 1.0f, SpeedFrac)
-        + (IsClownfish() ? 3.5f * FMath::Sin(SwimPhase) * (0.4f + 0.6f * SpeedFrac) : 0.f);
-    VisualRoll = FMath::FInterpTo(VisualRoll, TargetRoll, DeltaSeconds, 7.2f);
+    const float TargetRoll = SwimMedium == ESwimMedium::Airborne
+        ? AirRollAngle
+        : (TurnBend * MaxBank * FMath::Lerp(0.45f, 1.0f, SpeedFrac)
+            + (IsClownfish() ? 3.5f * FMath::Sin(SwimPhase) * (0.4f + 0.6f * SpeedFrac) : 0.f));
+    VisualRoll = FMath::FInterpTo(VisualRoll, TargetRoll, DeltaSeconds, 7.5f);
 
-    const float WaddleYaw = IsClownfish()
-        ? (5.2f * FMath::Sin(SwimPhase) * FMath::Lerp(0.65f, 0.25f, SpeedFrac))
-        : (IsMoray() ? 2.4f * FMath::Sin(SwimPhase) : 1.8f * FMath::Sin(SwimPhase) * SpeedFrac);
-    const float BuoyancyZ = (1.f - SpeedFrac) * (IsClownfish() ? 3.4f : 2.1f) * FMath::Sin(HoverTime * 2.1f);
+    const float WaddleYaw = SwimMedium == ESwimMedium::Airborne
+        ? (AirElapsed < 0.26f ? 4.5f * FMath::Sin(SwimPhase) : 0.8f * FMath::Sin(SwimPhase))
+        : (IsClownfish()
+            ? (5.2f * FMath::Sin(SwimPhase) * FMath::Lerp(0.65f, 0.25f, SpeedFrac))
+            : (IsMoray() ? 2.4f * FMath::Sin(SwimPhase) : 1.8f * FMath::Sin(SwimPhase) * SpeedFrac));
+    const float BuoyancyZ = SwimMedium == ESwimMedium::Airborne
+        ? 0.f
+        : (1.f - SpeedFrac) * (IsClownfish() ? 3.4f : 2.1f) * FMath::Sin(HoverTime * 2.1f);
     const FVector VisualOffset(0.0, 0.0, BuoyancyZ);
     const FRotator VisualPose(VisualPitch, WaddleYaw, VisualRoll);
 
@@ -1241,7 +1462,7 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     {
         SkeletalFish->SetRelativeLocation(VisualOffset);
         SkeletalFish->SetRelativeRotation(VisualPose.Quaternion() * SkelBaseRot);
-        UpdateSkeletalAnimation(false, SpeedFrac, bActiveSprint);
+        UpdateSkeletalAnimation(false, SpeedFrac, bActiveSprint || (SwimMedium == ESwimMedium::Airborne && AirElapsed < 0.28f));
     }
 
     const ANurseryPreviewMode* ModeForJaw = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
@@ -2763,6 +2984,149 @@ int32 ANurseryPreviewMode::GetActiveMassBoidsCount() const
     return FMath::Min(MassBoids.Num(), Cap);
 }
 
+void ANurseryPreviewMode::RegisterCoastalExclusionZone(const FVector2D& CenterXY, float DryRadius, float BufferRadius)
+{
+    FCoastalExclusionZone Zone;
+    Zone.CenterXY = CenterXY;
+    Zone.DryRadius = FMath::Max(60.f, DryRadius);
+    Zone.BufferRadius = BufferRadius > Zone.DryRadius ? BufferRadius : (Zone.DryRadius + 115.f);
+    CoastalExclusionZones.Add(Zone);
+}
+
+bool ANurseryPreviewMode::ApplyCoastalAntiBeaching(FVector& InOutPos, FVector& InOutVel, double SurfaceZ)
+{
+    // Phase 2 (#163): 100% Anti-Beaching Tangential Slide-Bounce Guarantee!
+    // Whenever a surfacing or airborne fish approaches any above-water island/sandbar footprint,
+    // smoothly slide & bounce it tangentially back into open water (NEVER stranded on dry land!).
+    if (InOutPos.Z <= SurfaceZ - 60.0 || CoastalExclusionZones.Num() == 0)
+        return false;
+
+    bool bDeflected = false;
+    const FVector2D PosXY(static_cast<float>(InOutPos.X), static_cast<float>(InOutPos.Y));
+    for (const FCoastalExclusionZone& Zone : CoastalExclusionZones)
+    {
+        const FVector2D Delta = PosXY - Zone.CenterXY;
+        const float DistSq = Delta.SizeSquared();
+        if (DistSq >= FMath::Square(Zone.BufferRadius))
+            continue;
+
+        const float Dist = FMath::Sqrt(FMath::Max(DistSq, 1.f));
+        const FVector2D Outward = DistSq > 1.f ? (Delta / Dist) : FVector2D(1.f, 0.f);
+        const float MinAllowed = Zone.DryRadius + 24.f;
+        if (Dist < MinAllowed)
+        {
+            const FVector2D Pushed = Zone.CenterXY + Outward * MinAllowed;
+            InOutPos.X = static_cast<double>(Pushed.X);
+            InOutPos.Y = static_cast<double>(Pushed.Y);
+        }
+
+        // Reflect inward radial velocity into an outward tangential water slide + gentle return toward waves
+        const double RadialDot = InOutVel.X * Outward.X + InOutVel.Y * Outward.Y;
+        if (RadialDot < 0.0)
+        {
+            InOutVel.X -= 1.45 * RadialDot * Outward.X;
+            InOutVel.Y -= 1.45 * RadialDot * Outward.Y;
+        }
+        InOutVel.X += Outward.X * 260.0;
+        InOutVel.Y += Outward.Y * 260.0;
+        if (InOutPos.Z > SurfaceZ + 12.0 && InOutVel.Z > 0.0)
+            InOutVel.Z *= 0.45;
+
+        ++CoastalDeflectCount;
+        SpawnSprintBubble(FVector(InOutPos.X, InOutPos.Y, FMath::Min(InOutPos.Z, SurfaceZ)));
+        bDeflected = true;
+    }
+    return bDeflected;
+}
+
+void ANurseryPreviewMode::BuildOuterBayReefRings()
+{
+    // Phase 2 (#160): Populate Ring 2 (Mid Reef Terraces, R=52..98m) & Ring 3 (Outer Drop-Off, R=100..126m)
+    // via GPU-Instanced Static Meshes (60 FPS safe!) + register outer rim coastal exclusion zones for Phase 4 islands!
+    UWorld* World = GetWorld();
+    if (!World)
+        return;
+
+    UStaticMesh* RockMesh = FindMesh(TEXT("/Game/Imported/Reef/reef_boulder_craggy.reef_boulder_craggy"),
+        TEXT("/Game/Imported/Reef/LimestoneBoulder.LimestoneBoulder"));
+    UStaticMesh* PlateMesh = FindMesh(TEXT("/Game/Imported/Reef/coral_table_tiered.coral_table_tiered"),
+        TEXT("/Game/Imported/Reef/PlateCoral.PlateCoral"));
+    UStaticMesh* KelpMesh = FindMesh(TEXT("/Game/Imported/Reef/kelp_frond_stalk.kelp_frond_stalk"),
+        TEXT("/Game/Imported/Reef/Kelp.Kelp"));
+
+    auto MakeISM = [&](UStaticMesh* Mesh, const TCHAR* MatPath, bool bSolid) -> UInstancedStaticMeshComponent*
+    {
+        if (!Mesh)
+            return nullptr;
+        AActor* Holder = World->SpawnActor<AActor>();
+        UInstancedStaticMeshComponent* ISM = NewObject<UInstancedStaticMeshComponent>(Holder);
+        Holder->SetRootComponent(ISM);
+        ISM->RegisterComponent();
+        ISM->SetStaticMesh(Mesh);
+        ISM->SetCollisionEnabled(bSolid ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
+        if (bSolid)
+        {
+            ISM->SetCollisionProfileName(TEXT("BlockAll"));
+            ISM->SetCollisionObjectType(ECC_WorldStatic);
+        }
+        ISM->SetCastShadow(false);
+        ApplyMaterialToComponent(ISM, MatPath);
+        return ISM;
+    };
+
+    UInstancedStaticMeshComponent* OuterRocks = MakeISM(RockMesh, TEXT("/Game/Imported/Materials/M_NurseryLimestone.M_NurseryLimestone"), true);
+    UInstancedStaticMeshComponent* OuterCorals = MakeISM(PlateMesh, TEXT("/Game/Imported/Materials/M_NurseryCoralWarm.M_NurseryCoralWarm"), false);
+    UInstancedStaticMeshComponent* OuterKelp = MakeISM(KelpMesh, TEXT("/Game/Imported/Materials/M_NurseryKelp.M_NurseryKelp"), false);
+
+    FRandomStream Rng(2602);
+    // Ring 2 (Mid Reef Terraces, 18 lush reef outcrops at R=5200..9600cm)
+    for (int32 i = 0; i < 18; ++i)
+    {
+        const double Ang = (i + Rng.FRandRange(-0.22f, 0.22f)) * (UE_TWO_PI / 18.0);
+        const double Rad = Rng.FRandRange(5200.f, 9600.f);
+        const double X = FMath::Cos(Ang) * Rad;
+        const double Y = FMath::Sin(Ang) * Rad;
+        const double Z = Seabed(X, Y);
+        const float S = Rng.FRandRange(1.05f, 1.85f);
+
+        CoralCoverSites.Add(FVector(X, Y, Z + 160.0));
+        if (OuterRocks)
+        {
+            OuterRocks->AddInstance(FTransform(
+                FRotator(Rng.FRandRange(-6.f, 6.f), Rng.FRandRange(0.f, 360.f), Rng.FRandRange(-6.f, 6.f)),
+                FVector(X, Y, Z - 24.0),
+                ScaleToSize(RockMesh, FVector(340, 310, 220) * S)));
+        }
+        if (OuterCorals)
+        {
+            OuterCorals->AddInstance(FTransform(
+                FRotator(Rng.FRandRange(-8.f, 8.f), Rng.FRandRange(0.f, 360.f), Rng.FRandRange(-8.f, 8.f)),
+                FVector(X + Rng.FRandRange(-95.f, 95.f), Y + Rng.FRandRange(-95.f, 95.f), Z + 110.0 * S),
+                ScaleToSize(PlateMesh, FVector(190, 190, 125) * FMath::Sqrt(S))));
+        }
+        if (OuterKelp)
+        {
+            for (int32 k = 0; k < 2; ++k)
+            {
+                OuterKelp->AddInstance(FTransform(
+                    FRotator(0.f, Rng.FRandRange(0.f, 360.f), 0.f),
+                    FVector(X + Rng.FRandRange(-260.f, 260.f), Y + Rng.FRandRange(-260.f, 260.f), Z - 10.0),
+                    ScaleToSize(KelpMesh, FVector(190, 180, 420) * Rng.FRandRange(0.85f, 1.35f))));
+            }
+        }
+    }
+
+    // Ring 3 (Outer Drop-Off & Coastal Karst Rim Footprints at R=12600..13600cm -> synced with Phase 4 Archipelago!)
+    ClearCoastalExclusionZones();
+    for (int32 j = 0; j < 10; ++j)
+    {
+        const double Ang = j * (UE_TWO_PI / 10.0) + 0.24;
+        const double Rad = 13150.0 + (j % 2) * 450.0;
+        const FVector2D SiteXY(static_cast<float>(FMath::Cos(Ang) * Rad), static_cast<float>(FMath::Sin(Ang) * Rad));
+        RegisterCoastalExclusionZone(SiteXY, 520.f, 650.f);
+    }
+}
+
 void ANurseryPreviewMode::BuildMassBoidsSchools()
 {
     // #144 ABZU-Style 800-Fish GPU-Instanced Mass Boids (1 draw call, 4 wide 3D volumetric reef fish clouds!).
@@ -2781,12 +3145,17 @@ void ANurseryPreviewMode::BuildMassBoidsSchools()
     ApplyMaterialToComponent(ISM, BoidsMaterialPath);
 
     constexpr int32 TotalBoids = 800;
-    constexpr int32 NumSchools = 4;
+    constexpr int32 NumSchools = 8;
+    // Phase 2 (#160): 8 volumetric reef clouds across the full 260m bay (4 inner lagoon + 4 mid/outer reef terraces — still 1 draw call!)
     const FVector SchoolAnchors[NumSchools] = {
-        FVector(-340.0,  220.0, -290.0),  // Sunlit Lagoon & Karst Arch shoal
-        FVector( 680.0, -480.0, -340.0),  // Coral Garden sweeping shoal
-        FVector(-1680.0,  420.0, -300.0), // Distant Sanctuary backdrop shoal (frames Hub cleanly from behind!)
-        FVector(1420.0,  620.0, -420.0)   // Outer Reef Terrace high-school shoal
+        FVector( -340.0,   220.0, -290.0), // Inner Sunlit Lagoon & Karst Arch
+        FVector(  680.0,  -480.0, -340.0), // Inner Coral Garden
+        FVector(-1680.0,   420.0, -300.0), // Sanctuary Backdrop shoal
+        FVector( 1420.0,   620.0, -420.0), // Inner Reef Terrace
+        FVector( 6200.0,  2800.0, -380.0), // NE Mid-Reef Terrace shoal
+        FVector(-6400.0,  3400.0, -420.0), // NW Mid-Reef Terrace shoal
+        FVector( 5800.0, -5600.0, -460.0), // SE Outer Drop-Off shoal
+        FVector(-5900.0, -5400.0, -440.0)  // SW Outer Drop-Off shoal
     };
 
     FRandomStream Rng(4409);
@@ -2855,25 +3224,30 @@ void ANurseryPreviewMode::AdvanceMassBoidsSchools(float DeltaSeconds, const ANur
         }
     }
 
-    const FVector SchoolAnchors[4] = {
-        FVector(-320.0,  210.0, -280.0),
-        FVector( 720.0, -450.0, -340.0),
-        FVector(-1680.0, 420.0, -300.0),
-        FVector(1420.0,  600.0, -410.0)
+    constexpr int32 NumSchools = 8;
+    const FVector SchoolAnchors[NumSchools] = {
+        FVector( -320.0,   210.0, -280.0),
+        FVector(  720.0,  -450.0, -340.0),
+        FVector(-1680.0,   420.0, -300.0),
+        FVector( 1420.0,   600.0, -410.0),
+        FVector( 6200.0,  2800.0, -380.0),
+        FVector(-6400.0,  3400.0, -420.0),
+        FVector( 5800.0, -5600.0, -460.0),
+        FVector(-5900.0, -5400.0, -440.0)
     };
 
     // Precompute each school's macro shoal center, swim heading, lateral right axis & gentle breathing expansion.
-    FVector SchoolCenter[4];
-    FVector SchoolFwd[4];
-    FVector SchoolRight[4];
-    float SchoolBreath[4];
-    for (int32 S = 0; S < 4; ++S)
+    FVector SchoolCenter[NumSchools];
+    FVector SchoolFwd[NumSchools];
+    FVector SchoolRight[NumSchools];
+    float SchoolBreath[NumSchools];
+    for (int32 S = 0; S < NumSchools; ++S)
     {
-        const float Omega = 0.14f + 0.022f * S;
-        const float T = MassBoidsTime * Omega + S * 1.57f;
-        const double Rx = 520.0 + S * 65.0;
-        const double Ry = 360.0 + S * 42.0;
-        const double Rz = 72.0;
+        const float Omega = 0.13f + 0.014f * (S % 4);
+        const float T = MassBoidsTime * Omega + S * 1.17f;
+        const double Rx = (S >= 4 ? 1150.0 : 520.0) + (S % 4) * 65.0;
+        const double Ry = (S >= 4 ?  880.0 : 360.0) + (S % 4) * 42.0;
+        const double Rz = 82.0;
         SchoolCenter[S] = SchoolAnchors[S] + FVector(
             FMath::Sin(T) * Rx,
             FMath::Sin(T * 1.5f + 0.4f * S) * Ry,
@@ -3330,10 +3704,19 @@ void ANurseryPreviewMode::UpdateUnderwaterAtmosphere(const ANurserySwimmer* Play
 
         const float MapBaseDens = bWreckMap ? .054f : (bAbyssMap ? .042f : (bMangroveMap ? .038f : .034f));
         const float BaseDens = FMath::Lerp(MapBaseDens, .066f, Depth);
-        Fog->SetFogDensity(FMath::Lerp(BaseDens, BaseDens * 1.18f, NightF));
-        const float MapStartDist = bWreckMap ? 135.f : (bAbyssMap ? 190.f : (bMangroveMap ? 225.f : 260.f));
-        Fog->SetStartDistance(FMath::Lerp(MapStartDist, 145.f, NightF));
-        Fog->SetVolumetricFogExtinctionScale(FMath::Lerp(bWreckMap ? 1.55f : (bAbyssMap ? 1.35f : 1.15f), 1.72f, FMath::Max(Depth, NightF)));
+        if (Player->IsAirborne())
+        {
+            Fog->SetFogDensity(0.0012f);
+            Fog->SetStartDistance(1200.f);
+            Fog->SetVolumetricFogExtinctionScale(0.18f);
+        }
+        else
+        {
+            Fog->SetFogDensity(FMath::Lerp(BaseDens, BaseDens * 1.18f, NightF));
+            const float MapStartDist = bWreckMap ? 135.f : (bAbyssMap ? 190.f : (bMangroveMap ? 225.f : 260.f));
+            Fog->SetStartDistance(FMath::Lerp(MapStartDist, 145.f, NightF));
+            Fog->SetVolumetricFogExtinctionScale(FMath::Lerp(bWreckMap ? 1.55f : (bAbyssMap ? 1.35f : 1.15f), 1.72f, FMath::Max(Depth, NightF)));
+        }
 
         const FLinearColor DayAlbedo = bAbyssMap
             ? FMath::Lerp(FLinearColor(.12f, .44f, .78f), FLinearColor(.04f, .14f, .38f), Depth)
@@ -5089,14 +5472,15 @@ void ANurseryPreviewMode::BeginPlay()
     BuildMarineSnow();
     BuildBubbleVents();
     BuildGodRays();
+    BuildOuterBayReefRings();
     BuildMassBoidsSchools();
     BuildShelterSwimThrough();
     BuildWhaleShark();
     BuildMapLandmarkProps();
 
-    // Expansive Snell's Window water surface overhead blending smoothly into underwater fog.
+    // Expansive Snell's Window water surface overhead spanning 620m x 620m for 260m bay breaches (upgraded to Gerstner grid in Phase 3!).
     AStaticMeshActor* Water = PlaceMesh(World, FindMesh(TEXT("/Engine/BasicShapes/Plane.Plane")),
-        FVector(0, 0, 100), FVector(210, 210, 1), FRotator(180, 0, 0), false);
+        FVector(0, 0, NurseryOcean::WaterSurfaceBaseZ), FVector(620, 620, 1), FRotator(180, 0, 0), false);
     Water->GetStaticMeshComponent()->SetCastShadow(false);
     ApplyMaterial(Water, WaterPath);
 
@@ -5556,12 +5940,14 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudCalm"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudCombat"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudExp"))
-        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudTimed")))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudTimed"))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureSurfaceBreach")))
     {
         const bool bCapHudCalm   = FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudCalm"));
         const bool bCapHudCombat = FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudCombat"));
         const bool bCapHudExp    = FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudExp"));
         const bool bCapHudTimed  = FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudTimed"));
+        const bool bCapBreach    = FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureSurfaceBreach"));
         if (SessionState == ENurserySessionState::Title && Player)
         {
             if (FParse::Param(FCommandLine::Get(), TEXT("NurseryThai")))
@@ -5605,17 +5991,34 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
                 Player->SetActorLocation(FVector(-660.0, 290.0, -335.0));
                 if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
                     PC->SetControlRotation(FRotator(8.f, -14.f, 0.f));
-                if (bCapHudCalm || bCapHudCombat || bCapHudExp || bCapHudTimed)
+                if (bCapHudCalm || bCapHudCombat || bCapHudExp || bCapHudTimed || bCapBreach)
                 {
                     DiveElapsedSeconds = 22.f;
                     WhaleSharkPhase = 0.f;
                     if (bCapHudTimed)
                         TimedRemaining = 485.f;
+                    if (bCapBreach)
+                    {
+                        Player->SetActorLocation(FVector(0.0, 0.0, 110.0));
+                        Player->SetActorRotation(FRotator(0.f, 20.f, 0.f));
+                        if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
+                            PC->SetControlRotation(FRotator(-8.f, 68.f, 0.f));
+                    }
                 }
                 else
                 {
                     WhaleSharkPhase = 2.65f;
                 }
+            }
+        }
+        if (bCapBreach && SessionState == ENurserySessionState::Playing && Player)
+        {
+            bPlayerThreatened = false;
+            if (CaptureFrameCount == 44)
+            {
+                // Trigger clean sunlit mid-air breach so the Coral Hind soars gracefully near apex at frame 75!
+                Player->SetActorLocation(FVector(0.0, 0.0, 112.0));
+                Player->TriggerBreachLaunch(FVector(460.0, 160.0, 620.0), false);
             }
         }
         if (bCapHudCombat && SessionState == ENurserySessionState::Playing && Player)
@@ -5922,8 +6325,14 @@ void ANurseryPreviewMode::MoveReefFish(FReefFish& Fish, const FVector& DesiredHe
     const FCollisionShape Shape = FCollisionShape::MakeSphere(Radius);
     const auto ClampToReef = [this, FloorClearance, Ceiling](FVector Point)
     {
-        Point.X = FMath::Clamp(Point.X, -3800.0, 3800.0);
-        Point.Y = FMath::Clamp(Point.Y, -3800.0, 3800.0);
+        const double MaxR = NurseryOcean::BayPlayableRadiusCm - 400.0;
+        const double RadSq = Point.X * Point.X + Point.Y * Point.Y;
+        if (RadSq > MaxR * MaxR)
+        {
+            const double Scale = MaxR / FMath::Sqrt(RadSq);
+            Point.X *= Scale;
+            Point.Y *= Scale;
+        }
         Point.Z = FMath::Clamp(Point.Z, Seabed(Point.X, Point.Y) + FloorClearance, Ceiling);
         return Point;
     };
@@ -7765,7 +8174,88 @@ void ANurseryPreviewMode::RunSmokeTest()
         TEXT("NURSERY_MASSBOID_BITE_AND_AI (massBoidBite=%d, aimAssist=%d, skelBlend=%d, bioAI=%d, aiFoodChain=%d, antiGank=%d)"),
         bMassBoidBiteOk, bAimAssistOk, bSkelBlendOk, bBioAIOk, bAiFoodChainOk, bAntiGankOk);
 
-    const bool bReady = bPhase1CoreOk && bAaaPlatformOk && bAaaContentOk && bAaaVisualsOk && bAaaRetentionOk && bLaunchIssuesOk && bHubV2Ok && bAaaPolish && bSubnauticaBiomech && bMap2Apex && bMorayLeviathan && bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
+    // 24. Phase 2 (#160-#164) Suite #19: 260m Bay, SurfaceSkim, Pure Momentum Breach, Spear Porpoise, Prey-Carry & Anti-Beaching!
+    SessionState = ENurserySessionState::Playing;
+    TestPlayer->ResetToStart(FVector(0.0, 0.0, -300.0), EPlayerSpecies::CoralHind);
+    // 24a. 260m Bay 3-Ring Depth & Soft Return Current
+    const double OuterDepthZ = Seabed(11500.0, 0.0);
+    TestPlayer->SetActorLocation(FVector(12850.0, 0.0, -400.0));
+    TestPlayer->SimulateSurfaceControls(0.f, 0.f, false);
+    for (int32 s = 0; s < 10; ++s)
+        TestPlayer->TickActor(0.05f, LEVELTICK_All, TestPlayer->PrimaryActorTick);
+    const bool bBay260mOk = OuterDepthZ < -1400.0 && TestPlayer->GetActorLocation().X < 12835.0;
+
+    // 24b. Slow upward swim -> SurfaceSkim (+25% stamina recovery) WITHOUT accidental breach!
+    const double SurfZNow = NurseryOcean::SampleWaterSurfaceZ(0.0, 0.0, GetWorld()->GetTimeSeconds());
+    TestPlayer->ResetToStart(FVector(0.0, 0.0, SurfZNow - 22.0), EPlayerSpecies::CoralHind);
+    TestPlayer->RestoreStamina(-50.f);
+    const float StamStart = TestPlayer->GetStamina();
+    TestPlayer->SimulateSurfaceControls(0.35f, 0.60f, false);
+    for (int32 s = 0; s < 12; ++s)
+        TestPlayer->TickActor(0.05f, LEVELTICK_All, TestPlayer->PrimaryActorTick);
+    const bool bSurfaceSkimOk = TestPlayer->IsSurfaceSkimming()
+        && !TestPlayer->IsAirborne()
+        && TestPlayer->GetActorLocation().Z >= SurfZNow - 20.0
+        && TestPlayer->GetStamina() > StamStart + 14.f;
+
+    // 24c. Pure Momentum Breach -> Airborne apex > 1.9m, ComboTimer frozen in air, arcs down to Spear Re-Entry Boost + Porpoise Chain!
+    TestPlayer->ResetToStart(FVector(0.0, 0.0, SurfZNow + 6.0), EPlayerSpecies::CoralHind);
+    TestPlayer->RegisterComboHit(false);
+    const float ComboAtLaunch = TestPlayer->GetComboTimer();
+    TestPlayer->TriggerBreachLaunch(FVector(420.0, 0.0, 620.0), false);
+    double UnloadedPeakZ = TestPlayer->GetActorLocation().Z;
+    bool bAirborneReached = false;
+    bool bComboPreservedInAir = true;
+    for (int32 s = 0; s < 70; ++s)
+    {
+        TestPlayer->TickActor(0.04f, LEVELTICK_All, TestPlayer->PrimaryActorTick);
+        UnloadedPeakZ = FMath::Max(UnloadedPeakZ, TestPlayer->GetActorLocation().Z);
+        if (TestPlayer->IsAirborne())
+        {
+            bAirborneReached = true;
+            if (TestPlayer->GetComboTimer() < ComboAtLaunch - 0.05f)
+                bComboPreservedInAir = false;
+        }
+        else if (bAirborneReached)
+        {
+            break; // Re-entered water!
+        }
+    }
+    const bool bBreachArcOk = bAirborneReached && (UnloadedPeakZ > SurfZNow + 190.0) && bComboPreservedInAir;
+    const bool bSpearPorpoiseOk = TestPlayer->GetPorpoiseChain() >= 1 && TestPlayer->GetSpearBoostRemaining() > 0.5f;
+
+    // 24d. Prey-Carry Breach: holding prey yields ~20% lower peak while staying held!
+    TestPlayer->ResetToStart(FVector(0.0, 0.0, SurfZNow + 6.0), EPlayerSpecies::CoralHind);
+    TestPlayer->TriggerBreachLaunch(FVector(420.0, 0.0, 620.0), true);
+    double LoadedPeakZ = TestPlayer->GetActorLocation().Z;
+    for (int32 s = 0; s < 55; ++s)
+    {
+        TestPlayer->TickActor(0.04f, LEVELTICK_All, TestPlayer->PrimaryActorTick);
+        LoadedPeakZ = FMath::Max(LoadedPeakZ, TestPlayer->GetActorLocation().Z);
+        if (!TestPlayer->IsAirborne())
+            break;
+    }
+    const bool bPreyCarryOk = (LoadedPeakZ > SurfZNow + 120.0) && (LoadedPeakZ < UnloadedPeakZ - 35.0);
+
+    // 24e. 100% Coastal Anti-Beaching Barrier: plunging directly into an exclusion zone slides cleanly out to Dist >= DryRadius!
+    const int32 PrevZones = CoastalExclusionZones.Num();
+    RegisterCoastalExclusionZone(FVector2D(3200.f, 0.f), 300.f, 420.f);
+    FVector TestBeachPos(3080.0, 0.0, SurfZNow + 45.0);
+    FVector TestBeachVel(620.0, 0.0, 120.0);
+    const bool bDeflected = ApplyCoastalAntiBeaching(TestBeachPos, TestBeachVel, SurfZNow);
+    const float FinalDistFromIsland = FVector2D::Distance(
+        FVector2D(static_cast<float>(TestBeachPos.X), static_cast<float>(TestBeachPos.Y)),
+        FVector2D(3200.f, 0.f));
+    const bool bAntiBeachOk = bDeflected && FinalDistFromIsland >= 300.f && TestBeachVel.X < 0.0;
+    CoastalExclusionZones.SetNum(PrevZones);
+    TestPlayer->SimulateSurfaceControls(0.f, 0.f, false);
+
+    const bool bSurfaceBreachOk = bBay260mOk && bSurfaceSkimOk && bBreachArcOk && bSpearPorpoiseOk && bPreyCarryOk && bAntiBeachOk;
+    UE_LOG(LogTemp, Display,
+        TEXT("NURSERY_SURFACE_BREACH (bay260m=%d, surfaceSkim=%d, breachArc=%d, spearPorpoise=%d, preyCarry=%d, antiBeach=%d)"),
+        bBay260mOk, bSurfaceSkimOk, bBreachArcOk, bSpearPorpoiseOk, bPreyCarryOk, bAntiBeachOk);
+
+    const bool bReady = bSurfaceBreachOk && bPhase1CoreOk && bAaaPlatformOk && bAaaContentOk && bAaaVisualsOk && bAaaRetentionOk && bLaunchIssuesOk && bHubV2Ok && bAaaPolish && bSubnauticaBiomech && bMap2Apex && bMorayLeviathan && bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
         && bOpenWaterMiss && bRockBlocksSight && bKilledJuvenile && bSwallowedJuvenile
         && bHit1 && bHit2 && bTear1 && bRivalAlerted && bEat1 && bTear2 && bEat2
         && bFirstMealGutOk && bGrewToStage2 && bGrewToStage3 && bSwallowedLiveChromis

@@ -90,8 +90,9 @@ $CaptureMap = @{
     'HudCalm'   = 'NurseryCaptureHudCalm'
     'HudCombat' = 'NurseryCaptureHudCombat'
     'HudExp'    = 'NurseryCaptureHudExp'
-    'HudTimed'  = 'NurseryCaptureHudTimed'
-    'ReefNight' = 'NurseryCaptureReefNight'
+    'HudTimed'      = 'NurseryCaptureHudTimed'
+    'SurfaceBreach' = 'NurseryCaptureSurfaceBreach'
+    'ReefNight'     = 'NurseryCaptureReefNight'
     'Shipwreck' = 'NurseryCaptureShipwreck'
     'Mangrove'  = 'NurseryCaptureMangrove'
 }

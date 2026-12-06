@@ -74,6 +74,17 @@ public:
     float GetCapsuleRadius() const;
     bool IsUsingSkeletalMesh() const { return bUsingSkeletalMesh; }
     bool IsUsingSmoothSkeletalBlend() const;
+    // Phase 2 (#161-#163): Surface Swim, Pure Momentum Breach & Porpoise Chain telemetry
+    ESwimMedium GetSwimMedium() const { return SwimMedium; }
+    bool IsAirborne() const { return SwimMedium == ESwimMedium::Airborne; }
+    bool IsSurfaceSkimming() const { return SwimMedium == ESwimMedium::SurfaceSkim; }
+    int32 GetPorpoiseChain() const { return PorpoiseChain; }
+    float GetSpearBoostRemaining() const { return SpearBoostTimer; }
+    float GetLastBreachPeakMeters() const { return LastBreachPeakMeters; }
+    float GetBreachBannerTimer() const { return BreachBannerTimer; }
+    FVector GetAirVelocity() const { return AirVelocity; }
+    void TriggerBreachLaunch(const FVector& RawVelocity, bool bCarryingPrey);
+    void SimulateSurfaceControls(float ForwardIn, float VerticalIn, bool bSprintIn);
     int32 GetLoadedSkeletalClipCount() const
     {
         return (AnimIdleHover ? 1 : 0) + (AnimSwimSlow ? 1 : 0) + (AnimSwimFast ? 1 : 0)
@@ -223,4 +234,17 @@ private:
     float FrenzyTimeRemaining = 0.f;
     int32 MaxComboThisDive = 0;
     int32 FrenzyCountThisDive = 0;
+
+    // Phase 2 (#161-#163): Pure Momentum Surface Swim, Cinematic Breach & Porpoise Chain
+    ESwimMedium SwimMedium = ESwimMedium::Underwater;
+    FVector AirVelocity = FVector::ZeroVector;
+    float AirElapsed = 0.f;
+    float AirRollAngle = 0.f;
+    double BreachPeakZ = 100.0;
+    float LastBreachPeakMeters = 0.f;
+    float BreachBannerTimer = 0.f;
+    int32 PorpoiseChain = 0;
+    float PorpoiseWindowTimer = 0.f;
+    float SpearBoostTimer = 0.f;
+    float ReentryPlungeTimer = 0.f;
 };

@@ -28,6 +28,12 @@ public:
     bool ResolvePlayerBite(ANurserySwimmer* Player, const FVector& Origin, const FVector& Aim);
     bool TryFindBiteAssistTarget(const ANurserySwimmer* Player, FVector& OutTargetPos) const;
     int32 GetMaxSimultaneousPredatorStrikers(const ANurserySwimmer* Player) const;
+    // Phase 2 (#160-#163): 260m Bay & 100% Coastal Anti-Beaching API
+    void RegisterCoastalExclusionZone(const FVector2D& CenterXY, float DryRadius, float BufferRadius = -1.f);
+    void ClearCoastalExclusionZones() { CoastalExclusionZones.Reset(); }
+    bool ApplyCoastalAntiBeaching(FVector& InOutPos, FVector& InOutVel, double SurfaceZ);
+    const TArray<FCoastalExclusionZone>& GetCoastalExclusionZones() const { return CoastalExclusionZones; }
+    int32 GetCoastalDeflectCount() const { return CoastalDeflectCount; }
     FMealPrompt QueryPlayerMeal(const ANurserySwimmer* Player) const;
     bool TryPlayerSwallow(ANurserySwimmer* Player);
     void ReleaseHeldPrey(ANurserySwimmer* Player);
@@ -357,6 +363,7 @@ private:
     void BuildBubbleVents();
     void BuildGodRays();
     void BuildMassBoidsSchools();
+    void BuildOuterBayReefRings();
     void AdvanceMassBoidsSchools(float DeltaSeconds, const ANurserySwimmer* Player);
     bool TryBiteMassBoid(ANurserySwimmer* Player, const FVector& Origin, const FVector& Aim, float BaseReach, bool bWideStrike);
     FVector FindNearestCoralCover(const FVector& FromPos, const FVector& AvoidPos) const;
@@ -523,6 +530,8 @@ private:
     TArray<FMassBoid> MassBoids;
     TArray<FTransform> MassBoidTransforms;
     TArray<FVector> CoralCoverSites;
+    TArray<FCoastalExclusionZone> CoastalExclusionZones;
+    int32 CoastalDeflectCount = 0;
     int32 ActivePlayerStrikersThisFrame = 0;
     float MassBoidsTime = 0.f;
     int32 SpawnedAnemoneCount = 0;

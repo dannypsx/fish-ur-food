@@ -144,6 +144,39 @@ enum class EFishAIState : uint8
     HuntPrey = 4
 };
 
+// Phase 2 (#161-#163): Dual-Medium Surface Swim & Pure Momentum Breach States
+enum class ESwimMedium : uint8
+{
+    Underwater = 0,
+    SurfaceSkim = 1,
+    Airborne = 2,
+    ReentryPlunge = 3
+};
+
+// Phase 2 (#163): Prop-Only Above-Water Coastal Exclusion Barrier (100% Anti-Beaching Guarantee!)
+struct FCoastalExclusionZone
+{
+    FVector2D CenterXY = FVector2D::ZeroVector;
+    float DryRadius = 260.f;
+    float BufferRadius = 370.f;
+};
+
+namespace NurseryOcean
+{
+    constexpr double WaterSurfaceBaseZ = 100.0;
+    constexpr double BayPlayableRadiusCm = 13000.0;     // 260m x 260m Andaman Ocean Bay (11x original area!)
+    constexpr double BayCurrentStartRadiusCm = 12200.0; // Soft warm return current zone (zero hard glass walls!)
+
+    // Shared 3-Wave Gerstner surface elevation (synced 1:1 with Phase 3 M_NurseryWaterReef GPU shader!)
+    inline double SampleWaterSurfaceZ(double X, double Y, double TimeSeconds)
+    {
+        const double W1 = 11.5 * FMath::Sin(X * 0.0022 + Y * 0.0014 + TimeSeconds * 1.15);
+        const double W2 =  6.8 * FMath::Sin(-X * 0.0031 + Y * 0.0028 + TimeSeconds * 1.62 + 1.1);
+        const double W3 =  3.4 * FMath::Sin(X * 0.0054 - Y * 0.0049 + TimeSeconds * 2.35 + 2.4);
+        return WaterSurfaceBaseZ + W1 + W2 + W3;
+    }
+}
+
 enum class ENurserySessionState : uint8
 {
     Title,
