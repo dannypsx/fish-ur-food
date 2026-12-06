@@ -57,11 +57,21 @@ if (-not $SkipBuild) {
 
 if (-not (Test-Path $ExePath)) { throw "PACKAGED_EXE_MISSING:$ExePath" }
 
-# 2. 17-Suite Real-GPU Smoke Test
+# 2. 20-Suite Real-GPU Smoke Test (+ Static Zero-Chamfer UI Regression Check)
 if (-not $SkipSmoke) {
+    $HudFiles = @(
+        (Join-Path $RepoRoot 'Unreal\NurseryPreview\Source\NurseryPreview\NurseryHUD.h'),
+        (Join-Path $RepoRoot 'Unreal\NurseryPreview\Source\NurseryPreview\NurseryHUD.cpp')
+    )
+    $ChamferHits = Select-String -Path $HudFiles -Pattern 'DrawChamferPanel'
+    if ($ChamferHits) {
+        throw "UI_REGRESSION_DRAWCHAMFERPANEL_FOUND:$($ChamferHits.Count)"
+    }
+    Write-Host "STATIC_UI_CHECK=ZERO_DRAWCHAMFERPANEL"
+
     $SmokeLog = Join-Path $OutDir 'nursery_smoke_latest.log'
     if (Test-Path $SmokeLog) { Remove-Item $SmokeLog -Force }
-    Write-Host "=== Running 17-Suite GPU Smoke Test (-NurserySmoke) ==="
+    Write-Host "=== Running 20-Suite GPU Smoke Test (-NurserySmoke) ==="
     $p = Start-Process -FilePath $ExePath `
         -ArgumentList "-NurserySmoke -windowed -ResX=$ResX -ResY=$ResY -abslog=`"$SmokeLog`"" `
         -Wait -PassThru
@@ -70,7 +80,7 @@ if (-not $SkipSmoke) {
     $suites | ForEach-Object { Write-Host $_.Line.Trim() }
     Write-Host "SMOKE_SUITES=$($suites.Count)"
     if ($p.ExitCode -ne 0) { throw "SMOKE_FAILED:$($p.ExitCode)" }
-    if ($suites.Count -lt 17) { throw "SMOKE_SUITES_INCOMPLETE:$($suites.Count)" }
+    if ($suites.Count -lt 20) { throw "SMOKE_SUITES_INCOMPLETE:$($suites.Count)" }
 }
 
 # 3. Deterministic Real-GPU Captures
@@ -82,6 +92,7 @@ $CaptureMap = @{
     'Mutation'  = 'NurseryCaptureMutation'
     'Trophies'  = 'NurseryCaptureTrophies'
     'Access'    = 'NurseryCaptureAccess'
+    'Settings'  = 'NurseryCaptureAccess'
     'Report'    = 'NurseryCaptureReport'
     'ReefDay'   = 'NurseryCaptureReefDay'
     'HUD'       = 'NurseryCaptureReefDay'
@@ -101,6 +112,9 @@ $CaptureMap = @{
     'AboveWaterMangrove'  = '-NurseryCaptureAboveWater -NurseryMangrove'
     'AboveWaterDusk'      = '-NurseryCaptureAboveWater -NurseryDusk'
     'AboveWaterNight'     = '-NurseryCaptureAboveWater -NurseryNight'
+    'KaijuOvergrowth'     = '-NurseryCaptureKaijuOvergrowth'
+    'StudioPhoto'         = '-NurseryCaptureStudioPhoto'
+    'OvergrowthFinale'    = '-NurseryCaptureOvergrowthFinale'
     'ReefNight'       = '-NurseryCaptureReefNight'
     'Shipwreck'       = '-NurseryCaptureShipwreck'
     'Mangrove'        = '-NurseryCaptureMangrove'
