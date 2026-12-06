@@ -137,7 +137,7 @@ void ANurserySwimmer::ApplyMutationVisuals()
 bool ANurserySwimmer::ExecuteAbility()
 {
     ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
-    if (!Mode || !Mode->IsPlaying() || IsAbilityActive() || AbilityCooldownRemaining > 0.f)
+    if (!Mode || !Mode->IsPlaying() || Mode->IsPlayerDead() || IsAbilityActive() || AbilityCooldownRemaining > 0.f)
         return false;
 
     const bool bDart = IsClownfish();
@@ -265,28 +265,28 @@ void ANurserySwimmer::UpdateShowcase(float DeltaSeconds, bool bShowcase)
             || ModeForDof->GetActiveMap() == ENurseryMap::AbyssalDropOff
             || ModeForDof->IsNightDiveActive());
         const bool bBioMut = ActiveMut == EEvolutionMutation::BioLuminous;
-        const bool bWantLight = !bShowcase && (bDarkBiome || bBioMut);
+        // Only activate dive headlamp in dark biomes (Night, Shipwreck, Abyss) — never bleach sunlit reef rocks or the player's back in broad daylight!
+        const bool bWantLight = !bShowcase && bDarkBiome;
         if (BioDiveLight->IsVisible() != bWantLight)
             BioDiveLight->SetVisibility(bWantLight);
         if (bWantLight)
         {
             const bool bWreck = ModeForDof && ModeForDof->GetActiveMap() == ENurseryMap::SunkenShipwreck;
             const FLinearColor DiveCol = bBioMut
-                ? FLinearColor(0.24f, 0.94f, 1.00f)
-                : (bWreck ? FLinearColor(0.55f, 0.95f, 0.86f) : FLinearColor(0.36f, 0.84f, 1.00f));
-            // Offset forward of snout with balanced Lumens so dark caves glow without bleaching the player fish or sunlit coral!
-            BioDiveLight->SetRelativeLocation(FVector(105.0, 0.0, 14.0));
-            BioDiveLight->SetSourceRadius(28.f);
+                ? FLinearColor(0.22f, 0.88f, 1.00f)
+                : (bWreck ? FLinearColor(0.46f, 0.92f, 0.84f) : FLinearColor(0.30f, 0.80f, 0.98f));
+            // Bounded non-inverse-squared falloff guarantees zero near-field white blowouts on close rocks or the player fish's dorsal fin!
+            BioDiveLight->SetRelativeLocation(FVector(140.0, 0.0, 28.0));
+            BioDiveLight->SetUseInverseSquaredFalloff(false);
+            BioDiveLight->SetLightFalloffExponent(2.4f);
+            BioDiveLight->SetIntensityUnits(ELightUnits::Unitless);
+            BioDiveLight->SetSourceRadius(38.f);
             BioDiveLight->SetLightColor(DiveCol);
-            const float IntensityLm = !bDarkBiome
-                ? 75.f
-                : (bBioMut ? 210.f : (bWreck ? 185.f : 150.f));
-            const float RadiusCm = !bDarkBiome
-                ? 360.f
-                : (bBioMut ? 860.f : 720.f);
-            BioDiveLight->SetIntensity(IntensityLm);
+            const float IntensityUnitless = bBioMut ? 1.85f : (bWreck ? 1.55f : 1.15f);
+            const float RadiusCm = bBioMut ? 760.f : 650.f;
+            BioDiveLight->SetIntensity(IntensityUnitless);
             BioDiveLight->SetAttenuationRadius(RadiusCm);
-            BioDiveLight->SetVolumetricScatteringIntensity(bDarkBiome ? 0.34f : 0.10f);
+            BioDiveLight->SetVolumetricScatteringIntensity(0.20f);
         }
     }
 
@@ -423,13 +423,20 @@ void ANurserySwimmer::UpdateUnderwaterGrade()
     Grade.ColorGainShadows = FMath::Lerp(PlayShadows, FantasyTitleShadows, SoftTitle * 0.72f);
     Grade.ColorGainHighlights = FMath::Lerp(FVector4(1.08, 1.025, .93, 1.), FVector4(.93, .99, 1.065, 1.), Depth)
         + FVector4(0.12 * FrenzyBoost + 0.08 * DuskF + 0.05 * SoftTitle, 0.05 * FrenzyBoost + (bMangroveMap ? 0.04 : 0.0) + 0.04 * SoftTitle, -0.04 * FrenzyBoost + 0.06 * NightF + 0.02 * SoftTitle, 0.0);
-    Grade.VignetteIntensity = FMath::Max(0.08f, FMath::Lerp(.21f, .35f, Depth) - .11f * SoftTitle + .10f * FrenzyBoost + .08f * NightF + (bWreckMap ? .10f : 0.f));
+    const bool bDeadFade = Mode && Mode->IsPlayerDead();
+    const float DeathFade = bDeadFade ? FMath::Clamp(Mode->GetDeathElapsedSeconds() / 0.55f, 0.f, 1.f) : 0.f;
+    Grade.VignetteIntensity = FMath::Max(0.08f, FMath::Lerp(.21f, .35f, Depth) - .11f * SoftTitle + .10f * FrenzyBoost + .08f * NightF + (bWreckMap ? .10f : 0.f) + 0.28f * DeathFade);
     Grade.BloomIntensity = FMath::Lerp(.32f, .42f, Depth) + .28f * SoftTitle + .22f * FrenzyBoost + .34f * NightF + (bWreckMap ? .18f : 0.f);
-    Grade.AutoExposureBias = FMath::Lerp(-.42f, -.25f, Depth) + .24f * SoftTitle - .10f * NightF - (bWreckMap ? .12f : 0.f);
+    Grade.AutoExposureBias = FMath::Lerp(-.42f, -.25f, Depth) + .24f * SoftTitle - .10f * NightF - (bWreckMap ? .12f : 0.f) - 0.35f * DeathFade;
 
     // #151 Accessibility: Real-time Colorblind Daltonization Camera Grading!
     const EColorblindMode CbMode = Mode ? Mode->GetColorblindMode() : EColorblindMode::Off;
-    Grade.bOverride_ColorSaturation = (CbMode != EColorblindMode::Off);
+    Grade.bOverride_ColorSaturation = (CbMode != EColorblindMode::Off) || bDeadFade;
+    if (bDeadFade && CbMode == EColorblindMode::Off)
+    {
+        const float Sat = FMath::Lerp(1.0f, 0.42f, DeathFade);
+        Grade.ColorSaturation = FVector4(Sat, Sat * 0.88f, Sat * 0.92f, 1.0);
+    }
     if (CbMode == EColorblindMode::Protanopia)
     {
         Grade.ColorGain *= FVector4(0.92, 1.05, 1.14, 1.0);

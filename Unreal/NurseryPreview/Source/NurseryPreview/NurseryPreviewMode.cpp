@@ -361,14 +361,16 @@ ANurserySwimmer::ANurserySwimmer()
     BioDiveLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("BioDiveLight"));
     BioDiveLight->SetupAttachment(Body);
     BioDiveLight->SetMobility(EComponentMobility::Movable);
-    BioDiveLight->SetRelativeLocation(FVector(105.0, 0.0, 14.0));
-    BioDiveLight->SetIntensityUnits(ELightUnits::Lumens);
-    BioDiveLight->SetSourceRadius(28.f);
-    BioDiveLight->SetLightColor(FLinearColor(0.35f, 0.94f, 0.92f));
-    BioDiveLight->SetIntensity(480.f);
-    BioDiveLight->SetAttenuationRadius(880.f);
+    BioDiveLight->SetRelativeLocation(FVector(140.0, 0.0, 28.0));
+    BioDiveLight->SetUseInverseSquaredFalloff(false);
+    BioDiveLight->SetLightFalloffExponent(2.4f);
+    BioDiveLight->SetIntensityUnits(ELightUnits::Unitless);
+    BioDiveLight->SetSourceRadius(38.f);
+    BioDiveLight->SetLightColor(FLinearColor(0.32f, 0.90f, 0.96f));
+    BioDiveLight->SetIntensity(1.35f);
+    BioDiveLight->SetAttenuationRadius(680.f);
     BioDiveLight->SetCastShadows(false);
-    BioDiveLight->SetVolumetricScatteringIntensity(0.42f);
+    BioDiveLight->SetVolumetricScatteringIntensity(0.22f);
     BioDiveLight->SetVisibility(false);
 }
 
@@ -566,7 +568,7 @@ void ANurserySwimmer::Strafe(float Value)
 void ANurserySwimmer::Turn(float Value)
 {
     const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
-    if (Mode && !Mode->IsPlaying())
+    if (Mode && (!Mode->IsPlaying() || Mode->IsPlayerDead()))
         return;
     const float Sens = Mode ? Mode->GetMouseSensitivity() : 1.f;
     AddControllerYawInput(Value * .7f * Sens);
@@ -576,7 +578,7 @@ void ANurserySwimmer::Turn(float Value)
 void ANurserySwimmer::LookUp(float Value)
 {
     const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
-    if (Mode && !Mode->IsPlaying())
+    if (Mode && (!Mode->IsPlaying() || Mode->IsPlayerDead()))
         return;
     const float Sens = Mode ? Mode->GetMouseSensitivity() : 1.f;
     const float Sign = (Mode && Mode->IsInvertLookY()) ? -1.f : 1.f;
@@ -593,7 +595,7 @@ void ANurserySwimmer::ZoomCamera(float Value)
             AddHubZoomInput(Value);
         return;
     }
-    if (Mode && !Mode->IsPlaying())
+    if (Mode && (!Mode->IsPlaying() || Mode->IsPlayerDead()))
         return;
     DesiredArmLength = FMath::Clamp(DesiredArmLength - Value * 28.f, 175.f, 520.f);
 }
@@ -601,7 +603,7 @@ void ANurserySwimmer::StartSprint() { bSprinting = true; }
 void ANurserySwimmer::StopSprint() { bSprinting = false; }
 void ANurserySwimmer::Bite()
 {
-    if (const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()); !Mode || !Mode->IsPlaying())
+    if (const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()); !Mode || !Mode->IsPlaying() || Mode->IsPlayerDead())
         return;
     bHoldingBite = true;
     ExecuteBite();
@@ -614,7 +616,7 @@ void ANurserySwimmer::ReleaseBite()
 }
 void ANurserySwimmer::Swallow()
 {
-    if (const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()); !Mode || !Mode->IsPlaying())
+    if (const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()); !Mode || !Mode->IsPlaying() || Mode->IsPlayerDead())
         return;
     ExecuteSwallow();
 }
@@ -622,7 +624,7 @@ void ANurserySwimmer::Swallow()
 void ANurserySwimmer::TendNest()
 {
     if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
-        if (Mode->IsPlaying())
+        if (Mode->IsPlaying() && !Mode->IsPlayerDead())
             Mode->TryTendNest(this);
 }
 
@@ -722,8 +724,12 @@ void ANurserySwimmer::BackToTitle()
 void ANurserySwimmer::RequestRestart()
 {
     if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
-        if (Mode->GetSessionState() == ENurserySessionState::Paused || Mode->IsRoundWon() || Mode->IsRoundLost())
+    {
+        if (Mode->IsPlayerDead())
+            Mode->RespawnAfterDeath(this);
+        else if (Mode->GetSessionState() == ENurserySessionState::Paused || Mode->IsRoundWon() || Mode->IsRoundLost())
             Mode->RestartRound(this);
+    }
 }
 
 FVector ANurserySwimmer::GetAimDirection() const
@@ -798,9 +804,11 @@ void ANurserySwimmer::PromoteToStage(int32 NewStage)
     }
 }
 
-void ANurserySwimmer::ApplyPredatorDamage(float Amount)
+void ANurserySwimmer::ApplyPredatorDamage(float Amount, const FString& KillerEn, const FString& KillerTh)
 {
     ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
+    if (Mode && Mode->IsPlayerDead())
+        return;
     const float ScaledDmg = Mode
         ? (Amount * Mode->GetDifficultyDamageMult() * Mode->GetSurvivalDangerMult() * Mode->GetMutationDamageTakenMult(Species))
         : Amount;
@@ -815,10 +823,7 @@ void ANurserySwimmer::ApplyPredatorDamage(float Amount)
         {
             Mode->HandleSurvivalDeath(this);
         }
-        else
-        {
-            ResetToStart(Mode->GetStartLocationFor(Species), Species);
-        }
+        Mode->HandlePlayerDeath(this, KillerEn, KillerTh);
     }
 }
 
@@ -882,8 +887,8 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
     APlayerController* PC = Cast<APlayerController>(GetController());
 
-    // Always handle Pause/ESC & Photo Mode cleanly across Playing, Paused, Settings modal & Hub sub-views (never while capturing a new key!).
-    if (Mode && PC && Mode->GetRebindingActionIndex() == INDEX_NONE)
+    // Always handle Pause/ESC & Photo Mode cleanly across Playing, Paused, Settings modal & Hub sub-views (never while capturing a new key or dead!).
+    if (Mode && PC && Mode->GetRebindingActionIndex() == INDEX_NONE && !Mode->IsPlayerDead())
     {
         const FKey PhotoKey = Mode->GetKeybind(ENurseryKeyAction::PhotoMode);
         if (Mode->GetSessionState() == ENurserySessionState::Playing && PC->WasInputKeyJustPressed(PhotoKey))
@@ -922,6 +927,40 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     {
         const bool bTitle = Mode->GetSessionState() == ENurserySessionState::Title;
         UpdateShowcase(DeltaSeconds, bTitle);
+        if (Mode->IsPlayerDead())
+        {
+            // Dramatic defeated drift: gently roll belly-up, calm tail motion, allow [R] respawn after 0.45s grace period!
+            if (PC && Mode->GetDeathElapsedSeconds() >= 0.45f && PC->WasInputKeyJustPressed(EKeys::R))
+            {
+                Mode->RespawnAfterDeath(this);
+                return;
+            }
+            OuchTime = FMath::Max(0.f, OuchTime - DeltaSeconds);
+            ImpactShakeTime = FMath::Max(0.f, ImpactShakeTime - DeltaSeconds);
+            SwimPace = FMath::FInterpTo(SwimPace, 0.f, DeltaSeconds, 3.2f);
+            VisualRoll = FMath::FInterpTo(VisualRoll, 166.f, DeltaSeconds, 2.8f);
+            VisualPitch = FMath::FInterpTo(VisualPitch, -14.f, DeltaSeconds, 2.4f);
+            HoverTime += DeltaSeconds;
+            const FVector CurPos = GetActorLocation();
+            const double DriftZ = FMath::Min(CurPos.Z + 12.0 * DeltaSeconds, -76.0) - CurPos.Z;
+            if (FMath::Abs(DriftZ) > 0.001)
+                AddActorWorldOffset(FVector(0.0, 0.0, DriftZ), true);
+            const FVector DeadOff(0.0, 0.0, 2.0 * FMath::Sin(HoverTime * 1.1f));
+            const FRotator DeadPose(VisualPitch, 2.0f * FMath::Sin(HoverTime * 0.7f), VisualRoll);
+            Fish->SetRelativeLocation(DeadOff);
+            Fish->SetRelativeRotation(FishWorldQuat(DeadPose, BaseMeshYaw));
+            Fish->SetScalarParameterValueOnMaterials(TEXT("JawOpen"), 0.22f);
+            Fish->SetScalarParameterValueOnMaterials(TEXT("SwimAmp"), 0.06f);
+            AdvanceSwimPhase(DeltaSeconds, 0.9f);
+            if (bUsingSkeletalMesh && SkeletalFish)
+            {
+                SkeletalFish->SetRelativeLocation(DeadOff);
+                SkeletalFish->SetRelativeRotation(DeadPose.Quaternion() * SkelBaseRot);
+                SkeletalFish->SetPlayRate(0.18f);
+            }
+            UpdateUnderwaterGrade();
+            return;
+        }
         if (Mode->IsPhotoModeActive())
         {
             if (PC)
@@ -1442,6 +1481,96 @@ void ANurseryPreviewMode::HandleSurvivalDeath(ANurserySwimmer* Player)
     BankAndBuildDiveReport(Player, false, true);
 }
 
+FString ANurseryPreviewMode::GetDeathKillerName(bool bThai) const
+{
+    const FString& Chosen = bThai ? DeathKillerTh : DeathKillerEn;
+    if (!Chosen.IsEmpty())
+        return Chosen;
+    return bThai ? TEXT("นักล่าแห่งแนวปะการัง") : TEXT("Reef Predator");
+}
+
+void ANurseryPreviewMode::HandlePlayerDeath(ANurserySwimmer* Player, const FString& KillerEn, const FString& KillerTh)
+{
+    if (bPlayerDead)
+        return;
+
+    bPlayerDead = true;
+    DeathElapsedSeconds = 0.f;
+    bPhotoMode = false;
+    bShowKeybinds = false;
+    RebindingActionIndex = INDEX_NONE;
+    DeathKillerEn = KillerEn;
+    DeathKillerTh = KillerTh;
+    DeathStageReached = Player ? FMath::Max(1, Player->GetStage()) : FMath::Max(1, DiveMaxStage);
+    DeathKills = Player ? FMath::Max(Player->GetKills(), DiveAccumulatedKills) : DiveAccumulatedKills;
+    DeathDiveDuration = (DiveMode == ENurseryDiveMode::Survival) ? SurvivalElapsed : DiveElapsedSeconds;
+
+    if (Player)
+    {
+        SpawnBloodPlume(Player->GetActorLocation());
+        Player->TriggerImpactShake(1.35f);
+    }
+    TriggerGamepadHaptics(1.0f, 0.42f, true);
+    NurseryAudio::PlayDeathSting(GetWorld());
+    ApplyCursorModeForSession();
+}
+
+void ANurseryPreviewMode::RespawnAfterDeath(ANurserySwimmer* Player)
+{
+    bPlayerDead = false;
+    DeathElapsedSeconds = 0.f;
+    DeathKillerEn.Reset();
+    DeathKillerTh.Reset();
+
+    if (DiveMode == ENurseryDiveMode::Survival || DiveMode == ENurseryDiveMode::Timed)
+    {
+        StartDive(Player);
+        return;
+    }
+
+    bRoundLost = false;
+    bRoundWon = false;
+    bPlayerThreatened = false;
+    HeldFishIndex = INDEX_NONE;
+    if (Player)
+    {
+        const FVector SafeSpawn = GetStartLocationFor(ActiveSpecies);
+        Player->ResetToStart(SafeSpawn, ActiveSpecies);
+        // Push nearby aggressive predators clear of spawn so player NEVER gets spawn-camped on frame 1!
+        for (FReefFish& F : ReefFish)
+        {
+            if (F.bRemoved || F.bDead || !F.Actor.IsValid())
+                continue;
+            const bool bHostile = F.Species == ENurserySpecies::RivalPredator
+                || F.Species == ENurserySpecies::ReefShark
+                || F.Species == ENurserySpecies::Barracuda
+                || F.Species == ENurserySpecies::Moray
+                || F.bApexBoss;
+            if (!bHostile)
+                continue;
+            const FVector FPos = F.Actor->GetActorLocation();
+            if (FVector::DistSquared(FPos, SafeSpawn) < FMath::Square(680.0))
+            {
+                const FVector Away = (FPos - SafeSpawn).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+                FVector Reposition = SafeSpawn + Away * 780.0;
+                Reposition.X = FMath::Clamp(Reposition.X, -3200.0, 3200.0);
+                Reposition.Y = FMath::Clamp(Reposition.Y, -3200.0, 3200.0);
+                Reposition.Z = FMath::Clamp(Reposition.Z, Seabed(Reposition.X, Reposition.Y) + 110.0, -110.0);
+                F.Actor->SetActorLocation(Reposition, false, nullptr, ETeleportType::TeleportPhysics);
+                F.StrikeWindup = 0.f;
+                F.StrikeTime = 0.f;
+                F.PursuitMemory = 0.f;
+                F.AttackCooldown = 2.5f;
+            }
+        }
+        UpdateBeacons(Player);
+        for (int32 i = 0; i < 8; ++i)
+            SpawnSprintBubble(SafeSpawn + FVector(FMath::FRandRange(-32.f, 32.f), FMath::FRandRange(-32.f, 32.f), FMath::FRandRange(-18.f, 16.f)));
+    }
+    ApplyCursorModeForSession();
+    NurseryAudio::PlayDivePlunge(GetWorld());
+}
+
 void ANurseryPreviewMode::SetScreenShakeEnabled(bool bEnabled)
 {
     bScreenShake = bEnabled;
@@ -1582,7 +1711,7 @@ void ANurseryPreviewMode::ApplyCursorModeForSession()
     APlayerController* PC = GetWorld()->GetFirstPlayerController();
     if (!PC)
         return;
-    const bool bMenuMode = SessionState != ENurserySessionState::Playing || bPhotoMode;
+    const bool bMenuMode = SessionState != ENurserySessionState::Playing || bPhotoMode || bPlayerDead;
     PC->bShowMouseCursor = bMenuMode;
     PC->bEnableClickEvents = bMenuMode;
     PC->bEnableMouseOverEvents = bMenuMode;
@@ -2337,6 +2466,8 @@ void ANurseryPreviewMode::BankAndBuildDiveReport(ANurserySwimmer* Player, bool b
 
 void ANurseryPreviewMode::EndDiveToReport(ANurserySwimmer* Player, bool bVictory, bool bDied)
 {
+    bPlayerDead = false;
+    DeathElapsedSeconds = 0.f;
     bPhotoMode = false;
     bShowKeybinds = false;
     RebindingActionIndex = INDEX_NONE;
@@ -2612,7 +2743,7 @@ int32 ANurseryPreviewMode::GetActiveMassBoidsCount() const
 
 void ANurseryPreviewMode::BuildMassBoidsSchools()
 {
-    // #144 ABZU-Style 800-Fish GPU-Instanced Mass Boids (1 draw call, 4 sweeping liquid reef ribbons!).
+    // #144 ABZU-Style 800-Fish GPU-Instanced Mass Boids (1 draw call, 4 wide 3D volumetric reef fish clouds!).
     UWorld* World = GetWorld();
     UStaticMesh* BoidMesh = FindMesh(ChromisMeshPath, CoralHindPath);
     if (!World || !BoidMesh)
@@ -2630,10 +2761,10 @@ void ANurseryPreviewMode::BuildMassBoidsSchools()
     constexpr int32 TotalBoids = 800;
     constexpr int32 NumSchools = 4;
     const FVector SchoolAnchors[NumSchools] = {
-        FVector(-340.0,  220.0, -290.0),  // Sunlit Lagoon & Karst Arch ribbon
-        FVector( 680.0, -480.0, -340.0),  // Coral Garden sweeping ribbon
-        FVector(-1680.0,  420.0, -300.0), // Distant Sanctuary backdrop ribbon (frames Hub cleanly from behind!)
-        FVector(1420.0,  620.0, -420.0)   // Outer Reef Terrace high-school ribbon
+        FVector(-340.0,  220.0, -290.0),  // Sunlit Lagoon & Karst Arch shoal
+        FVector( 680.0, -480.0, -340.0),  // Coral Garden sweeping shoal
+        FVector(-1680.0,  420.0, -300.0), // Distant Sanctuary backdrop shoal (frames Hub cleanly from behind!)
+        FVector(1420.0,  620.0, -420.0)   // Outer Reef Terrace high-school shoal
     };
 
     FRandomStream Rng(4409);
@@ -2644,21 +2775,26 @@ void ANurseryPreviewMode::BuildMassBoidsSchools()
     for (int32 i = 0; i < TotalBoids; ++i)
     {
         const int32 School = i % NumSchools;
-        const float LocalFrac = static_cast<float>(i / NumSchools) / static_cast<float>(TotalBoids / NumSchools);
-        const float Ang = LocalFrac * UE_TWO_PI * 2.0f + School * 1.4f;
-        const FVector Offset(
-            FMath::Cos(Ang) * Rng.FRandRange(80.f, 340.f),
-            FMath::Sin(Ang) * Rng.FRandRange(80.f, 340.f),
-            Rng.FRandRange(-95.f, 95.f));
-        FVector Pos = SchoolAnchors[School] + Offset;
+        // True 3D volumetric ellipsoidal cloud distribution (wide, billowing shoal — NEVER a 1D string!)
+        const FVector UnitDir = Rng.VRand();
+        const float Radial = FMath::Pow(Rng.FRandRange(0.08f, 1.0f), 0.42f);
+        const FVector CloudOff(
+            UnitDir.X * Radial * 360.0,  // Organic shoal length along swim direction
+            UnitDir.Y * Radial * 290.0,  // Wide lateral cloud breadth
+            UnitDir.Z * Radial * 125.0); // Natural vertical depth thickness
+
+        FVector Pos = SchoolAnchors[School] + CloudOff;
         Pos.Z = FMath::Clamp(Pos.Z, Seabed(Pos.X, Pos.Y) + 85.0, -80.0);
 
+        const float HeadingYaw = School * 1.57f + Rng.FRandRange(-0.22f, 0.22f);
         FMassBoid B;
         B.Position = Pos;
-        B.Velocity = FVector(FMath::Cos(Ang + 1.57f), FMath::Sin(Ang + 1.57f), 0.f) * 190.f;
+        B.Velocity = FVector(FMath::Cos(HeadingYaw), FMath::Sin(HeadingYaw), 0.f) * Rng.FRandRange(155.f, 215.f);
+        B.CloudOffset = CloudOff;
         B.SchoolId = School;
         B.Scale = static_cast<float>(ScaleToLength(BoidMesh, Rng.FRandRange(22.f, 34.f)));
-        B.Phase = LocalFrac * UE_TWO_PI;
+        B.Phase = Rng.FRandRange(0.f, UE_TWO_PI);
+        B.SpeedMult = Rng.FRandRange(0.84f, 1.18f);
         MassBoids.Add(B);
 
         const FQuat Rot = FishWorldQuat(B.Velocity.Rotation(), BaseYaw);
@@ -2681,7 +2817,7 @@ void ANurseryPreviewMode::AdvanceMassBoidsSchools(float DeltaSeconds, const ANur
     // Keep a graceful parting zone around the hero fish on BOTH Title Hub (clean unobstructed portrait!) & Playing!
     const bool bHasPlayer = Player != nullptr;
 
-    // Collect nearest active open predator positions so the 800-fish ribbons part dynamically from Sharks & Barracudas too!
+    // Collect nearest active open predator positions so the 800-fish clouds part dynamically from Sharks & Barracudas too!
     TArray<FVector, TInlineAllocator<6>> Threats;
     if (bHasPlayer)
         Threats.Add(PlayerPos);
@@ -2703,7 +2839,35 @@ void ANurseryPreviewMode::AdvanceMassBoidsSchools(float DeltaSeconds, const ANur
         FVector(-1680.0, 420.0, -300.0),
         FVector(1420.0,  600.0, -410.0)
     };
+
+    // Precompute each school's macro shoal center, swim heading, lateral right axis & gentle breathing expansion.
+    FVector SchoolCenter[4];
+    FVector SchoolFwd[4];
+    FVector SchoolRight[4];
+    float SchoolBreath[4];
+    for (int32 S = 0; S < 4; ++S)
+    {
+        const float Omega = 0.14f + 0.022f * S;
+        const float T = MassBoidsTime * Omega + S * 1.57f;
+        const double Rx = 520.0 + S * 65.0;
+        const double Ry = 360.0 + S * 42.0;
+        const double Rz = 72.0;
+        SchoolCenter[S] = SchoolAnchors[S] + FVector(
+            FMath::Sin(T) * Rx,
+            FMath::Sin(T * 1.5f + 0.4f * S) * Ry,
+            FMath::Sin(T * 1.15f + S) * Rz);
+        const FVector Tangent(
+            FMath::Cos(T) * Rx * Omega,
+            FMath::Cos(T * 1.5f + 0.4f * S) * Ry * (1.5f * Omega),
+            FMath::Cos(T * 1.15f + S) * Rz * (1.15f * Omega));
+        SchoolFwd[S] = Tangent.GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+        const FVector FlatFwd = FVector(SchoolFwd[S].X, SchoolFwd[S].Y, 0.0).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+        SchoolRight[S] = FVector::CrossProduct(FVector::UpVector, FlatFwd).GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector);
+        SchoolBreath[S] = 1.0f + 0.14f * FMath::Sin(MassBoidsTime * 0.62f + S * 1.3f);
+    }
+
     const float BaseYaw = ISM->GetStaticMesh() ? static_cast<float>(FishYaw(ISM->GetStaticMesh())) : -90.f;
+    constexpr int32 SepOffsets[3] = { 4, 12, 28 };
 
     for (int32 i = 0; i < MassBoids.Num(); ++i)
     {
@@ -2715,44 +2879,71 @@ void ANurseryPreviewMode::AdvanceMassBoidsSchools(float DeltaSeconds, const ANur
 
         FMassBoid& B = MassBoids[i];
         const int32 S = B.SchoolId;
-        // Flowing liquid figure-8 ABZU ribbon path unique to each school
-        const float RibbonT = MassBoidsTime * (0.26f + 0.04f * S) + B.Phase * 0.42f;
-        const FVector RibbonGoal = SchoolAnchors[S] + FVector(
-            FMath::Sin(RibbonT) * (540.0 + S * 65.0) + FMath::Cos(B.Phase * 5.0f + MassBoidsTime) * 78.0,
-            FMath::Sin(RibbonT * 2.0f) * (360.0 + S * 40.0) + FMath::Sin(B.Phase * 7.0f + MassBoidsTime * 1.2f) * 78.0,
-            FMath::Sin(RibbonT * 1.4f + B.Phase * 3.0f) * 95.0);
 
-        FVector Desired = (RibbonGoal - B.Position).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector) * 230.f;
+        // 1. Personal 3D slot inside the billowing volumetric cloud + independent organic per-fish meander
+        const float Breath = SchoolBreath[S];
+        const FVector WorldCloudOff = SchoolFwd[S] * (B.CloudOffset.X * Breath)
+            + SchoolRight[S] * (B.CloudOffset.Y * Breath)
+            + FVector(0.0, 0.0, B.CloudOffset.Z * Breath);
+        const float W1 = MassBoidsTime * (0.85f * B.SpeedMult) + B.Phase;
+        const float W2 = MassBoidsTime * (0.62f / B.SpeedMult) + B.Phase * 1.73f;
+        const FVector PersonalDrift(
+            FMath::Cos(W1) * 56.0,
+            FMath::Sin(W2) * 56.0,
+            FMath::Sin(W1 * 0.78f + B.Phase) * 28.0);
+        const FVector Goal = SchoolCenter[S] + WorldCloudOff + PersonalDrift;
 
-        // Dynamic ABZU parting swirl around Player & Predators!
+        // 2. Cohesive alignment with shoal cruise + soft elastic attraction (preserves wide 3D volume!)
+        const FVector ToGoal = Goal - B.Position;
+        const float DistToGoal = static_cast<float>(ToGoal.Size());
+        const float PullSpeed = FMath::Clamp(DistToGoal / 240.f, 0.f, 1.f) * 195.f;
+        FVector Desired = SchoolFwd[S] * (160.f * B.SpeedMult)
+            + ToGoal.GetSafeNormal(UE_SMALL_NUMBER, FVector::ZeroVector) * PullSpeed;
+
+        // 3. Lightweight O(1) neighbor separation within the same school so fish never collapse into lines or clip!
+        for (int32 k = 0; k < 3; ++k)
+        {
+            const int32 OtherIdx = (i + SepOffsets[k]) % ActiveCount;
+            if (MassBoids[OtherIdx].SchoolId != S)
+                continue;
+            const FVector Diff = B.Position - MassBoids[OtherIdx].Position;
+            const double DSq = Diff.SizeSquared();
+            if (DSq < 72.0 * 72.0 && DSq > 0.25)
+            {
+                const float D = static_cast<float>(FMath::Sqrt(DSq));
+                Desired += (Diff / D) * ((1.f - D / 72.f) * 215.f);
+            }
+        }
+
+        // 4. Dynamic ABZU parting swirl around Player & Predators!
         for (const FVector& ThreatPos : Threats)
         {
             const FVector Away = B.Position - ThreatPos;
             const double DistSq = Away.SizeSquared();
-            if (DistSq < 290.0 * 290.0 && DistSq > 1.0)
+            if (DistSq < 310.0 * 310.0 && DistSq > 1.0)
             {
                 const float Dist = static_cast<float>(FMath::Sqrt(DistSq));
-                const float Push = (1.f - Dist / 290.f);
+                const float Push = (1.f - Dist / 310.f);
                 const FVector Dir = Away / Dist;
                 const FVector Swirl = FVector::CrossProduct(FVector::UpVector, Dir);
-                Desired += (Dir * 460.f + Swirl * 220.f) * Push;
+                Desired += (Dir * 440.f + Swirl * 210.f) * Push;
             }
         }
 
-        B.Velocity = FMath::VInterpTo(B.Velocity, Desired, DeltaSeconds, 3.8f);
-        const float Speed = FMath::Clamp(static_cast<float>(B.Velocity.Size()), 120.f, 440.f);
+        B.Velocity = FMath::VInterpTo(B.Velocity, Desired, DeltaSeconds, 2.8f);
+        const float Speed = FMath::Clamp(static_cast<float>(B.Velocity.Size()), 110.f, 380.f);
         const FVector Heading = B.Velocity.GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
         B.Velocity = Heading * Speed;
         B.Position += B.Velocity * DeltaSeconds;
 
         // Keep smoothly above seabed and below Snell's Window water surface
-        const double FloorZ = Seabed(B.Position.X, B.Position.Y) + 75.0;
-        if (B.Position.Z < FloorZ)      { B.Position.Z = FloorZ; B.Velocity.Z = FMath::Abs(B.Velocity.Z) + 45.f; }
-        else if (B.Position.Z > -72.0)  { B.Position.Z = -72.0;  B.Velocity.Z = -FMath::Abs(B.Velocity.Z) - 45.f; }
+        const double FloorZ = Seabed(B.Position.X, B.Position.Y) + 78.0;
+        if (B.Position.Z < FloorZ)      { B.Position.Z = FloorZ; B.Velocity.Z = FMath::Abs(B.Velocity.Z) + 40.f; }
+        else if (B.Position.Z > -76.0)  { B.Position.Z = -76.0;  B.Velocity.Z = -FMath::Abs(B.Velocity.Z) - 40.f; }
 
         const FRotator SwimRot = Heading.Rotation();
-        const float Bank = FMath::Clamp(static_cast<float>(FVector::CrossProduct(Heading, Desired.GetSafeNormal()).Z) * 28.f, -26.f, 26.f);
-        const FQuat Rot = FishWorldQuat(FRotator(FMath::Clamp(SwimRot.Pitch, -42.f, 42.f), SwimRot.Yaw, Bank), BaseYaw);
+        const float Bank = FMath::Clamp(static_cast<float>(FVector::CrossProduct(Heading, Desired.GetSafeNormal()).Z) * 24.f, -24.f, 24.f);
+        const FQuat Rot = FishWorldQuat(FRotator(FMath::Clamp(SwimRot.Pitch, -38.f, 38.f), SwimRot.Yaw, Bank), BaseYaw);
         MassBoidTransforms[i] = FTransform(Rot, B.Position, FVector(B.Scale));
     }
 
@@ -3944,6 +4135,10 @@ void ANurseryPreviewMode::SaveProgress()
 
 void ANurseryPreviewMode::StartDive(ANurserySwimmer* Player)
 {
+    bPlayerDead = false;
+    DeathElapsedSeconds = 0.f;
+    DeathKillerEn.Reset();
+    DeathKillerTh.Reset();
     bShowKeybinds = false;
     bPhotoMode = false;
     RebindingActionIndex = INDEX_NONE;
@@ -4001,15 +4196,18 @@ void ANurseryPreviewMode::TogglePauseState()
 
 void ANurseryPreviewMode::ReturnToTitle(ANurserySwimmer* Player)
 {
+    const bool bWasDead = bPlayerDead;
     const bool bHadRealDive = (SessionState == ENurserySessionState::Playing || SessionState == ENurserySessionState::Paused)
         && (DiveElapsedSeconds >= 5.f || DiveAccumulatedKills > 0 || DiveContractPearls > 0
-            || DiveDiscoveryPearls > 0 || DiveTutorialPearls > 0 || bRoundWon || bRoundLost);
+            || DiveDiscoveryPearls > 0 || DiveTutorialPearls > 0 || bRoundWon || bRoundLost || bWasDead);
+    bPlayerDead = false;
+    DeathElapsedSeconds = 0.f;
     bPhotoMode = false;
     bShowKeybinds = false;
     RebindingActionIndex = INDEX_NONE;
     if (bHadRealDive)
     {
-        BankAndBuildDiveReport(Player, bRoundWon, bRoundLost);
+        BankAndBuildDiveReport(Player, bRoundWon, bRoundLost || bWasDead);
         HubView = ENurseryHubView::DiveReport;
     }
     else
@@ -4941,6 +5139,10 @@ void ANurseryPreviewMode::SpawnBiomeApexBoss()
 
 void ANurseryPreviewMode::RestartRound(ANurserySwimmer* Player)
 {
+    bPlayerDead = false;
+    DeathElapsedSeconds = 0.f;
+    DeathKillerEn.Reset();
+    DeathKillerTh.Reset();
     PopulateCreatures();
     if (Player)
     {
@@ -5115,7 +5317,8 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureReefNight"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureShipwreck"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureMangrove"))
-        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCapturePause")))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCapturePause"))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureDeath")))
     {
         if (SessionState == ENurserySessionState::Title && Player)
         {
@@ -5152,7 +5355,7 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
                     SetTimeOfDayPreset(ETimeOfDayPreset::SunlitDay);
                 SetActiveMap(Player, ENurseryMap::AndamanLagoon);
                 StartDive(Player);
-                // Frame open reef garden: emerald seagrass, living anemones, hollow Karst Arch, 800-fish Boids ribbon & Snell's Window water!
+                // Frame open reef garden: emerald seagrass, living anemones, hollow Karst Arch, 800-fish Boids cloud & Snell's Window water!
                 Player->SetActorLocation(FVector(-660.0, 290.0, -335.0));
                 if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
                     PC->SetControlRotation(FRotator(8.f, -14.f, 0.f));
@@ -5163,6 +5366,14 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
         {
             // Keep world ticking during automated capture so HighResShot & exit fire cleanly at frames 75/95!
             SessionState = ENurserySessionState::Paused;
+        }
+        if (CaptureFrameCount == 42 && FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureDeath")) && SessionState == ENurserySessionState::Playing && Player && !bPlayerDead)
+        {
+            // Stage a realistic defeated hunt in Reef Day so Death Screen HUD fades fully in before frame 75 capture!
+            DiveElapsedSeconds = 104.f;
+            DiveAccumulatedKills = 5;
+            Player->PromoteToStage(2);
+            Player->ApplyPredatorDamage(999.f, TEXT("Rival Grouper"), TEXT("ปลาเก๋าแดงเจ้าถิ่น"));
         }
         if (CaptureFrameCount == 75)
         {
@@ -5180,6 +5391,17 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
     {
         AdvanceSchool(Dt, nullptr);
         AdvanceBloodPlumes(Dt);
+        AdvanceMarineSnow(Dt, Player);
+        return;
+    }
+
+    if (bPlayerDead)
+    {
+        DeathElapsedSeconds += Dt;
+        AdvanceSchool(Dt, Player);
+        AdvanceMorsels(Dt);
+        AdvanceBloodPlumes(Dt);
+        AdvancePopups(Dt);
         AdvanceMarineSnow(Dt, Player);
         return;
     }
@@ -6408,8 +6630,12 @@ void ANurseryPreviewMode::RunSmokeTest()
     const bool bNestIsOptional = TryTendNest(TestPlayer) && NestState == ENestState::Complete;
     AdvanceTimedClock(NurseryRules::TimedRoundDurationSeconds + 1.f, TestPlayer);
     const bool bFreeSwimContinues = bNestIsOptional && TestPlayer->GetStage() == 4 && !bRoundWon && !bRoundLost;
-    TestPlayer->ApplyPredatorDamage(TestPlayer->GetMaxHealth());
-    const bool bFreshLife = TestPlayer->GetStage() == 1 && TestPlayer->GetGut() == 0.f
+    TestPlayer->ApplyPredatorDamage(TestPlayer->GetMaxHealth(), TEXT("Rival Grouper"), TEXT("ปลาเก๋าแดงเจ้าถิ่น"));
+    const bool bDeathScreenEntered = IsPlayerDead() && TestPlayer->GetHealth() <= 0.f
+        && GetDeathKillerName(false) == TEXT("Rival Grouper");
+    RespawnAfterDeath(TestPlayer);
+    const bool bFreshLife = bDeathScreenEntered && !IsPlayerDead()
+        && TestPlayer->GetStage() == 1 && TestPlayer->GetGut() == 0.f
         && TestPlayer->GetDigested() == 0.f && TestPlayer->GetHealth() == TestPlayer->GetMaxHealth()
         && TestPlayer->GetActorLocation().Equals(GetStartLocationFor(EPlayerSpecies::Clownfish));
     const bool bPlaytestBasics = bFreeSwimIsDefault && bFreeSwimContinues && bFreshLife;
@@ -6757,11 +6983,11 @@ void ANurseryPreviewMode::RunSmokeTest()
     SetHitStopEnabled(true);
     const bool bFeedbackOk = bShakeToggleOff && bShakeToggleOn && bHitStopToggle;
 
-    // #75 Survival Mode: 1 life (no respawn -> bRoundLost=true) & tracks BestSurvivalSeconds!
+    // #75 Survival Mode: 1 life (death screen + bRoundLost=true) & tracks BestSurvivalSeconds!
     SetDiveMode(TestPlayer, ENurseryDiveMode::Survival);
     AdvanceTimedClock(42.f, TestPlayer);
-    TestPlayer->ApplyPredatorDamage(999.f);
-    const bool bSurvivalOk = bRoundLost && GetBestSurvivalSeconds() >= 41.f && TestPlayer->GetHealth() <= 0.f;
+    TestPlayer->ApplyPredatorDamage(999.f, TEXT("Blacktip Reef Shark"), TEXT("ฉลามครีบดำ"));
+    const bool bSurvivalOk = bRoundLost && IsPlayerDead() && GetBestSurvivalSeconds() >= 41.f && TestPlayer->GetHealth() <= 0.f;
     SetDiveMode(TestPlayer, ENurseryDiveMode::FreeSwim);
 
     // #66 Dynamic Ocean Events: Migration, Giant Carcass & Shark Raid!
@@ -6874,8 +7100,15 @@ void ANurseryPreviewMode::RunSmokeTest()
     const FVector BoidPosBefore = MassBoids.Num() > 0 ? MassBoids[0].Position : FVector::ZeroVector;
     AdvanceMassBoidsSchools(0.1f, TestPlayer);
     const bool bBoidsMoved = MassBoids.Num() >= 800 && FVector::DistSquared(BoidPosBefore, MassBoids[0].Position) > 1.0;
+    // Regression guard: ensure School 0 stays a true 3D volumetric cloud (not a 1-fish-wide knotted noodle!).
+    FBox School0Bounds(ForceInit);
+    for (const FMassBoid& B : MassBoids)
+        if (B.SchoolId == 0)
+            School0Bounds += B.Position;
+    const FVector School0Span = School0Bounds.IsValid ? School0Bounds.GetSize() : FVector::ZeroVector;
+    const bool bBoidsVolumetric = School0Span.X > 220.0 && School0Span.Y > 200.0 && School0Span.Z > 85.0;
     const bool bBoidsOk = LoadObject<UMaterialInterface>(nullptr, BoidsMaterialPath) != nullptr
-        && BoidsHigh == 800 && BoidsLow == 300 && bBoidsMoved;
+        && BoidsHigh == 800 && BoidsLow == 300 && bBoidsMoved && bBoidsVolumetric;
 
     SetTimeOfDayPreset(ETimeOfDayPreset::SunlitDay);
     UpdateUnderwaterAtmosphere(TestPlayer);

@@ -114,6 +114,7 @@ private:
     void DrawPhotoModeOverlay(ANurserySwimmer* Player, ANurseryPreviewMode* Mode, UFont* FallbackFont);
     void DrawSettingsModal(ANurseryPreviewMode* Mode, UFont* FallbackFont);
     void DrawPauseModal(ANurseryPreviewMode* Mode, UFont* FallbackFont);
+    void DrawDeathModal(ANurseryPreviewMode* Mode, UFont* FallbackFont);
     void ProcessGamepadUiNavigation(APlayerController* PC, ANurserySwimmer* Player, ANurseryPreviewMode* Mode);
     void ExecuteButtonAction(const FUiButton& Btn, ANurserySwimmer* Player, ANurseryPreviewMode* Mode);
 

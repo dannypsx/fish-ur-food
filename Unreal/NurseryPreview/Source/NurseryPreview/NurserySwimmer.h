@@ -90,7 +90,7 @@ public:
     void TriggerBitePunch() { BitePunch = 1.f; }
     void TriggerImpactShake(float Strength = 1.f);
     float GetImpactShakeTime() const { return ImpactShakeTime; }
-    void ApplyPredatorDamage(float Amount);
+    void ApplyPredatorDamage(float Amount, const FString& KillerEn = TEXT(""), const FString& KillerTh = TEXT(""));
     void ResetToStart(const FVector& StartLocation, EPlayerSpecies NewSpecies);
     void PromoteToStage(int32 NewStage);
 

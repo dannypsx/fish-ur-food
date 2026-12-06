@@ -32,6 +32,7 @@ if ([string]::IsNullOrWhiteSpace($OutDir)) {
     $OutDir = Join-Path $ArchDir 'QACaptures'
 }
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
+$OutDir = (Resolve-Path $OutDir).Path
 
 # 1. Build / Stage / Pak / Archive
 if (-not $SkipBuild) {
@@ -85,6 +86,7 @@ $CaptureMap = @{
     'ReefDay'   = 'NurseryCaptureReefDay'
     'HUD'       = 'NurseryCaptureReefDay'
     'Pause'     = 'NurseryCapturePause'
+    'Death'     = 'NurseryCaptureDeath'
     'ReefNight' = 'NurseryCaptureReefNight'
     'Shipwreck' = 'NurseryCaptureShipwreck'
     'Mangrove'  = 'NurseryCaptureMangrove'

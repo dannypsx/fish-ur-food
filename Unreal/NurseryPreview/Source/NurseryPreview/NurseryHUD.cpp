@@ -1103,6 +1103,18 @@ void ANurseryHUD::ExecuteButtonAction(const FUiButton& Btn, ANurserySwimmer* Pla
         Mode->SetKeybindsModalOpen(false);
         Mode->StartDive(Player);
     }
+    else if (Btn.Action == FName("RespawnDive"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->SetKeybindsModalOpen(false);
+        Mode->RespawnAfterDeath(Player);
+    }
+    else if (Btn.Action == FName("OpenDeathReport"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        Mode->SetKeybindsModalOpen(false);
+        Mode->EndDiveToReport(Player, false, true);
+    }
     else if (Btn.Action == FName("ReturnHub"))
     {
         NurseryAudio::PlayUiClick(GetWorld());
@@ -3834,6 +3846,170 @@ void ANurseryHUD::DrawPauseModal(ANurseryPreviewMode* Mode, UFont* FallbackFont)
     }
 }
 
+void ANurseryHUD::DrawDeathModal(ANurseryPreviewMode* Mode, UFont* FallbackFont)
+{
+    if (!Mode)
+        return;
+
+    Buttons.Reset();
+    Sliders.Reset();
+    bHubStyledFocus = true;
+
+    const float W = Canvas->SizeX;
+    const float H = Canvas->SizeY;
+    const bool bThai = Mode->IsThai();
+    const bool bReducedMotion = Mode->IsReducedMotionEnabled();
+    const float Fade = bReducedMotion
+        ? 1.f
+        : FMath::SmoothStep(0.f, 1.f, FMath::Clamp(Mode->GetDeathElapsedSeconds() / 0.42f, 0.f, 1.f));
+
+    const FLinearColor CoralCrimson(0.95f, 0.34f, 0.36f, 1.f);
+    const FLinearColor CoralPeach(1.00f, 0.76f, 0.66f, 1.f);
+    const FLinearColor PearlGold(0.99f, 0.88f, 0.58f, 1.f);
+    const FLinearColor OpalFoam(0.68f, 0.97f, 0.91f, 1.f);
+    const FLinearColor SoftMint(0.88f, 0.97f, 0.95f, 1.f);
+    const FLinearColor TwilightVeil(0.030f, 0.008f, 0.014f, 0.72f * Fade);
+
+    // Soft twilight ocean veil + feathered crimson 4-edge vignette (no harsh arcade boxes!)
+    DrawRect(TwilightVeil, 0.f, 0.f, W, H);
+    DrawVGrad(0.f, 0.f, W, 118.f, CoralCrimson, 0.32f * Fade, 0.f);
+    DrawVGrad(0.f, H - 118.f, W, 118.f, CoralCrimson, 0.f, 0.32f * Fade);
+    DrawHGrad(0.f, 0.f, 84.f, H, CoralCrimson, 0.24f * Fade, 0.f);
+    DrawHGrad(W - 84.f, 0.f, 84.f, H, CoralCrimson, 0.f, 0.24f * Fade);
+
+    const float ModalW = FMath::Min(532.f, W - 40.f);
+    const float ModalH = 442.f;
+    const float Mx = (W - ModalW) * 0.5f;
+    const float My = (H - ModalH) * 0.5f;
+
+    // Luminous coral aura behind the crest
+    DrawSoftGlowOrb(FVector2D(W * 0.5f, My + 50.f), 96.f, FgPalette::WithAlpha(CoralCrimson, 0.26f * Fade));
+    DrawGlassCard(Mx, My, ModalW, ModalH, 16.f, CoralCrimson, Fade, true);
+
+    // Delicate 4-point crest star + dramatic Title (generous vertical clearance for Thai tone marks!)
+    DrawSoftGlowOrb(FVector2D(W * 0.5f, My + 23.f), 14.f, FgPalette::WithAlpha(CoralPeach, 0.45f * Fade));
+    DrawFantasyStar(FVector2D(W * 0.5f, My + 23.f), 8.f, FgPalette::WithAlpha(CoralPeach, 0.96f * Fade));
+
+    const bool bSurvival = Mode->GetDiveMode() == ENurseryDiveMode::Survival;
+    const bool bTimed = Mode->GetDiveMode() == ENurseryDiveMode::Timed;
+    const FString Headline = bSurvival
+        ? FgPalette::Loc(bThai, TEXT("Taken by the Deep"), TEXT("ถูกกลืนกินสู่ห้วงลึก"))
+        : FgPalette::Loc(bThai, TEXT("Devoured in the Reef"), TEXT("สิ้นชีพในแนวปะการัง"));
+    const FVector2D Hsz = MeasureVecText(Headline, 28, FallbackFont);
+    DrawSoftVecText(Headline, (W - Hsz.X) * 0.5f, My + 38.f,
+        FgPalette::WithAlpha(FgPalette::TextWhite, Fade), 28, FallbackFont, 0.72f);
+
+    const FString KillerLine = FString::Printf(TEXT("%s %s"),
+        FgPalette::Loc(bThai, TEXT("Slain by"), TEXT("ถูกสังหารโดย")),
+        *Mode->GetDeathKillerName(bThai));
+    const FVector2D Ksz = MeasureVecText(KillerLine, 14, FallbackFont);
+    DrawSoftVecText(KillerLine, (W - Ksz.X) * 0.5f, My + 78.f,
+        FgPalette::WithAlpha(CoralPeach, 0.96f * Fade), 14, FallbackFont, 0.62f);
+
+    // 3-Column Editorial Value-Over-Label Run Summary Strip
+    const float StripX = Mx + 28.f;
+    const float StripY = My + 112.f;
+    const float StripW = ModalW - 56.f;
+    const float StripH = 68.f;
+    DrawSoftRoundPanel(StripX, StripY, StripW, StripH, 12.f,
+        FLinearColor(0.004f, 0.018f, 0.028f, 0.68f * Fade),
+        FgPalette::WithAlpha(CoralCrimson, 0.24f * Fade), 0.03f);
+
+    const int32 DurSec = FMath::Max(0, FMath::FloorToInt(Mode->GetDeathDiveDuration()));
+    const FString ColVals[3] = {
+        FString::Printf(TEXT("%s %d"), FgPalette::Loc(bThai, TEXT("Stage"), TEXT("ขั้น")), Mode->GetDeathStageReached()),
+        FString::FromInt(Mode->GetDeathKills()),
+        FString::Printf(TEXT("%02d:%02d"), DurSec / 60, DurSec % 60)
+    };
+    const FString ColLabs[3] = {
+        FgPalette::Loc(bThai, TEXT("GROWTH REACHED"), TEXT("ขั้นการเติบโต")),
+        FgPalette::Loc(bThai, TEXT("PREY HUNTED"), TEXT("เหยื่อที่ล่าได้")),
+        FgPalette::Loc(bThai, TEXT("DIVE TIME"), TEXT("เวลาที่ดำน้ำ"))
+    };
+    const FLinearColor ColCols[3] = { PearlGold, FgPalette::TextWhite, OpalFoam };
+    const float ColW = StripW / 3.f;
+    for (int32 c = 0; c < 3; ++c)
+    {
+        const float Cx = StripX + c * ColW;
+        if (c > 0)
+            DrawRect(FLinearColor(0.84f, 0.95f, 0.98f, 0.11f * Fade), Cx, StripY + 12.f, 1.f, StripH - 24.f);
+        const FVector2D Vsz = MeasureVecText(ColVals[c], 18, FallbackFont);
+        DrawSoftVecText(ColVals[c], Cx + (ColW - Vsz.X) * 0.5f, StripY + 11.f,
+            FgPalette::WithAlpha(ColCols[c], Fade), 18, FallbackFont, 0.66f);
+        const FVector2D Lsz = MeasureVecText(ColLabs[c], 10, FallbackFont);
+        DrawSoftVecText(ColLabs[c], Cx + (ColW - Lsz.X) * 0.5f, StripY + 41.f,
+            FgPalette::WithAlpha(SoftMint, 0.80f * Fade), 10, FallbackFont, 0.50f);
+    }
+
+    // Concise Mode Context Whisper
+    const FString ModeHint = bSurvival
+        ? FgPalette::Loc(bThai,
+            TEXT("Survival run ended · Earned Pearls are banked automatically"),
+            TEXT("จบรอบเอาชีวิตรอดแล้ว · เก็บสะสมไข่มุกเข้าคลังเรียบร้อย"))
+        : (bTimed
+            ? FgPalette::Loc(bThai,
+                TEXT("Timed challenge interrupted · Retry for a fresh 10:00 run"),
+                TEXT("ภารกิจจับเวลาหยุดชะงัก · ลองใหม่เพื่อเริ่มจับเวลา 10:00 ใหม่"))
+            : FgPalette::Loc(bThai,
+                TEXT("Respawning starts a fresh Stage 1 life · Or bank Pearls in Dive Report"),
+                TEXT("การเกิดใหม่จะเริ่มชีวิตใหม่ที่ขั้น 1 · หรือดูสรุปผลเพื่อรับไข่มุกอัปเกรด")));
+    int32 HintPx = 11;
+    while (HintPx > 9 && MeasureVecText(ModeHint, HintPx, FallbackFont).X > (ModalW - 44.f))
+        --HintPx;
+    const FVector2D Msz = MeasureVecText(ModeHint, HintPx, FallbackFont);
+    DrawSoftVecText(ModeHint, (W - Msz.X) * 0.5f, My + 192.f,
+        FgPalette::WithAlpha(SoftMint, 0.88f * Fade), HintPx, FallbackFont, 0.55f);
+
+    // Action Buttons: Primary Velvety Pearl-Gold Pill CTA + 2 Borderless Sanctuary Rows
+    const float BtnX = Mx + 32.f;
+    const float BtnW = ModalW - 64.f;
+    float By = My + 222.f;
+
+    const FString PrimaryLabel = (bSurvival || bTimed)
+        ? FgPalette::Loc(bThai, TEXT("Retry Dive"), TEXT("เริ่มดำน้ำใหม่อีกครั้ง"))
+        : FgPalette::Loc(bThai, TEXT("Respawn & Swim Again"), TEXT("เกิดใหม่และว่ายต่อ"));
+    DrawHeroCtaButton(BtnX, By, BtnW, 56.f,
+        PrimaryLabel,
+        FgPalette::Loc(bThai, TEXT("Press [R]"), TEXT("กดปุ่ม [R]")),
+        FName("RespawnDive"), 0,
+        FLinearColor(0.97f, 0.85f, 0.56f, 0.96f), FLinearColor(0.70f, 0.96f, 0.90f, 0.98f),
+        FallbackFont, Fade, true, bReducedMotion);
+    By += 70.f;
+
+    struct FDeathItem { FString Label; FString Sub; FName Action; FLinearColor Accent; };
+    TArray<FDeathItem> Items;
+    Items.Add({
+        FgPalette::Loc(bThai, TEXT("VIEW DIVE REPORT & PEARLS"), TEXT("ดูสรุปผลการดำน้ำ & รับไข่มุก")),
+        FgPalette::Loc(bThai, TEXT("Collect dive rewards and upgrade in Evolution Lab"), TEXT("รับไข่มุกจากการล่าและเข้าไปอัปเกรดที่ศูนย์วิวัฒนาการ")),
+        FName("OpenDeathReport"), PearlGold
+    });
+    Items.Add({
+        FgPalette::Loc(bThai, TEXT("RETURN TO SANCTUARY"), TEXT("กลับหน้าเมนูหลัก")),
+        FgPalette::Loc(bThai, TEXT("Switch Fish, Ocean Biome, Difficulty, or Mutations"), TEXT("กลับไปเปลี่ยนสายพันธุ์ปลา แผนที่ ความยาก หรือกลายพันธุ์")),
+        FName("ReturnHub"), OpalFoam
+    });
+
+    const float RowH = 62.f;
+    for (int32 i = 0; i < Items.Num(); ++i)
+    {
+        const FDeathItem& It = Items[i];
+        bool bHover = false;
+        const float L = RegisterUiItem(BtnX, By, BtnW, RowH - 2.f, It.Action, 0, bHover);
+        DrawRect(FLinearColor(0.74f, 0.90f, 1.f, 0.09f * Fade), BtnX, By + RowH - 2.f, BtnW, 1.f);
+        if (L > 0.01f)
+        {
+            DrawHGrad(BtnX, By + 2.f, BtnW, RowH - 5.f, It.Accent, 0.26f * L * Fade, 0.f);
+            DrawRect(FgPalette::WithAlpha(It.Accent, L * Fade), BtnX, By + 7.f, 3.5f, RowH - 14.f);
+        }
+        const float Shift = 14.f + 6.f * L;
+        const FLinearColor LblCol = FMath::Lerp(FLinearColor(0.92f, 0.96f, 0.99f, 0.94f), It.Accent, L * 0.85f);
+        DrawSoftVecText(It.Label, BtnX + Shift, By + 10.f, FgPalette::WithAlpha(LblCol, Fade), 15, FallbackFont, 0.65f);
+        DrawSoftVecText(It.Sub, BtnX + Shift, By + 33.f,
+            FgPalette::WithAlpha(FMath::Lerp(SoftMint, FgPalette::TextWhite, L * 0.55f), 0.82f * Fade), 11, FallbackFont, 0.50f);
+        By += RowH;
+    }
+}
+
 void ANurseryHUD::DrawHUD()
 {
     Super::DrawHUD();
@@ -3858,7 +4034,7 @@ void ANurseryHUD::DrawHUD()
     CachedTextScale = Mode->GetUiTextScaleFactor();
     CachedColorblindMode = static_cast<int32>(Mode->GetColorblindMode());
     const ENurserySessionState Session = Mode->GetSessionState();
-    const bool bInMenu = Session != ENurserySessionState::Playing || Mode->IsPhotoModeActive();
+    const bool bInMenu = Session != ENurserySessionState::Playing || Mode->IsPhotoModeActive() || Mode->IsPlayerDead();
     if (bInMenu && PC)
     {
         float Mx = -9999.f, My = -9999.f;
@@ -3886,14 +4062,14 @@ void ANurseryHUD::DrawHUD()
 
     const float DepthM = FMath::Max(0.f, (100.f - Player->GetActorLocation().Z) * 0.01f);
     const float HealthFracAudio = Player->GetHealth() / FMath::Max(1.f, Player->GetMaxHealth());
-    const bool bMusicThreatened = !Mode->IsRoundWon()
+    const bool bMusicThreatened = !Mode->IsRoundWon() && !Mode->IsPlayerDead()
         && (Mode->IsPlayerThreatened() || Mode->IsRivalContesting() || HealthFracAudio < 0.35f
             || (Player->IsClownfish() && Mode->IsNestUnderThreat()));
     NurseryAudio::UpdateUnderwaterAmbience(GetWorld(), DepthM,
-        Session == ENurserySessionState::Paused || Mode->IsPhotoModeActive(),
+        Session == ENurserySessionState::Paused || Mode->IsPhotoModeActive() || Mode->IsPlayerDead(),
         Session == ENurserySessionState::Title,
         bMusicThreatened,
-        Player->IsFrenzyActive());
+        Player->IsFrenzyActive() && !Mode->IsPlayerDead());
 
     // 1. Two-Layer AAA Chill Sanctuary Hub + Aquarium Prep + Evolution Lab + Dive Report + Reef Codex + Tabbed Settings
     if (Session == ENurserySessionState::Title)
@@ -3917,7 +4093,7 @@ void ANurseryHUD::DrawHUD()
             DrawSettingsModal(Mode, FallbackFont);
 
         // #152 AAA v4 Glass Achievement Unlocked Toast (visible even in Hub/Evolution Lab!)
-        if (Mode->GetAchievementToastTime() > 0.f)
+        if (Mode->GetAchievementToastTime() > 0.f && !Mode->IsPlayerDead())
         {
             const float Alpha = FMath::Clamp(Mode->GetAchievementToastTime() / 0.7f, 0.f, 1.f);
             const float Tw = 352.f, Th = 64.f;
@@ -3975,8 +4151,8 @@ void ANurseryHUD::DrawHUD()
     const FLinearColor Navy(0.002f, 0.010f, 0.022f, 1.f);
     const bool bReducedMotion = Mode->IsReducedMotionEnabled();
     const float HealthFrac = Player->GetHealth() / FMath::Max(1.f, Player->GetMaxHealth());
-    const bool bLowHealth = HealthFrac < 0.35f && !Mode->IsRoundWon();
-    const bool bPredatorAlert = !Mode->IsRoundWon()
+    const bool bLowHealth = HealthFrac < 0.35f && !Mode->IsRoundWon() && !Mode->IsPlayerDead();
+    const bool bPredatorAlert = !Mode->IsRoundWon() && !Mode->IsPlayerDead()
         && (Mode->IsPlayerThreatened() || Mode->IsRivalContesting() || (Player->IsClownfish() && Mode->IsNestUnderThreat()));
     const float HurtAlpha = Player->GetOuchTime() > 0.f
         ? FMath::Clamp(Player->GetOuchTime() / 0.48f, 0.f, 1.f) * (bReducedMotion ? 0.22f : 0.48f)
@@ -4473,9 +4649,9 @@ void ANurseryHUD::DrawHUD()
         }
     }
 
-    // 7. Contextual Eat / Hold Glass Pill Prompts (floating cleanly above Console!)
+    // 7. Contextual Eat / Hold Glass Pill Prompts (floating cleanly above Console — hidden while Death Modal is open!)
     const FMealPrompt Meal = Mode->QueryPlayerMeal(Player);
-    if (Mode->IsHoldingPrey() && !Mode->IsRoundWon())
+    if (Mode->IsHoldingPrey() && !Mode->IsRoundWon() && !Mode->IsPlayerDead())
     {
         const FString HoldText = FString::Printf(TEXT("%s %s  ·  [%s] %s  ·  [%s] %s"),
             FgPalette::Loc(bThai, TEXT("HOLDING"), TEXT("กำลังคาบ")),
@@ -4487,7 +4663,7 @@ void ANurseryHUD::DrawHUD()
         DrawGlassCard((W - Pw) * 0.5f, H - 178.f, Pw, 28.f, 6.f, FgPalette::GoldAccent, 1.f, false);
         DrawVecText(HoldText, (W - Tsz.X) * 0.5f, H - 172.f, FgPalette::GoldAccent, 13, FallbackFont, true);
     }
-    else if (Meal.bAvailable && !Mode->IsRoundWon())
+    else if (Meal.bAvailable && !Mode->IsRoundWon() && !Mode->IsPlayerDead())
     {
         const FString Prompt = FString::Printf(TEXT("[%s]  %s"), *SwallowKey, *Meal.Label.ToUpper());
         const FVector2D Tsz = MeasureVecText(Prompt, 13, FallbackFont);
@@ -4496,7 +4672,7 @@ void ANurseryHUD::DrawHUD()
         DrawVecText(Prompt, (W - Tsz.X) * 0.5f, H - 172.f, FgPalette::AquaAccent, 13, FallbackFont, true);
     }
 
-    // 8. Top-Center Victory / Event / Evolution / Warning Glass Banners (positioned cleanly below Telemetry!)
+    // 8. Top-Center Victory / Event / Evolution / Warning Glass Banners (hidden while Death Modal is open so nothing peeks behind it!)
     auto DrawTopBanner = [&](const FString& Text, const FLinearColor& Accent, int32 Px = 16)
     {
         const FVector2D Tsz = MeasureVecText(Text, Px, FallbackFont);
@@ -4507,14 +4683,18 @@ void ANurseryHUD::DrawHUD()
         DrawVecText(Text, Bx + 22.f, By + (38.f - Tsz.Y) * 0.5f - 1.f, Accent, Px, FallbackFont, true);
     };
 
-    if (Mode->IsRoundWon())
+    if (Mode->IsPlayerDead())
+    {
+        // Keep the top-center lane clean behind the centered Death Modal.
+    }
+    else if (Mode->IsRoundWon())
     {
         const FString Banner = Mode->GetDiveMode() == ENurseryDiveMode::Timed
             ? FString::Printf(TEXT("%s %d/100  ·  [R]"), FgPalette::Loc(bThai, TEXT("VICTORY! SCORE"), TEXT("ชนะแล้ว! คะแนน")), Mode->GetTimedScore(Player))
             : FgPalette::Loc(bThai, TEXT("APEX STAGE 4!  ·  PRESS [R] TO PLAY AGAIN"), TEXT("ถึงขั้นสูงสุด STAGE 4!  ·  กด [R] เล่นอีกครั้ง"));
         DrawTopBanner(Banner, FgPalette::GoldAccent, 20);
     }
-    else if (Mode->IsRoundLost())
+    else if (Mode->IsRoundLost() && !Mode->IsPlayerDead())
     {
         const int32 SurvSec = FMath::FloorToInt(Mode->GetSurvivalElapsed());
         const FString Banner = Mode->GetDiveMode() == ENurseryDiveMode::Survival
@@ -4636,7 +4816,7 @@ void ANurseryHUD::DrawHUD()
         }
     }
 
-    if (Mode->GetAchievementToastTime() > 0.f)
+    if (Mode->GetAchievementToastTime() > 0.f && !Mode->IsPlayerDead())
     {
         const float Alpha = FMath::Clamp(Mode->GetAchievementToastTime() / 0.7f, 0.f, 1.f);
         const float Tw = 344.f, Th = 64.f;
@@ -4653,6 +4833,17 @@ void ANurseryHUD::DrawHUD()
             FgPalette::WithAlpha(FgPalette::TextWhite, Alpha), 14, FallbackFont, 0.70f);
         DrawSoftVecText(Mode->GetAchievementToastDesc(), Tx + 50.f, Ty + 43.f,
             FgPalette::WithAlpha(FLinearColor(0.86f, 0.96f, 0.94f, 0.92f), Alpha), 10, FallbackFont, 0.55f);
+    }
+
+    if (Mode->IsPlayerDead())
+    {
+        DrawDeathModal(Mode, FallbackFont);
+        ProcessMenuMouseAndRebind(PC, Player, Mode);
+        ProcessGamepadUiNavigation(PC, Player, Mode);
+        if (!bGamepadNavActive)
+            DrawCustomCursor(!ActiveHoveredKeyId.IsEmpty(), false);
+        LastMousePos = MousePos;
+        return;
     }
 
     // 10. Pause Modal (Mouse-Clickable + Full Gamepad Navigation + Tabbed Settings + Custom Aquatic Cursor!)

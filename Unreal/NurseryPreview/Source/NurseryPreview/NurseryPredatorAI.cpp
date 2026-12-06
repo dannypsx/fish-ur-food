@@ -21,6 +21,18 @@ namespace
         return NurseryRules::GetProfile(Species).BodyLengthCm
             * Player.GetCurrentScale() / NurseryRules::StageScale(1, Player.GetPlayerSpecies());
     }
+
+    FString PredatorDisplayName(ENurserySpecies Species, bool bThai)
+    {
+        switch (Species)
+        {
+        case ENurserySpecies::RivalPredator: return bThai ? TEXT("ปลาเก๋าแดงเจ้าถิ่น") : TEXT("Rival Grouper");
+        case ENurserySpecies::Barracuda:     return bThai ? TEXT("ปลาสากยักษ์") : TEXT("Great Barracuda");
+        case ENurserySpecies::ReefShark:     return bThai ? TEXT("ฉลามครีบดำ") : TEXT("Blacktip Reef Shark");
+        case ENurserySpecies::Moray:         return bThai ? TEXT("ปลาไหลมอเรย์ยักษ์") : TEXT("Giant Moray");
+        default:                             return bThai ? TEXT("นักล่าแห่งแนวปะการัง") : TEXT("Reef Predator");
+        }
+    }
 }
 
 bool ANurseryPreviewMode::AdvancePredatorHunt(FReefFish& Predator, float DeltaSeconds,
@@ -31,7 +43,7 @@ bool ANurseryPreviewMode::AdvancePredatorHunt(FReefFish& Predator, float DeltaSe
     Predator.AttackCooldown = FMath::Max(0.f, Predator.AttackCooldown - DeltaSeconds);
     Predator.PursuitMemory = FMath::Max(0.f, Predator.PursuitMemory - DeltaSeconds);
 
-    if (Player && Player->HasReefDartEvasion())
+    if ((Player && Player->HasReefDartEvasion()) || IsPlayerDead())
     {
         Predator.StrikeWindup = 0.f;
         Predator.StrikeTime = 0.f;
@@ -64,7 +76,9 @@ bool ANurseryPreviewMode::AdvancePredatorHunt(FReefFish& Predator, float DeltaSe
             Predator.StrikeTime = 0.f;
             SpawnBloodPlume(PlayerPos);
             TriggerGamepadHaptics(0.88f, 0.22f, true);
-            Player->ApplyPredatorDamage(Profile.DamageToPlayer);
+            Player->ApplyPredatorDamage(Profile.DamageToPlayer,
+                PredatorDisplayName(Predator.Species, false),
+                PredatorDisplayName(Predator.Species, true));
         }
         return true;
     }
@@ -348,7 +362,7 @@ void ANurseryPreviewMode::AdvanceApexBoss(FReefFish& Boss, float DeltaSeconds, A
         || (Player && Player->HasReefDartEvasion());
     const double DetectRange = (bOldScar ? 1280.0 : (bIronjaw ? 1180.0 : 1040.0))
         * (Player ? static_cast<double>(GetMutationStealthDetectMult(Player->GetPlayerSpecies())) : 1.0);
-    const bool bVisible = Player && !bSheltered && DistSq <= FMath::Square(DetectRange)
+    const bool bVisible = Player && !IsPlayerDead() && !bSheltered && DistSq <= FMath::Square(DetectRange)
         && !BlocksSight(Position, PlayerPos);
 
     bPlayerThreatened |= bVisible;
@@ -369,7 +383,9 @@ void ANurseryPreviewMode::AdvanceApexBoss(FReefFish& Boss, float DeltaSeconds, A
             SpawnBloodPlume(PlayerPos);
             TriggerGamepadHaptics(0.95f, 0.28f, true);
             const float BossDmg = Profile.DamageToPlayer * (Boss.bBossEnraged ? 1.32f : 1.18f);
-            Player->ApplyPredatorDamage(BossDmg);
+            Player->ApplyPredatorDamage(BossDmg,
+                GetBossName(Boss.BossId, false),
+                GetBossName(Boss.BossId, true));
         }
 
         // Signature Boss Multi-Dash Chain (Old Scar Double-Charge / Phantom Triple-Coil / Ironjaw Torpedo Pass!)
@@ -509,7 +525,7 @@ void ANurseryPreviewMode::AdvanceMoray(FReefFish& Eel, float DeltaSeconds, ANurs
     const FVector Position = Actor->GetActorLocation();
     const FVector PlayerPos = Player ? Player->GetActorLocation() : Position;
     const double EffAmbush = AmbushRange * (Player ? static_cast<double>(GetMutationStealthDetectMult(Player->GetPlayerSpecies())) : 1.0);
-    const bool bInTerritory = Player && FVector::DistSquared(Eel.Home, PlayerPos) <= FMath::Square(EffAmbush);
+    const bool bInTerritory = Player && !IsPlayerDead() && FVector::DistSquared(Eel.Home, PlayerPos) <= FMath::Square(EffAmbush);
     const bool bApex = bInTerritory && Player->GetStage() >= 4;
     const bool bCanAmbush = bInTerritory && !bApex && PlayerLength(*Player) < Profile.BodyLengthCm
         && !Player->HasReefDartEvasion() && !(Player->IsClownfish() && IsPlayerInShelter(PlayerPos))
@@ -589,7 +605,9 @@ void ANurseryPreviewMode::AdvanceMoray(FReefFish& Eel, float DeltaSeconds, ANurs
         {
             Eel.StrikeTime = 0.f;
             SpawnBloodPlume(PlayerPos);
-            Player->ApplyPredatorDamage(Profile.DamageToPlayer);
+            Player->ApplyPredatorDamage(Profile.DamageToPlayer,
+                PredatorDisplayName(Eel.Species, false),
+                PredatorDisplayName(Eel.Species, true));
         }
     }
 

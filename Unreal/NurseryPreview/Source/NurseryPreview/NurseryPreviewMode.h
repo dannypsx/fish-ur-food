@@ -52,6 +52,14 @@ public:
     float GetDifficultyRecoveryMult() const;
     float GetSurvivalDangerMult() const;
     void HandleSurvivalDeath(ANurserySwimmer* Player);
+    bool IsPlayerDead() const { return bPlayerDead; }
+    float GetDeathElapsedSeconds() const { return DeathElapsedSeconds; }
+    FString GetDeathKillerName(bool bThai) const;
+    int32 GetDeathStageReached() const { return DeathStageReached; }
+    int32 GetDeathKills() const { return DeathKills; }
+    float GetDeathDiveDuration() const { return DeathDiveDuration; }
+    void HandlePlayerDeath(ANurserySwimmer* Player, const FString& KillerEn = TEXT(""), const FString& KillerTh = TEXT(""));
+    void RespawnAfterDeath(ANurserySwimmer* Player);
 
     // #59 Hit Stop & Camera Shake + #90 Graphics Quality Profiles + #66 Dynamic Ocean Events
     bool IsScreenShakeEnabled() const { return bScreenShake; }
@@ -420,6 +428,13 @@ private:
     bool bPlayerThreatened = false;
     bool bRoundWon = false;
     bool bRoundLost = false;
+    bool bPlayerDead = false;
+    float DeathElapsedSeconds = 0.f;
+    FString DeathKillerEn;
+    FString DeathKillerTh;
+    int32 DeathStageReached = 1;
+    int32 DeathKills = 0;
+    float DeathDiveDuration = 0.f;
     bool bShowHelp = false;
     bool bShowPerf = false;
     bool bShowKeybinds = false;

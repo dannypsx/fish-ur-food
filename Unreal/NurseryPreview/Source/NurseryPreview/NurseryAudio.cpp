@@ -872,7 +872,34 @@ namespace NurseryAudio
     void PlayDiscoveryChime(UWorld* World)   { static const TArray<int16> P = MakeDiscoveryChimeSound(); PlayPCM(World, P, 0.72f); }
     void PlayUpgradeEvolve(UWorld* World)    { static const TArray<int16> P = MakeUpgradeEvolveSound(); PlayPCM(World, P, 0.72f); }
     void PlayPhotoShutter(UWorld* World)     { static const TArray<int16> P = MakePhotoShutterSound(); PlayPCM(World, P, 0.65f); }
+    TArray<int16> MakeDeathStingSound()
+    {
+        // Dramatic deep-water sub-bass descent + mournful minor ocean bell + muffled bubble exhale.
+        const int32 Count = FMath::RoundToInt(SampleRate * 0.92f);
+        TArray<int16> Out;
+        Out.SetNumUninitialized(Count);
+        FRandomStream Rng(8813);
+        float LowNoise = 0.f;
+        float SubP = 0.f, BellA = 0.f, BellB = 0.f;
+        for (int32 i = 0; i < Count; ++i)
+        {
+            const float T = static_cast<float>(i) / static_cast<float>(Count);
+            LowNoise = FMath::Lerp(LowNoise, Rng.FRandRange(-1.f, 1.f), 0.05f);
+            SubP  += UE_TWO_PI * FMath::Lerp(118.f, 38.f, FMath::Sqrt(T)) / SampleRate;
+            BellA += UE_TWO_PI * 220.f / SampleRate;
+            BellB += UE_TWO_PI * 261.63f / SampleRate; // Minor third (A3 + C4)
+            const float SubEnv  = FMath::SmoothStep(0.f, 1.f, T * 24.f) * FMath::Exp(-2.3f * T);
+            const float BellEnv = FMath::SmoothStep(0.f, 1.f, T * 18.f) * FMath::Exp(-3.4f * T);
+            const float Sample  = FMath::Sin(SubP) * 0.56f * SubEnv
+                + (FMath::Sin(BellA) * 0.22f + FMath::Sin(BellB) * 0.16f) * BellEnv
+                + LowNoise * 0.26f * SubEnv;
+            Out[i] = static_cast<int16>(FMath::Clamp(Sample, -1.f, 1.f) * 28500.f);
+        }
+        return Out;
+    }
+
     void PlayAchievementChime(UWorld* World) { static const TArray<int16> P = MakeAchievementChimeSound(); PlayPCM(World, P, 0.78f); }
+    void PlayDeathSting(UWorld* World)       { static const TArray<int16> P = MakeDeathStingSound(); PlayPCM(World, P, 0.84f); }
 
     void SetBiomeReverb(uint8 ReverbKind)
     {

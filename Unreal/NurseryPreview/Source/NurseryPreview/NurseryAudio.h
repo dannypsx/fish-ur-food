@@ -28,6 +28,7 @@ namespace NurseryAudio
     void PlayUpgradeEvolve(UWorld* World);
     void PlayPhotoShutter(UWorld* World);
     void PlayAchievementChime(UWorld* World);
+    void PlayDeathSting(UWorld* World);
 
     // AAA Phase D (#149): True 3D Stereo Spatialization + Biome Acoustic Reverb
     void SetBiomeReverb(uint8 ReverbKind);

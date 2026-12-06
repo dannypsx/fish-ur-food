@@ -123,9 +123,11 @@ struct FMassBoid
 {
     FVector Position = FVector::ZeroVector;
     FVector Velocity = FVector::ForwardVector;
+    FVector CloudOffset = FVector::ZeroVector;
     int32 SchoolId = 0;
     float Scale = 0.34f;
     float Phase = 0.f;
+    float SpeedMult = 1.f;
 };
 
 enum class ENurserySessionState : uint8
