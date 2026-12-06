@@ -322,6 +322,10 @@ public:
     // Phase 3 (#166): Dual-Domain Volumetric Cloud & Fog telemetry
     bool HasVolumetricCloud() const { return VolumetricCloudComp.IsValid(); }
     float GetCurrentFogDensity() const;
+    // Phase 4 (#171-#172): 360-degree Above-Water Archipelago Vista, MassSeabirds & Title Diorama
+    int32 GetAboveWaterVistaActorCount() const { return AboveWaterVistaActors.Num(); }
+    int32 GetActiveSeabirdCount() const { return SeabirdOrbits.Num(); }
+    int32 GetCoastalExclusionZoneCount() const { return CoastalExclusionZones.Num(); }
 
 protected:
     virtual void BeginPlay() override;
@@ -369,6 +373,10 @@ private:
     void BuildGodRays();
     void BuildMassBoidsSchools();
     void BuildOuterBayReefRings();
+    void BuildAboveWaterVista();
+    void BuildMassSeabirds();
+    void AdvanceMassSeabirds(float DeltaSeconds);
+    void BuildTitleCoralDiorama();
     void AdvanceMassBoidsSchools(float DeltaSeconds, const ANurserySwimmer* Player);
     bool TryBiteMassBoid(ANurserySwimmer* Player, const FVector& Origin, const FVector& Aim, float BaseReach, bool bWideStrike);
     FVector FindNearestCoralCover(const FVector& FromPos, const FVector& AvoidPos) const;
@@ -404,6 +412,21 @@ private:
     ENurseryLanguage Language = ENurseryLanguage::English;
     EPlayerSpecies ActiveSpecies = EPlayerSpecies::CoralHind;
     TArray<TWeakObjectPtr<AActor>> AbyssPropActors;
+    TArray<TWeakObjectPtr<AActor>> AboveWaterVistaActors;
+    struct FSeabirdOrbit
+    {
+        FVector2D CenterXY = FVector2D::ZeroVector;
+        float Radius = 6500.f;
+        float AltitudeZ = 1400.f;
+        float Phase = 0.f;
+        float AngularSpeed = 0.08f;
+        float Scale = 1.0f;
+        float BobAmp = 85.f;
+        float BobFreq = 0.45f;
+    };
+    TWeakObjectPtr<UInstancedStaticMeshComponent> MassSeabirdsMesh;
+    TArray<FSeabirdOrbit> SeabirdOrbits;
+    TArray<FTransform> SeabirdTransforms;
     EFirstMealGoal FirstGoal = EFirstMealGoal::HuntFirstMeal;
     ENestState NestState = ENestState::Empty;
     int32 FirstCatchIndex = INDEX_NONE;

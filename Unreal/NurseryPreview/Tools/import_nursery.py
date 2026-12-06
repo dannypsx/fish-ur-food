@@ -912,16 +912,15 @@ def build_volumetric_cloud_material(env_mpc):
     storm_f = mpc_scalar(material, env_mpc, "StormFactor")
 
     # Extinction density (wired to MP_SUBSURFACE_COLOR for MD_Volume!)
-    # Sculpted broad horizontal tropical cumulus banks (altitude 2.6km -> 4.2km, 1.6km thick -> crisp open blue sky!)
+    # Sculpted broad horizontal tropical cumulus banks (altitude 1.4km -> 2.8km -> clearly visible behind Koh Phi Phi peaks!)
     extinction = make_custom(
         material,
         """
-            float h = saturate((WorldPos.z - 260000.0) / 160000.0);
-            float heightGrad = smoothstep(0.0, 0.18, h) * (1.0 - smoothstep(0.42, 0.96, h));
+            float h = saturate((WorldPos.z - 140000.0) / 140000.0);
+            float heightGrad = smoothstep(0.0, 0.18, h) * (1.0 - smoothstep(0.45, 0.96, h));
 
-            float2 wind = float2(WaveT * 260.0, WaveT * 95.0);
-            float2 p = (WorldPos.xy + wind) * 0.0000017;
-            // Broad island-archipelago cumulus macro cells + fluffy rolled billows (zero vertical stalactites!)
+            float2 wind = float2(WaveT * 240.0, WaveT * 90.0);
+            float2 p = (WorldPos.xy + wind) * 0.0000022;
             float m1 = 0.5 + 0.5 * sin(p.x * 2.1 + cos(p.y * 1.9) * 1.3) * cos(p.y * 2.3 - sin(p.x * 1.7) * 1.2);
             float m2 = 0.5 + 0.5 * sin(p.x * 5.2 - p.y * 4.4 + h * 1.6) * cos(p.x * 4.1 + p.y * 5.6);
             float m3 = 0.5 + 0.5 * sin(p.x * 11.4 + p.y * 9.8 - h * 2.2);
@@ -931,15 +930,15 @@ def build_volumetric_cloud_material(env_mpc):
             float isWreck = smoothstep(1.5, 2.0, BiomeId) * (1.0 - smoothstep(2.5, 3.0, BiomeId));
             float isMang  = smoothstep(2.5, 3.0, BiomeId);
 
-            // Keep 65-75% vivid open tropical blue sky in Lagoon/Mangrove; denser dramatic storm clouds in Abyss/Shipwreck!
-            float threshold = 0.66;
-            threshold = lerp(threshold, 0.49, isAbyss);
-            threshold = lerp(threshold, 0.56, isWreck);
-            threshold = lerp(threshold, 0.71, isMang);
+            // Fluffy white Andaman cumulus clouds scattered across vivid tropical blue sky!
+            float threshold = 0.58;
+            threshold = lerp(threshold, 0.44, isAbyss);
+            threshold = lerp(threshold, 0.50, isWreck);
+            threshold = lerp(threshold, 0.62, isMang);
             threshold -= saturate(StormF) * 0.05;
 
             float density = smoothstep(threshold, threshold + 0.22, fbm) * heightGrad;
-            float ext = density * lerp(0.0055, 0.0115, isAbyss);
+            float ext = density * lerp(0.0062, 0.0125, isAbyss);
             return float3(ext, ext, ext);
         """,
         unreal.CustomMaterialOutputType.CMOT_FLOAT3,
@@ -2685,6 +2684,400 @@ def build_apex_boss_materials(scale_normal_tex, denticle_normal_tex, caustics_te
     )
 
 
+# ============================================================================
+# Phase 4 (#170): Above-Water Andaman Archipelago & 4-Biome Skyline Shaders
+# ============================================================================
+
+def build_surface_archipelago_materials(rock_alb, rock_nrm, rock_orm, sand_alb, sand_nrm, sand_orm, kelp_alb, kelp_nrm, env_mpc):
+    """Creates 8 dedicated above-water PBR + Wind/Wing WPO shaders for the 360-degree Andaman Archipelago."""
+    wave_t_fn = lambda mat: mpc_scalar(mat, env_mpc, "WaveTime")
+
+    # 1. M_SurfaceKarstCliff: Iconic Koh Phi Phi undercut limestone cliff + dark wet tidal zone + emerald jungle ledges!
+    karst = new_material("M_SurfaceKarstCliff")
+    EDITOR.delete_all_material_expressions(karst)
+    karst.set_editor_property("blend_mode", unreal.BlendMode.BLEND_OPAQUE)
+    karst.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+    karst.set_editor_property("used_with_nanite", True)
+    karst.set_editor_property("used_with_instanced_static_meshes", True)
+    wp = EDITOR.create_material_expression(karst, unreal.MaterialExpressionWorldPosition)
+    wn = EDITOR.create_material_expression(karst, unreal.MaterialExpressionVertexNormalWS)
+    uv_xy = make_custom(karst, "return WorldPos.xy * 0.0014;", unreal.CustomMaterialOutputType.CMOT_FLOAT2, [("WorldPos", wp, "")])
+    uv_xz = make_custom(karst, "return WorldPos.xz * 0.0014;", unreal.CustomMaterialOutputType.CMOT_FLOAT2, [("WorldPos", wp, "")])
+    uv_yz = make_custom(karst, "return WorldPos.yz * 0.0014;", unreal.CustomMaterialOutputType.CMOT_FLOAT2, [("WorldPos", wp, "")])
+    ra_xy = sample_tex(karst, rock_alb, uv_xy, unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    ra_xz = sample_tex(karst, rock_alb, uv_xz, unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    ra_yz = sample_tex(karst, rock_alb, uv_yz, unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    rn_xz = sample_tex(karst, rock_nrm, uv_xz, unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    rn_yz = sample_tex(karst, rock_nrm, uv_yz, unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    ro_xz = sample_tex(karst, rock_orm, uv_xz, unreal.MaterialSamplerType.SAMPLERTYPE_MASKS)
+    ka_xy = sample_tex(karst, kelp_alb, uv_xy, unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    k_col = make_custom(
+        karst,
+        """
+            float3 w = pow(abs(normalize(WorldNormal)), 4.0);
+            w /= max(w.x + w.y + w.z, 0.0001);
+            float3 texRock = (AYZ * w.x + AXZ * w.y + AXY * w.z);
+            // Bright sunlit Koh Phi Phi creamy-silver Andaman limestone + subtle vertical mineral weather streaks!
+            float strata = 0.5 + 0.5 * sin(WorldPos.z * 0.012 + sin(WorldPos.x * 0.0025) * 1.4);
+            float streak = 0.84 + 0.16 * sin(WorldPos.x * 0.007 + WorldPos.y * 0.006);
+            float3 limestone = lerp(float3(0.56, 0.53, 0.47), float3(0.76, 0.71, 0.61), strata) * streak * (0.72 + 0.48 * texRock);
+            // Natural dark-olive wet tidal algae band right at waterline (Z = 60..210cm)
+            float tidal = smoothstep(225.0, 125.0, WorldPos.z) * smoothstep(-40.0, 80.0, WorldPos.z);
+            limestone = lerp(limestone, float3(0.20, 0.24, 0.20) * (0.75 + 0.4 * texRock), tidal * 0.62);
+            // Organic tropical jungle moss & fern vegetation draping over upper 40% of cliff ledges & summits!
+            float mossSlope = smoothstep(0.26, 0.72, WorldNormal.z);
+            float heightPatch = smoothstep(950.0, 2150.0, WorldPos.z) * (0.5 + 0.5 * sin(WorldPos.x * 0.0045 - WorldPos.y * 0.004));
+            float mossCap = saturate(mossSlope * smoothstep(260.0, 750.0, WorldPos.z) * 0.92 + heightPatch * 0.58);
+            float3 jungleCol = lerp(float3(0.09, 0.28, 0.10), float3(0.24, 0.48, 0.16), saturate(KelpAlb.g * 1.3 + WorldNormal.z * 0.35));
+            return lerp(limestone, jungleCol, mossCap);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("AXY", ra_xy, ""), ("AXZ", ra_xz, ""), ("AYZ", ra_yz, ""), ("KelpAlb", ka_xy, ""), ("WorldPos", wp, ""), ("WorldNormal", wn, "")],
+    )
+    k_nrm = make_custom(karst, "return normalize(lerp(NXZ, NYZ, abs(WorldNormal.x)));",
+                        unreal.CustomMaterialOutputType.CMOT_FLOAT3, [("NXZ", rn_xz, ""), ("NYZ", rn_yz, ""), ("WorldNormal", wn, "")])
+    k_rough = make_custom(
+        karst,
+        """
+            float tidal = smoothstep(250.0, 125.0, WorldPos.z) * smoothstep(-60.0, 80.0, WorldPos.z);
+            float baseR = lerp(0.62, 0.90, ORM.g);
+            return lerp(baseR, 0.20, tidal * 0.85);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+        [("ORM", ro_xz, ""), ("WorldPos", wp, "")],
+    )
+    EDITOR.connect_material_property(k_col, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    EDITOR.connect_material_property(k_nrm, "", unreal.MaterialProperty.MP_NORMAL)
+    EDITOR.connect_material_property(k_rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
+    finish(karst)
+
+    # 2. M_SurfaceTidalSand: Sunlit Andaman golden-white beach sand + wet wave-washed shoreline sheen!
+    sand = new_material("M_SurfaceTidalSand")
+    EDITOR.delete_all_material_expressions(sand)
+    sand.set_editor_property("blend_mode", unreal.BlendMode.BLEND_OPAQUE)
+    sand.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+    sand.set_editor_property("used_with_nanite", True)
+    sand.set_editor_property("used_with_instanced_static_meshes", True)
+    swp = EDITOR.create_material_expression(sand, unreal.MaterialExpressionWorldPosition)
+    suv = make_custom(sand, "return WorldPos.xy * 0.0022;", unreal.CustomMaterialOutputType.CMOT_FLOAT2, [("WorldPos", swp, "")])
+    sa = sample_tex(sand, sand_alb, suv, unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    sn = sample_tex(sand, sand_nrm, suv, unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    so = sample_tex(sand, sand_orm, suv, unreal.MaterialSamplerType.SAMPLERTYPE_MASKS)
+    s_col = make_custom(
+        sand,
+        """
+            float dryMask = smoothstep(118.0, 152.0, WorldPos.z);
+            float wetBand = smoothstep(82.0, 112.0, WorldPos.z) * (1.0 - dryMask);
+            float3 drySand = SandAlb * float3(1.18, 1.10, 0.92) + float3(0.08, 0.06, 0.03);
+            float3 wetSand = SandAlb * float3(0.58, 0.52, 0.42);
+            float3 subSand = SandAlb * float3(0.45, 0.82, 0.80);
+            float3 c = lerp(subSand, wetSand, smoothstep(75.0, 108.0, WorldPos.z));
+            return lerp(c, drySand, dryMask);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("SandAlb", sa, ""), ("WorldPos", swp, "")],
+    )
+    s_rough = make_custom(
+        sand,
+        """
+            float dryMask = smoothstep(118.0, 152.0, WorldPos.z);
+            float wetBand = smoothstep(82.0, 112.0, WorldPos.z) * (1.0 - dryMask);
+            return lerp(lerp(0.68, 0.88, ORM.g), 0.16, wetBand);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+        [("ORM", so, ""), ("WorldPos", swp, "")],
+    )
+    EDITOR.connect_material_property(s_col, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    EDITOR.connect_material_property(sn, "", unreal.MaterialProperty.MP_NORMAL)
+    EDITOR.connect_material_property(s_rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
+    finish(sand)
+
+    foliage_model = getattr(unreal.MaterialShadingModel, "MSM_TWO_SIDED_FOLIAGE", unreal.MaterialShadingModel.MSM_SUBSURFACE)
+
+    # 3. M_SurfaceTropicalPalm: Ringed bark trunk (UV.x < 0.45) + backlit sunlit emerald palm fronds (UV.x >= 0.45) + Breeze WPO!
+    palm = new_material("M_SurfaceTropicalPalm")
+    EDITOR.delete_all_material_expressions(palm)
+    palm.set_editor_property("blend_mode", unreal.BlendMode.BLEND_OPAQUE)
+    palm.set_editor_property("shading_model", foliage_model)
+    palm.set_editor_property("two_sided", True)
+    palm.set_editor_property("used_with_nanite", False)
+    palm.set_editor_property("used_with_instanced_static_meshes", True)
+    pwp = EDITOR.create_material_expression(palm, unreal.MaterialExpressionWorldPosition)
+    puv = EDITOR.create_material_expression(palm, unreal.MaterialExpressionTextureCoordinate)
+    pwt = wave_t_fn(palm)
+    p_col = make_custom(
+        palm,
+        """
+            float isFrond = smoothstep(0.42, 0.52, UV.x);
+            float rings = 0.72 + 0.28 * sin(UV.y * 85.0);
+            float3 bark = float3(0.32, 0.23, 0.15) * rings;
+            float veins = 0.86 + 0.14 * sin((UV.x - 0.55) * 90.0 + UV.y * 28.0);
+            float3 frondBase = float3(0.08, 0.34, 0.08);
+            float3 frondTip  = float3(0.28, 0.68, 0.16);
+            float3 frond = lerp(frondBase, frondTip, smoothstep(0.10, 0.92, UV.y)) * veins;
+            return lerp(bark, frond, isFrond);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("UV", puv, "")],
+    )
+    p_sss = make_custom(palm, "return lerp(float3(0.0,0.0,0.0), float3(0.34, 0.78, 0.16), smoothstep(0.42, 0.52, UV.x));",
+                        unreal.CustomMaterialOutputType.CMOT_FLOAT3, [("UV", puv, "")])
+    p_wpo = make_custom(
+        palm,
+        """
+            float isFrond = smoothstep(0.42, 0.52, UV.x);
+            float bend = UV.y * UV.y;
+            float phase = WaveT * 1.9 + WorldPos.x * 0.002 + WorldPos.y * 0.0018;
+            float gust = sin(phase) + 0.38 * sin(phase * 2.3 + 1.4);
+            float swayTrunk = (1.0 - isFrond) * smoothstep(220.0, 1200.0, WorldPos.z) * 14.0;
+            float swayFrond = isFrond * bend * 34.0;
+            return float3(gust * (swayTrunk + swayFrond), cos(phase * 0.85) * swayFrond * 0.55, sin(phase * 1.6) * swayFrond * 0.25);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("UV", puv, ""), ("WorldPos", pwp, ""), ("WaveT", pwt, "")],
+    )
+    EDITOR.connect_material_property(p_col, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    wire(palm, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=0.52)
+    sss_prop = find_material_property("MP_SUBSURFACE_COLOR")
+    if sss_prop is not None:
+        EDITOR.connect_material_property(p_sss, "", sss_prop)
+    EDITOR.connect_material_property(p_wpo, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
+    finish(palm)
+
+    # 4. M_SurfaceCliffFoliage: Lush tropical cliff-cap ferns, pandanus & rainforest foliage!
+    cfol = new_material("M_SurfaceCliffFoliage")
+    EDITOR.delete_all_material_expressions(cfol)
+    cfol.set_editor_property("blend_mode", unreal.BlendMode.BLEND_OPAQUE)
+    cfol.set_editor_property("shading_model", foliage_model)
+    cfol.set_editor_property("two_sided", True)
+    cfol.set_editor_property("used_with_nanite", False)
+    cfol.set_editor_property("used_with_instanced_static_meshes", True)
+    fwp = EDITOR.create_material_expression(cfol, unreal.MaterialExpressionWorldPosition)
+    fwn = EDITOR.create_material_expression(cfol, unreal.MaterialExpressionVertexNormalWS)
+    fuv = EDITOR.create_material_expression(cfol, unreal.MaterialExpressionTextureCoordinate)
+    fwt = wave_t_fn(cfol)
+    fn_tex = sample_tex(cfol, kelp_nrm, fuv, unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    f_col = make_custom(
+        cfol,
+        """
+            float var = 0.5 + 0.5 * sin(WorldPos.x * 0.004 + WorldPos.y * 0.003);
+            float topSun = smoothstep(-0.1, 0.85, WorldNormal.z);
+            float3 deepJade = float3(0.04, 0.20, 0.07);
+            float3 emerald  = float3(0.14, 0.44, 0.13);
+            float3 sunLime  = float3(0.32, 0.62, 0.18);
+            float3 c = lerp(deepJade, emerald, saturate(UV.y * 0.7 + topSun * 0.45));
+            return lerp(c, sunLime, topSun * var * 0.55);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("WorldPos", fwp, ""), ("WorldNormal", fwn, ""), ("UV", fuv, "")],
+    )
+    f_wpo = make_custom(
+        cfol,
+        """
+            float b = UV.y * UV.y;
+            float ph = WaveT * 1.7 + WorldPos.x * 0.003 + WorldPos.y * 0.003;
+            return float3(sin(ph) * 14.0 * b, cos(ph * 0.9) * 10.0 * b, 0.0);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("UV", fuv, ""), ("WorldPos", fwp, ""), ("WaveT", fwt, "")],
+    )
+    EDITOR.connect_material_property(f_col, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    EDITOR.connect_material_property(fn_tex, "", unreal.MaterialProperty.MP_NORMAL)
+    wire(cfol, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=0.56)
+    if sss_prop is not None:
+        wire(cfol, unreal.MaterialExpressionConstant3Vector, sss_prop, constant=unreal.LinearColor(0.24, 0.64, 0.16, 1))
+    EDITOR.connect_material_property(f_wpo, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
+    finish(cfol)
+
+    # 5. M_SurfaceShipwreckMast: Salt-bleached timber mast (UV.x < 0.48) + tattered wind-billowing canvas sail (UV.x >= 0.48)!
+    mast = new_material("M_SurfaceShipwreckMast")
+    EDITOR.delete_all_material_expressions(mast)
+    mast.set_editor_property("blend_mode", unreal.BlendMode.BLEND_OPAQUE)
+    mast.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_SUBSURFACE)
+    mast.set_editor_property("two_sided", True)
+    mast.set_editor_property("used_with_nanite", False)
+    mast.set_editor_property("used_with_instanced_static_meshes", True)
+    mwp = EDITOR.create_material_expression(mast, unreal.MaterialExpressionWorldPosition)
+    muv = EDITOR.create_material_expression(mast, unreal.MaterialExpressionTextureCoordinate)
+    mwt = wave_t_fn(mast)
+    m_col = make_custom(
+        mast,
+        """
+            float isSail = smoothstep(0.46, 0.54, UV.x);
+            float grain = 0.74 + 0.26 * sin(WorldPos.z * 0.18 + WorldPos.x * 0.07);
+            float3 timber = float3(0.14, 0.095, 0.062) * grain;
+            float wetBase = smoothstep(220.0, 95.0, WorldPos.z);
+            timber = lerp(timber, float3(0.055, 0.085, 0.065), wetBase * 0.72);
+            float weave = 0.88 + 0.12 * sin(UV.x * 160.0) * cos(UV.y * 160.0);
+            float grime = smoothstep(0.42, 0.98, UV.y);
+            float3 sail = lerp(float3(0.68, 0.62, 0.50), float3(0.32, 0.29, 0.22), grime * 0.68) * weave;
+            return lerp(timber, sail, isSail);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("UV", muv, ""), ("WorldPos", mwp, "")],
+    )
+    m_wpo = make_custom(
+        mast,
+        """
+            float isSail = smoothstep(0.46, 0.54, UV.x);
+            float hang = saturate(UV.y);
+            float ph = WaveT * 3.4 + UV.x * 11.0 + WorldPos.z * 0.008;
+            float billow = (sin(ph) * 28.0 + sin(ph * 1.9 + 1.1) * 14.0) * hang * isSail;
+            return float3(billow, billow * 0.38, sin(ph * 0.7) * 9.0 * hang * isSail);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("UV", muv, ""), ("WorldPos", mwp, ""), ("WaveT", mwt, "")],
+    )
+    EDITOR.connect_material_property(m_col, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    wire(mast, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=0.84)
+    wire(mast, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=0.28)
+    if sss_prop is not None:
+        wire(mast, unreal.MaterialExpressionConstant3Vector, sss_prop, constant=unreal.LinearColor(0.55, 0.48, 0.34, 1))
+    EDITOR.connect_material_property(m_wpo, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
+    finish(mast)
+
+    # 6. M_SurfaceMangroveCanopy: Overarching tropical Rhizophora mangrove crown (bark UV.x < 0.46 + sunlit leaves UV.x >= 0.46)!
+    mcan = new_material("M_SurfaceMangroveCanopy")
+    EDITOR.delete_all_material_expressions(mcan)
+    mcan.set_editor_property("blend_mode", unreal.BlendMode.BLEND_OPAQUE)
+    mcan.set_editor_property("shading_model", foliage_model)
+    mcan.set_editor_property("two_sided", True)
+    mcan.set_editor_property("used_with_nanite", False)
+    mcan.set_editor_property("used_with_instanced_static_meshes", True)
+    cwp = EDITOR.create_material_expression(mcan, unreal.MaterialExpressionWorldPosition)
+    cwn = EDITOR.create_material_expression(mcan, unreal.MaterialExpressionVertexNormalWS)
+    cuv = EDITOR.create_material_expression(mcan, unreal.MaterialExpressionTextureCoordinate)
+    cwt = wave_t_fn(mcan)
+    c_col = make_custom(
+        mcan,
+        """
+            float isLeaf = smoothstep(0.42, 0.52, UV.x);
+            float3 bark = float3(0.32, 0.22, 0.14) * (0.82 + 0.18 * sin(WorldPos.z * 0.12));
+            float topSun = smoothstep(-0.35, 0.75, WorldNormal.z);
+            float3 shadeGreen = float3(0.11, 0.34, 0.13);
+            float3 sunGreen   = float3(0.30, 0.64, 0.18);
+            float3 leaf = lerp(shadeGreen, sunGreen, topSun * 0.72 + 0.18 * sin(WorldPos.x * 0.01));
+            return lerp(bark, leaf, isLeaf);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("UV", cuv, ""), ("WorldPos", cwp, ""), ("WorldNormal", cwn, "")],
+    )
+    c_em = make_custom(
+        mcan,
+        "float isLeaf = smoothstep(0.42, 0.52, UV.x); return float3(0.05, 0.16, 0.04) * isLeaf;",
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("UV", cuv, "")],
+    )
+    c_wpo = make_custom(
+        mcan,
+        """
+            float isLeaf = smoothstep(0.42, 0.52, UV.x);
+            float ph = WaveT * 1.55 + WorldPos.x * 0.0025 + WorldPos.y * 0.0022;
+            return float3(sin(ph) * 12.0 * isLeaf, cos(ph * 0.85) * 9.0 * isLeaf, 0.0);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("UV", cuv, ""), ("WorldPos", cwp, ""), ("WaveT", cwt, "")],
+    )
+    EDITOR.connect_material_property(c_col, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    EDITOR.connect_material_property(c_em, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    wire(mcan, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=0.52)
+    if sss_prop is not None:
+        wire(mcan, unreal.MaterialExpressionConstant3Vector, sss_prop, constant=unreal.LinearColor(0.38, 0.82, 0.22, 1))
+    EDITOR.connect_material_property(c_wpo, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
+    finish(mcan)
+
+    # 7. M_SurfaceBasaltPillar: Volcanic dark obsidian-slate hexagonal columns + wet splash band + Abyss night biolum veins!
+    basalt = new_material("M_SurfaceBasaltPillar")
+    EDITOR.delete_all_material_expressions(basalt)
+    basalt.set_editor_property("blend_mode", unreal.BlendMode.BLEND_OPAQUE)
+    basalt.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+    basalt.set_editor_property("used_with_nanite", True)
+    basalt.set_editor_property("used_with_instanced_static_meshes", True)
+    bwp = EDITOR.create_material_expression(basalt, unreal.MaterialExpressionWorldPosition)
+    buv = make_custom(basalt, "return float2(WorldPos.x + WorldPos.y, WorldPos.z) * 0.0018;",
+                      unreal.CustomMaterialOutputType.CMOT_FLOAT2, [("WorldPos", bwp, "")])
+    bn = sample_tex(basalt, rock_nrm, buv, unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    bo = sample_tex(basalt, rock_orm, buv, unreal.MaterialSamplerType.SAMPLERTYPE_MASKS)
+    b_col = make_custom(
+        basalt,
+        """
+            float joint = smoothstep(0.86, 0.98, abs(sin(WorldPos.z * 0.035)));
+            float wet = smoothstep(260.0, 115.0, WorldPos.z);
+            float3 darkBasalt = lerp(float3(0.06, 0.075, 0.10), float3(0.13, 0.15, 0.19), ORM.r);
+            darkBasalt *= (1.0 - 0.35 * joint);
+            return lerp(darkBasalt, darkBasalt * 0.55, wet * 0.65);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("ORM", bo, ""), ("WorldPos", bwp, "")],
+    )
+    b_rough = make_custom(
+        basalt, "float wet = smoothstep(260.0, 115.0, WorldPos.z); return lerp(lerp(0.46, 0.78, ORM.g), 0.14, wet);",
+        unreal.CustomMaterialOutputType.CMOT_FLOAT1, [("ORM", bo, ""), ("WorldPos", bwp, "")],
+    )
+    b_em = make_custom(
+        basalt,
+        """
+            float crack = pow(saturate(sin(WorldPos.z * 0.025 + WorldPos.x * 0.008)), 10.0);
+            float lowMask = smoothstep(650.0, 140.0, WorldPos.z) * smoothstep(-400.0, 90.0, WorldPos.z);
+            return float3(0.08, 0.56, 0.92) * (crack * lowMask * saturate(BioB) * 0.45);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("WorldPos", bwp, ""), ("BioB", mpc_scalar(basalt, env_mpc, "BiolumBoost"), "")],
+    )
+    EDITOR.connect_material_property(b_col, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    EDITOR.connect_material_property(bn, "", unreal.MaterialProperty.MP_NORMAL)
+    EDITOR.connect_material_property(b_rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
+    wire(basalt, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=0.68)
+    EDITOR.connect_material_property(b_em, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    finish(basalt)
+
+    # 8. M_SurfaceSeabird: Graceful Andaman Sea Eagle / Tern with out-of-phase GPU ISM flap-and-glide WPO!
+    bird = new_material("M_SurfaceSeabird")
+    EDITOR.delete_all_material_expressions(bird)
+    bird.set_editor_property("blend_mode", unreal.BlendMode.BLEND_OPAQUE)
+    bird.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+    bird.set_editor_property("two_sided", True)
+    bird.set_editor_property("used_with_nanite", False)
+    bird.set_editor_property("used_with_instanced_static_meshes", True)
+    buv_b = EDITOR.create_material_expression(bird, unreal.MaterialExpressionTextureCoordinate)
+    b_plumage = make_custom(
+        bird,
+        """
+            float tipMask = smoothstep(0.76, 0.94, UV.x);
+            float3 whitePlume = float3(0.95, 0.96, 0.98);
+            float3 slateTip   = float3(0.14, 0.17, 0.22);
+            return lerp(whitePlume, slateTip, tipMask);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("UV", buv_b, "")],
+    )
+    EDITOR.connect_material_property(b_plumage, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    wire(bird, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=0.58)
+    bpos = EDITOR.create_material_expression(bird, unreal.MaterialExpressionPreSkinnedPosition)
+    brand = EDITOR.create_material_expression(bird, unreal.MaterialExpressionPerInstanceRandom)
+    bwt = wave_t_fn(bird)
+    wing_local = make_custom(
+        bird,
+        """
+            float spanFrac = saturate((abs(LocalPos.y) - 8.0) / 98.0);
+            float seed = InstRand * 6.28318;
+            // Natural tropical seabird cycle: rhythmic wingbeats alternating with graceful thermal glides!
+            float glideGate = smoothstep(-0.15, 0.55, sin(WaveT * 0.72 + seed * 1.7));
+            float flap = sin(WaveT * (6.2 + InstRand * 2.0) + seed - spanFrac * 0.85);
+            float zWing = (spanFrac * spanFrac) * 44.0 * flap * lerp(0.15, 1.0, glideGate);
+            return float3(0.0, 0.0, zWing);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("LocalPos", bpos, ""), ("InstRand", brand, ""), ("WaveT", bwt, "")],
+    )
+    b_to_world = EDITOR.create_material_expression(bird, unreal.MaterialExpressionTransform)
+    b_to_world.set_editor_property("transform_source_type", unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_LOCAL)
+    b_to_world.set_editor_property("transform_type", unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD)
+    EDITOR.connect_material_expressions(wing_local, "", b_to_world, "")
+    EDITOR.connect_material_property(b_to_world, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
+    finish(bird)
+
+
 def main():
     # 1. Import UI Logo + Ability Icons + Upgraded 512px Fish Scales Normal Map.
     for ui_file in ("T_UI_Logo.png", "T_UI_Icon_Lunge.png", "T_UI_Icon_Dart.png", "T_UI_Icon_CoilStrike.png"):
@@ -2808,8 +3201,46 @@ def main():
             sm_sub.remove_collisions(ocean_mesh)
         ASSETS.save_loaded_asset(ocean_mesh)
 
-    # 5. Build Global Day/Night/Dual-Domain MPC + Subnautica-2 Phase 3 Photoreal Environment Shaders, Bosses & Mass Boids!
+    # Phase 4 (#170): Import 11 Above-Water Andaman Archipelago & 4-Biome Skyline Meshes into /Game/Imported/Surface/!
+    reimport_surface_stems = {"SM_KarstIslandStack_A", "SM_KarstIslandStack_B", "SM_KarstIslandStack_C", "SM_MangroveCanopy"}
+    surface_nanite_objs = (
+        "SM_KarstIslandStack_A.obj",
+        "SM_KarstIslandStack_B.obj",
+        "SM_KarstIslandStack_C.obj",
+        "SM_TidalSandbar.obj",
+        "SM_BasaltSeaPillar.obj",
+    )
+    for fname in surface_nanite_objs:
+        if (MESH_DIR / fname).is_file():
+            stem = Path(fname).stem
+            pkg = f"/Game/Imported/Surface/{stem}"
+            if stem in reimport_surface_stems and ASSETS.does_asset_exist(pkg):
+                ASSETS.delete_asset(pkg)
+            import_static(MESH_DIR / fname, "/Game/Imported/Surface", nanite=True, replace=False)
+
+    surface_wpo_objs = (
+        "SM_TropicalPalm_A.obj",
+        "SM_TropicalPalm_B.obj",
+        "SM_CliffFoliage.obj",
+        "SM_ShipwreckBrokenMast.obj",
+        "SM_MangroveCanopy.obj",
+        "SM_Seabird.obj",
+    )
+    for fname in surface_wpo_objs:
+        if (MESH_DIR / fname).is_file():
+            stem = Path(fname).stem
+            pkg = f"/Game/Imported/Surface/{stem}"
+            if stem in reimport_surface_stems and ASSETS.does_asset_exist(pkg):
+                ASSETS.delete_asset(pkg)
+            wpo_mesh = import_static(MESH_DIR / fname, "/Game/Imported/Surface", nanite=False, replace=False)
+            sm_sub = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
+            if sm_sub is not None:
+                sm_sub.remove_collisions(wpo_mesh)
+            ASSETS.save_loaded_asset(wpo_mesh)
+
+    # 5. Build Global Day/Night/Dual-Domain MPC + Subnautica-2 Phase 3 & 4 Photoreal Environment Shaders, Bosses & Mass Boids!
     env_mpc = create_environment_mpc()
+    build_surface_archipelago_materials(rock_alb, rock_nrm, rock_orm, sand_alb, sand_nrm, sand_orm, kelp_alb, kelp_nrm, env_mpc=env_mpc)
     build_seabed_sand_material(sand_alb, sand_nrm, sand_orm, rock_alb, rock_nrm, coral_alb, caustics_tex, env_mpc=env_mpc)
     build_triplanar_limestone_material(rock_alb, rock_nrm, rock_orm, sand_alb, caustics_tex, env_mpc=env_mpc)
     build_pbr_coral_material("M_NurseryCoralWarm",   (.88, .22, .12), (1.00, .58, .32), .48, coral_alb, coral_nrm, coral_orm, caustics_tex, env_mpc=env_mpc)

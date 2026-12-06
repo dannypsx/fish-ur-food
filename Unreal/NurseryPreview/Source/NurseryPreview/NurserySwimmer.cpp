@@ -242,9 +242,9 @@ void ANurserySwimmer::UpdateShowcase(float DeltaSeconds, bool bShowcase)
     const EEvolutionMutation ActiveMut = GetActiveMutation();
     if (bShowcase)
     {
-        // Warm sunlit honey-pearl underwater key-fill so the hero fish glows softly like a fantasy fairytale!
-        ShowcaseLight->SetRelativeLocation(FVector(52.0, -108.0, 46.0));
-        ShowcaseLight->SetAttenuationRadius(360.f);
+        // Warm sunlit honey-pearl underwater key-fill balanced with the 3-Layer Title Coral Diorama!
+        ShowcaseLight->SetRelativeLocation(FVector(56.0, -112.0, 50.0));
+        ShowcaseLight->SetAttenuationRadius(390.f);
         FLinearColor RimCol = IsMoray()
             ? FLinearColor(0.68f, 1.00f, 0.86f)
             : (IsClownfish() ? FLinearColor(1.00f, 0.94f, 0.86f) : FLinearColor(1.00f, 0.93f, 0.82f));
@@ -255,7 +255,7 @@ void ANurserySwimmer::UpdateShowcase(float DeltaSeconds, bool bShowcase)
         else if (ActiveMut == EEvolutionMutation::AbyssShadow)
             RimCol = FLinearColor(0.88f, 0.48f, 1.00f);
         ShowcaseLight->SetLightColor(RimCol);
-        ShowcaseLight->SetIntensity(185.f + SpeciesFlareTime * 68.f + (ActiveMut != EEvolutionMutation::None ? 28.f : 0.f));
+        ShowcaseLight->SetIntensity(172.f + SpeciesFlareTime * 68.f + (ActiveMut != EEvolutionMutation::None ? 26.f : 0.f));
     }
 
     // #147 / #148 Bioluminescent Dive Headlamp inside dark Sunken Shipwreck, Night Dives, Abyss, or Bio-Luminous Mutation!

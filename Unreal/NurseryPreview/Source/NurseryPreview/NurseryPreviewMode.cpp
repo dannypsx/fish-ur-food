@@ -48,6 +48,26 @@ namespace
     constexpr TCHAR CausticsLightFuncPath[] = TEXT("/Game/Imported/Materials/M_CausticsLightFunction.M_CausticsLightFunction");
     constexpr TCHAR UnderwaterPostProcessPath[] = TEXT("/Game/Imported/Materials/M_UnderwaterPostProcess.M_UnderwaterPostProcess");
     constexpr TCHAR VolumetricCloudMatPath[] = TEXT("/Game/Imported/Materials/M_NurseryVolumetricCloud.M_NurseryVolumetricCloud");
+    // Phase 4 (#170-#171): Above-Water Andaman Archipelago & 4-Biome Skyline Meshes + Materials
+    constexpr TCHAR KarstStackAPath[] = TEXT("/Game/Imported/Surface/SM_KarstIslandStack_A.SM_KarstIslandStack_A");
+    constexpr TCHAR KarstStackBPath[] = TEXT("/Game/Imported/Surface/SM_KarstIslandStack_B.SM_KarstIslandStack_B");
+    constexpr TCHAR KarstStackCPath[] = TEXT("/Game/Imported/Surface/SM_KarstIslandStack_C.SM_KarstIslandStack_C");
+    constexpr TCHAR TidalSandbarPath[] = TEXT("/Game/Imported/Surface/SM_TidalSandbar.SM_TidalSandbar");
+    constexpr TCHAR TropicalPalmAPath[] = TEXT("/Game/Imported/Surface/SM_TropicalPalm_A.SM_TropicalPalm_A");
+    constexpr TCHAR TropicalPalmBPath[] = TEXT("/Game/Imported/Surface/SM_TropicalPalm_B.SM_TropicalPalm_B");
+    constexpr TCHAR CliffFoliagePath[] = TEXT("/Game/Imported/Surface/SM_CliffFoliage.SM_CliffFoliage");
+    constexpr TCHAR ShipwreckMastPath[] = TEXT("/Game/Imported/Surface/SM_ShipwreckBrokenMast.SM_ShipwreckBrokenMast");
+    constexpr TCHAR MangroveCanopyPath[] = TEXT("/Game/Imported/Surface/SM_MangroveCanopy.SM_MangroveCanopy");
+    constexpr TCHAR BasaltPillarPath[] = TEXT("/Game/Imported/Surface/SM_BasaltSeaPillar.SM_BasaltSeaPillar");
+    constexpr TCHAR SeabirdMeshPath[] = TEXT("/Game/Imported/Surface/SM_Seabird.SM_Seabird");
+    constexpr TCHAR SurfaceKarstMatPath[] = TEXT("/Game/Imported/Materials/M_SurfaceKarstCliff.M_SurfaceKarstCliff");
+    constexpr TCHAR SurfaceSandMatPath[] = TEXT("/Game/Imported/Materials/M_SurfaceTidalSand.M_SurfaceTidalSand");
+    constexpr TCHAR SurfacePalmMatPath[] = TEXT("/Game/Imported/Materials/M_SurfaceTropicalPalm.M_SurfaceTropicalPalm");
+    constexpr TCHAR SurfaceCliffFolMatPath[] = TEXT("/Game/Imported/Materials/M_SurfaceCliffFoliage.M_SurfaceCliffFoliage");
+    constexpr TCHAR SurfaceMastMatPath[] = TEXT("/Game/Imported/Materials/M_SurfaceShipwreckMast.M_SurfaceShipwreckMast");
+    constexpr TCHAR SurfaceMangroveMatPath[] = TEXT("/Game/Imported/Materials/M_SurfaceMangroveCanopy.M_SurfaceMangroveCanopy");
+    constexpr TCHAR SurfaceBasaltMatPath[] = TEXT("/Game/Imported/Materials/M_SurfaceBasaltPillar.M_SurfaceBasaltPillar");
+    constexpr TCHAR SurfaceSeabirdMatPath[] = TEXT("/Game/Imported/Materials/M_SurfaceSeabird.M_SurfaceSeabird");
     constexpr TCHAR ClownfishPath[] = TEXT("/Game/Imported/Fish/amphiprion_ocellaris.amphiprion_ocellaris");
     constexpr TCHAR ChromisMeshPath[] = TEXT("/Game/Imported/Fish/chromis_reef.chromis_reef");
     constexpr TCHAR CoralHindPath[] = TEXT("/Game/Imported/Fish/cephalopholis_miniata.cephalopholis_miniata");
@@ -3147,14 +3167,408 @@ void ANurseryPreviewMode::BuildOuterBayReefRings()
         }
     }
 
-    // Ring 3 (Outer Drop-Off & Coastal Karst Rim Footprints at R=12600..13600cm -> synced with Phase 4 Archipelago!)
+    // Ring 3 exclusion zones are registered per-island inside BuildAboveWaterVista() for exact 1:1 coastal anti-beaching!
+}
+
+void ANurseryPreviewMode::BuildAboveWaterVista()
+{
+    // Phase 4 (#171): 360-degree Above-Water Archipelago Ring around the 260m Bay with 4 Distinct Biome Skylines
+    // + exact FCoastalExclusionZone registration on every inner-rim island, sandbar, pillar, mast & mangrove trunk!
+    for (TWeakObjectPtr<AActor>& A : AboveWaterVistaActors)
+        if (AActor* Actor = A.Get())
+            Actor->Destroy();
+    AboveWaterVistaActors.Reset();
     ClearCoastalExclusionZones();
-    for (int32 j = 0; j < 10; ++j)
+
+    UWorld* World = GetWorld();
+    if (!World)
+        return;
+
+    auto MakeVistaISM = [&](const TCHAR* MeshPath, const TCHAR* MatPath, bool bCastShadow = true) -> UInstancedStaticMeshComponent*
     {
-        const double Ang = j * (UE_TWO_PI / 10.0) + 0.24;
-        const double Rad = 13150.0 + (j % 2) * 450.0;
-        const FVector2D SiteXY(static_cast<float>(FMath::Cos(Ang) * Rad), static_cast<float>(FMath::Sin(Ang) * Rad));
-        RegisterCoastalExclusionZone(SiteXY, 520.f, 650.f);
+        UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, MeshPath);
+        if (!Mesh)
+            return nullptr;
+        AActor* Holder = World->SpawnActor<AActor>();
+        UInstancedStaticMeshComponent* ISM = NewObject<UInstancedStaticMeshComponent>(Holder);
+        Holder->SetRootComponent(ISM);
+        ISM->RegisterComponent();
+        ISM->SetStaticMesh(Mesh);
+        ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        ISM->SetCastShadow(bCastShadow);
+        ApplyMaterialToComponent(ISM, MatPath);
+        AboveWaterVistaActors.Add(Holder);
+        return ISM;
+    };
+
+    const double WZ = NurseryOcean::WaterSurfaceBaseZ;
+    FRandomStream Rng(4040 + static_cast<int32>(ActiveMap) * 97);
+
+    if (ActiveMap == ENurseryMap::AndamanLagoon)
+    {
+        // Map 1: Iconic Koh Phi Phi Andaman Karst Sea-Stacks + Crescent Golden Sandbars + Leaning Coconut Palms + Cliff Jungle!
+        UInstancedStaticMeshComponent* KarstA = MakeVistaISM(KarstStackAPath, SurfaceKarstMatPath, true);
+        UInstancedStaticMeshComponent* KarstB = MakeVistaISM(KarstStackBPath, SurfaceKarstMatPath, true);
+        UInstancedStaticMeshComponent* KarstC = MakeVistaISM(KarstStackCPath, SurfaceKarstMatPath, true);
+        UInstancedStaticMeshComponent* Sandbars = MakeVistaISM(TidalSandbarPath, SurfaceSandMatPath, true);
+        UInstancedStaticMeshComponent* PalmsA = MakeVistaISM(TropicalPalmAPath, SurfacePalmMatPath, true);
+        UInstancedStaticMeshComponent* PalmsB = MakeVistaISM(TropicalPalmBPath, SurfacePalmMatPath, true);
+        UInstancedStaticMeshComponent* CliffFol = MakeVistaISM(CliffFoliagePath, SurfaceCliffFolMatPath, false);
+
+        // Hero postcard cluster framing the primary breach horizon + full 360-degree inner rim around 260m bay!
+        struct FKarstSpec { float X; float Y; int32 Kind; float ScaleXY; float ScaleZ; float Yaw; bool bRegisterZone; };
+        const FKarstSpec InnerStacks[] = {
+            // Hero Lagoon Vista Triad visible straight ahead on breach!
+            { 11800.f, -3400.f, 0, 1.18f, 1.24f,  24.f, true },
+            { 12600.f,  1550.f, 1, 1.12f, 1.15f, 142.f, true },
+            {  9800.f, -8600.f, 2, 1.08f, 1.05f, -35.f, true },
+            // Full 360-degree inner archipelago perimeter (R = 132..156m, wide open sea channels between stacks!)
+            {  4400.f,  13200.f, 0, 1.14f, 1.18f,  75.f, true },
+            { -4800.f,  13400.f, 2, 1.10f, 1.08f, 118.f, true },
+            {-12400.f,   7600.f, 1, 1.16f, 1.22f, 204.f, true },
+            {-13900.f,  -2200.f, 0, 1.20f, 1.26f, 265.f, true },
+            { -9600.f, -10400.f, 2, 1.06f, 1.04f, 310.f, true },
+            { -1800.f, -13800.f, 1, 1.15f, 1.18f,  12.f, true },
+            {  6200.f,  12100.f, 1, 0.96f, 1.04f,  58.f, true },
+        };
+        for (const FKarstSpec& S : InnerStacks)
+        {
+            UInstancedStaticMeshComponent* Target = (S.Kind == 0) ? KarstA : ((S.Kind == 1) ? KarstB : KarstC);
+            const FVector Pos(S.X, S.Y, WZ);
+            const FVector Sc(S.ScaleXY, S.ScaleXY, S.ScaleZ);
+            if (Target)
+                Target->AddInstance(FTransform(FRotator(0.f, S.Yaw, 0.f), Pos, Sc));
+            // Lush tropical cliff-cap jungle crown nested organically into the karst summit shoulders!
+            const double TopZ = WZ + (S.Kind == 0 ? 2550.0 : (S.Kind == 1 ? 2150.0 : 1820.0)) * S.ScaleZ;
+            if (CliffFol)
+                CliffFol->AddInstance(FTransform(FRotator(0.f, S.Yaw + 40.f, 0.f), FVector(S.X, S.Y, TopZ - 260.0), FVector(2.15f * S.ScaleXY, 2.15f * S.ScaleXY, 1.45f * S.ScaleZ)));
+            if (PalmsB)
+                PalmsB->AddInstance(FTransform(FRotator(0.f, S.Yaw + 115.f, 0.f), FVector(S.X + 160.f, S.Y - 110.f, TopZ - 140.0), FVector(1.02f)));
+            if (S.bRegisterZone)
+            {
+                const float BaseRad = (S.Kind == 2 ? 1750.f : 1220.f) * S.ScaleXY;
+                RegisterCoastalExclusionZone(FVector2D(S.X, S.Y), BaseRad, BaseRad + 220.f);
+            }
+        }
+
+        // 6 Golden Crescent Tidal Sandbars with swaying tropical coconut palm groves!
+        struct FVistaPlacement { float X; float Y; float Yaw; float Scale; };
+        const FVistaPlacement SandSpecs[] = {
+            {  8900.f,  -1250.f,  32.f, 1.08f }, // Hero foreground golden sandbar with leaning palms!
+            { 11800.f,   5600.f, 110.f, 1.02f },
+            { -1600.f,  12900.f, 165.f, 1.12f },
+            {-12600.f,   2600.f, 225.f, 1.05f },
+            { -5600.f, -12400.f, 295.f, 1.10f },
+            {  4800.f, -12600.f, -22.f, 1.04f },
+        };
+        for (int32 i = 0; i < UE_ARRAY_COUNT(SandSpecs); ++i)
+        {
+            const FVistaPlacement& SS = SandSpecs[i];
+            if (Sandbars)
+                Sandbars->AddInstance(FTransform(FRotator(0.f, SS.Yaw, 0.f), FVector(SS.X, SS.Y, WZ), FVector(SS.Scale, SS.Scale, 1.0f)));
+            RegisterCoastalExclusionZone(FVector2D(SS.X, SS.Y), 1520.f * SS.Scale, 1740.f * SS.Scale);
+            for (int32 p = 0; p < 3; ++p)
+            {
+                const float Ang = FMath::DegreesToRadians(SS.Yaw) + p * 2.1f;
+                const float Ox = FMath::Cos(Ang) * (240.f + p * 170.f);
+                const float Oy = FMath::Sin(Ang) * (160.f + p * 110.f);
+                UInstancedStaticMeshComponent* PISM = (p % 2 == 0) ? PalmsA : PalmsB;
+                if (PISM)
+                    PISM->AddInstance(FTransform(FRotator(0.f, SS.Yaw + p * 124.f, 0.f), FVector(SS.X + Ox, SS.Y + Oy, WZ + 115.0), FVector(0.95f + p * 0.12f)));
+            }
+        }
+
+        // 14 Distant Grand Andaman Koh Phi Phi Horizon Silhouettes (R = 230..370m -> epic 360-degree postcard skyline!)
+        for (int32 h = 0; h < 14; ++h)
+        {
+            const double Ang = h * (UE_TWO_PI / 14.0) + Rng.FRandRange(-0.14f, 0.14f);
+            const double Rad = Rng.FRandRange(23500.f, 36500.f);
+            const double HX = FMath::Cos(Ang) * Rad;
+            const double HY = FMath::Sin(Ang) * Rad;
+            const int32 Kind = h % 3;
+            const float ScXY = Rng.FRandRange(1.55f, 2.35f);
+            const float ScZ = Rng.FRandRange(1.65f, 2.65f);
+            const float Yaw = Rng.FRandRange(0.f, 360.f);
+            UInstancedStaticMeshComponent* Target = (Kind == 0) ? KarstA : ((Kind == 1) ? KarstB : KarstC);
+            if (Target)
+                Target->AddInstance(FTransform(FRotator(0.f, Yaw, 0.f), FVector(HX, HY, WZ - 80.0), FVector(ScXY, ScXY, ScZ)));
+            const double TopZ = WZ - 80.0 + (Kind == 0 ? 2750.0 : (Kind == 1 ? 2320.0 : 1960.0)) * ScZ;
+            if (CliffFol)
+                CliffFol->AddInstance(FTransform(FRotator(0.f, Yaw, 0.f), FVector(HX, HY, TopZ), FVector(2.4f * ScXY, 2.4f * ScXY, 1.9f * ScZ)));
+        }
+    }
+    else if (ActiveMap == ENurseryMap::AbyssalDropOff)
+    {
+        // Map 2: Towering Volcanic Hexagonal Basalt Sea-Pillars encircling the stormy deep abyss!
+        UInstancedStaticMeshComponent* Pillars = MakeVistaISM(BasaltPillarPath, SurfaceBasaltMatPath, true);
+        UInstancedStaticMeshComponent* DarkKarst = MakeVistaISM(KarstStackBPath, SurfaceBasaltMatPath, true);
+
+        for (int32 i = 0; i < 12; ++i)
+        {
+            const double Ang = i * (UE_TWO_PI / 12.0) - 0.28;
+            const double Rad = (i % 2 == 0) ? 12800.0 : 14600.0;
+            const float X = static_cast<float>(FMath::Cos(Ang) * Rad);
+            const float Y = static_cast<float>(FMath::Sin(Ang) * Rad);
+            const float ScXY = Rng.FRandRange(1.12f, 1.52f);
+            const float ScZ = Rng.FRandRange(1.18f, 1.78f);
+            if (Pillars)
+                Pillars->AddInstance(FTransform(FRotator(0.f, Rng.FRandRange(0.f, 360.f), 0.f), FVector(X, Y, WZ), FVector(ScXY, ScXY, ScZ)));
+            RegisterCoastalExclusionZone(FVector2D(X, Y), 820.f * ScXY, 1060.f * ScXY);
+        }
+        for (int32 h = 0; h < 14; ++h)
+        {
+            const double Ang = h * (UE_TWO_PI / 14.0) + 0.16;
+            const double Rad = Rng.FRandRange(21500.f, 34500.f);
+            const float HX = static_cast<float>(FMath::Cos(Ang) * Rad);
+            const float HY = static_cast<float>(FMath::Sin(Ang) * Rad);
+            const float ScXY = Rng.FRandRange(1.65f, 2.35f);
+            const float ScZ = Rng.FRandRange(1.75f, 2.60f);
+            UInstancedStaticMeshComponent* T = (h % 3 == 0 && DarkKarst) ? DarkKarst : Pillars;
+            if (T)
+                T->AddInstance(FTransform(FRotator(0.f, Rng.FRandRange(0.f, 360.f), 0.f), FVector(HX, HY, WZ - 60.0), FVector(ScXY, ScXY, ScZ)));
+        }
+    }
+    else if (ActiveMap == ENurseryMap::SunkenShipwreck)
+    {
+        // Map 3: Protruding Broken Galleon Masts with wind-billowing tattered sails + misty reef crags!
+        UInstancedStaticMeshComponent* Masts = MakeVistaISM(ShipwreckMastPath, SurfaceMastMatPath, true);
+        UInstancedStaticMeshComponent* Crags = MakeVistaISM(KarstStackAPath, SurfaceKarstMatPath, true);
+        UInstancedStaticMeshComponent* CragsB = MakeVistaISM(KarstStackBPath, SurfaceKarstMatPath, true);
+
+        // Hero broken masts rising right above the sunken cargo hull + ship-graveyard masts across the bay!
+        struct FMastPlacement { float X; float Y; float Yaw; float Scale; };
+        const FMastPlacement MastSpecs[] = {
+            {   540.f,   -30.f,  28.f, 1.12f }, // Main Cargo Galleon Foremast!
+            {   940.f,   210.f,  34.f, 0.92f }, // Main Cargo Galleon Mizzenmast!
+            {  3650.f, -1150.f, -18.f, 1.18f }, // Outer Wreck Spire East
+            {  6800.f,  1850.f, 145.f, 1.25f }, // Outer Wreck Spire NE
+            { -4200.f,  3400.f, 212.f, 1.10f }, // Outer Wreck Spire NW
+            { -6400.f, -4100.f, 285.f, 1.22f }, // Outer Wreck Spire SW
+            {  2100.f, -6900.f,  72.f, 1.05f }, // Outer Wreck Spire South
+            {  9200.f, -4400.f, -42.f, 1.32f }, // Distant Wreck Hulk Horizon
+        };
+        for (const FMastPlacement& MS : MastSpecs)
+        {
+            if (Masts)
+                Masts->AddInstance(FTransform(FRotator(0.f, MS.Yaw, 0.f), FVector(MS.X, MS.Y, WZ), FVector(MS.Scale)));
+            RegisterCoastalExclusionZone(FVector2D(MS.X, MS.Y), 165.f * MS.Scale, 245.f * MS.Scale);
+        }
+        // Misty shipwreck reef headlands encircling the outer horizon
+        for (int32 i = 0; i < 12; ++i)
+        {
+            const double Ang = i * (UE_TWO_PI / 12.0) + 0.12;
+            const double Rad = (i % 2 == 0) ? 13800.0 : 25500.0;
+            const float X = static_cast<float>(FMath::Cos(Ang) * Rad);
+            const float Y = static_cast<float>(FMath::Sin(Ang) * Rad);
+            const float Sc = (i % 2 == 0) ? Rng.FRandRange(0.95f, 1.25f) : Rng.FRandRange(1.55f, 2.15f);
+            UInstancedStaticMeshComponent* T = (i % 2 == 0) ? Crags : CragsB;
+            if (T)
+                T->AddInstance(FTransform(FRotator(0.f, Rng.FRandRange(0.f, 360.f), 0.f), FVector(X, Y, WZ - 40.0), FVector(Sc)));
+            if (i % 2 == 0)
+                RegisterCoastalExclusionZone(FVector2D(X, Y), 1180.f * Sc, 1420.f * Sc);
+        }
+    }
+    else if (ActiveMap == ENurseryMap::MangroveNursery)
+    {
+        // Map 4: Lush Overarching Rhizophora Mangrove Canopies crowned directly atop the 12 underwater root cathedrals + tropical shoreline!
+        UInstancedStaticMeshComponent* Canopies = MakeVistaISM(MangroveCanopyPath, SurfaceMangroveMatPath, true);
+        UInstancedStaticMeshComponent* Sandbars = MakeVistaISM(TidalSandbarPath, SurfaceSandMatPath, true);
+        UInstancedStaticMeshComponent* PalmsA = MakeVistaISM(TropicalPalmAPath, SurfacePalmMatPath, true);
+        UInstancedStaticMeshComponent* KarstC = MakeVistaISM(KarstStackCPath, SurfaceKarstMatPath, true);
+
+        // Exact sync with BuildMapLandmarkProps() MangroveSites so canopy crowns sit directly atop emerging prop-root trunks!
+        const FVector2D MangroveSites[] = {
+            {340, 140}, {560, 280}, {-480, 180}, {320, -460}, {-240, 480}, {880, -180},
+            {240, 740}, {-920, 380}, {1280, 440}, {1120, -820}, {-1420, -980}, {420, -960}
+        };
+        for (int32 i = 0; i < UE_ARRAY_COUNT(MangroveSites); ++i)
+        {
+            const double X = MangroveSites[i].X;
+            const double Y = MangroveSites[i].Y;
+            const double BaseZ = Seabed(X, Y);
+            const float ScaleXY = 0.92f + (i % 3) * 0.16f;
+            const float ScaleZ = FMath::Clamp(static_cast<float>((-BaseZ + 110.0) / 520.0), 0.95f, 1.55f);
+            const double CanopyZ = FMath::Max(WZ + 175.0, BaseZ - 14.0 + 565.0 * ScaleZ);
+            if (Canopies)
+                Canopies->AddInstance(FTransform(FRotator(0.f, i * 57.f, 0.f), FVector(X, Y, CanopyZ), FVector(1.12f * ScaleXY, 1.12f * ScaleXY, 1.08f)));
+            RegisterCoastalExclusionZone(FVector2D(static_cast<float>(X), static_cast<float>(Y)), 95.f, 145.f);
+        }
+
+        // Surrounding coastal mangrove islets, sandbars, palms & distant lush Andaman headlands
+        for (int32 i = 0; i < 10; ++i)
+        {
+            const double Ang = i * (UE_TWO_PI / 10.0) - 0.18;
+            const double Rad = 12900.0 + (i % 2) * 1400.0;
+            const float X = static_cast<float>(FMath::Cos(Ang) * Rad);
+            const float Y = static_cast<float>(FMath::Sin(Ang) * Rad);
+            const float Yaw = static_cast<float>(FMath::RadiansToDegrees(Ang)) + 90.f;
+            if (Sandbars)
+                Sandbars->AddInstance(FTransform(FRotator(0.f, Yaw, 0.f), FVector(X, Y, WZ), FVector(1.08f, 1.08f, 0.95f)));
+            RegisterCoastalExclusionZone(FVector2D(X, Y), 1520.f, 1740.f);
+            if (Canopies)
+            {
+                Canopies->AddInstance(FTransform(FRotator(0.f, Yaw + 25.f, 0.f), FVector(X - 240.f, Y + 140.f, WZ + 220.0), FVector(1.55f)));
+                Canopies->AddInstance(FTransform(FRotator(0.f, Yaw + 150.f, 0.f), FVector(X + 260.f, Y - 130.f, WZ + 240.0), FVector(1.42f)));
+            }
+            if (PalmsA)
+                PalmsA->AddInstance(FTransform(FRotator(0.f, Yaw + 75.f, 0.f), FVector(X, Y, WZ + 120.0), FVector(1.12f)));
+        }
+        for (int32 h = 0; h < 8; ++h)
+        {
+            const double Ang = h * (UE_TWO_PI / 8.0) + 0.35;
+            const double Rad = 28500.0;
+            if (KarstC)
+                KarstC->AddInstance(FTransform(FRotator(0.f, h * 45.f, 0.f), FVector(FMath::Cos(Ang) * Rad, FMath::Sin(Ang) * Rad, WZ - 80.0), FVector(1.85f, 1.85f, 1.45f)));
+        }
+    }
+}
+
+void ANurseryPreviewMode::BuildMassSeabirds()
+{
+    // Phase 4 (#171): 48 GPU-Instanced Tropical Andaman Seabirds (1 draw call, <0.05ms, out-of-phase wing-flap WPO!)
+    UWorld* World = GetWorld();
+    UStaticMesh* BirdMesh = LoadObject<UStaticMesh>(nullptr, SeabirdMeshPath);
+    if (!World || !BirdMesh)
+        return;
+
+    AActor* BirdActor = World->SpawnActor<AActor>();
+    UInstancedStaticMeshComponent* ISM = NewObject<UInstancedStaticMeshComponent>(BirdActor);
+    BirdActor->SetRootComponent(ISM);
+    ISM->RegisterComponent();
+    ISM->SetStaticMesh(BirdMesh);
+    ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    ISM->SetCastShadow(false);
+    ApplyMaterialToComponent(ISM, SurfaceSeabirdMatPath);
+    MassSeabirdsMesh = ISM;
+
+    constexpr int32 BirdCount = 48;
+    SeabirdOrbits.Reset();
+    SeabirdOrbits.Reserve(BirdCount);
+    SeabirdTransforms.SetNum(BirdCount);
+
+    const FVector2D FlockCenters[4] = {
+        {  3200.f,  -1200.f }, // Central Lagoon & Hero Karst Thermal Flock
+        { 10600.f,  -2600.f }, // East Phi Phi Sea-Stack Flock
+        { -6500.f,   6200.f }, // Northwest Cove Flock
+        {  1400.f,  -8400.f }, // South Reef Thermal Flock
+    };
+
+    FRandomStream Rng(4848);
+    ISM->PreAllocateInstancesMemory(BirdCount);
+    for (int32 i = 0; i < BirdCount; ++i)
+    {
+        FSeabirdOrbit& O = SeabirdOrbits.AddDefaulted_GetRef();
+        const int32 Flock = i % 4;
+        O.CenterXY = FlockCenters[Flock] + FVector2D(Rng.FRandRange(-900.f, 900.f), Rng.FRandRange(-900.f, 900.f));
+        O.Radius = Rng.FRandRange(1800.f, 4400.f);
+        O.AltitudeZ = static_cast<float>(NurseryOcean::WaterSurfaceBaseZ) + Rng.FRandRange(640.f, 2250.f);
+        O.Phase = Rng.FRandRange(0.f, UE_TWO_PI);
+        O.AngularSpeed = Rng.FRandRange(0.09f, 0.17f) * ((Flock % 2 == 0) ? 1.f : -1.f);
+        O.Scale = Rng.FRandRange(0.95f, 1.55f);
+        O.BobAmp = Rng.FRandRange(45.f, 115.f);
+        O.BobFreq = Rng.FRandRange(0.55f, 1.15f);
+
+        const FVector Pos(O.CenterXY.X + FMath::Cos(O.Phase) * O.Radius,
+            O.CenterXY.Y + FMath::Sin(O.Phase) * O.Radius, O.AltitudeZ);
+        SeabirdTransforms[i] = FTransform(FRotator::ZeroRotator, Pos, FVector(O.Scale));
+        ISM->AddInstance(SeabirdTransforms[i], true);
+    }
+    AdvanceMassSeabirds(0.016f);
+}
+
+void ANurseryPreviewMode::AdvanceMassSeabirds(float DeltaSeconds)
+{
+    UInstancedStaticMeshComponent* ISM = MassSeabirdsMesh.Get();
+    if (!ISM || SeabirdOrbits.Num() == 0)
+        return;
+
+    const float Dt = FMath::Clamp(DeltaSeconds, 0.f, 0.05f);
+    const float WorldT = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+    for (int32 i = 0; i < SeabirdOrbits.Num(); ++i)
+    {
+        FSeabirdOrbit& O = SeabirdOrbits[i];
+        O.Phase = FMath::Fmod(O.Phase + O.AngularSpeed * Dt + UE_TWO_PI, UE_TWO_PI);
+        const float C = FMath::Cos(O.Phase);
+        const float S = FMath::Sin(O.Phase);
+        const float BobZ = FMath::Sin(WorldT * O.BobFreq + i * 0.9f) * O.BobAmp;
+        const FVector Pos(O.CenterXY.X + C * O.Radius, O.CenterXY.Y + S * O.Radius, O.AltitudeZ + BobZ);
+        const float DirSign = O.AngularSpeed >= 0.f ? 1.f : -1.f;
+        const FVector Tang(-S * DirSign, C * DirSign,
+            FMath::Cos(WorldT * O.BobFreq + i * 0.9f) * 0.08f);
+        FRotator Rot = Tang.GetSafeNormal().Rotation();
+        Rot.Roll = -DirSign * 18.f;
+        SeabirdTransforms[i] = FTransform(Rot, Pos, FVector(O.Scale));
+    }
+    ISM->BatchUpdateInstancesTransforms(0, SeabirdTransforms, true, true, false);
+}
+
+void ANurseryPreviewMode::BuildTitleCoralDiorama()
+{
+    // Phase 4 (#172): ABZU-Poster 3-Layer Coral Diorama around Title Showcase HuntStart (-820, -410, -380)!
+    // Strictly outside 220cm 360-degree turntable orbit + preserves a calm clean aquamarine pocket behind the left nav menu!
+    UWorld* World = GetWorld();
+    if (!World)
+        return;
+
+    UStaticMesh* ShelfMesh = FindMesh(TEXT("/Game/Imported/Reef/reef_shelf_overhang.reef_shelf_overhang"),
+        TEXT("/Game/Imported/Reef/LimestoneShelf.LimestoneShelf"));
+    UStaticMesh* RockMesh = FindMesh(TEXT("/Game/Imported/Reef/reef_boulder_craggy.reef_boulder_craggy"),
+        TEXT("/Game/Imported/Reef/LimestoneBoulder.LimestoneBoulder"));
+    UStaticMesh* StagMesh = FindMesh(TEXT("/Game/Imported/Reef/coral_staghorn_lush.coral_staghorn_lush"),
+        TEXT("/Game/Imported/Reef/Staghorn.Staghorn"));
+    UStaticMesh* TableMesh = FindMesh(TEXT("/Game/Imported/Reef/coral_table_tiered.coral_table_tiered"),
+        TEXT("/Game/Imported/Reef/PlateCoral.PlateCoral"));
+    UStaticMesh* TubeMesh = FindMesh(TEXT("/Game/Imported/Reef/coral_tube_cluster.coral_tube_cluster"),
+        TEXT("/Game/Imported/Reef/TubeSponges.TubeSponges"));
+    UStaticMesh* AnemMesh = FindMesh(TEXT("/Game/Imported/Reef/anemone_cluster.anemone_cluster"),
+        TEXT("/Game/Imported/Reef/Staghorn.Staghorn"));
+    UStaticMesh* GrassMesh = FindMesh(TEXT("/Game/Imported/Reef/seagrass_tuft.seagrass_tuft"),
+        TEXT("/Game/Imported/Reef/Seagrass.Seagrass"));
+    UStaticMesh* BeamMesh = LoadObject<UStaticMesh>(nullptr, SunbeamMeshPath);
+
+    const TCHAR* RockMat = TEXT("/Game/Imported/Materials/M_NurseryLimestone.M_NurseryLimestone");
+    const TCHAR* WarmMat = TEXT("/Game/Imported/Materials/M_NurseryCoralWarm.M_NurseryCoralWarm");
+    const TCHAR* VioletMat = TEXT("/Game/Imported/Materials/M_NurseryCoralViolet.M_NurseryCoralViolet");
+    const TCHAR* AquaMat = TEXT("/Game/Imported/Materials/M_NurseryCoralAqua.M_NurseryCoralAqua");
+    const TCHAR* GoldMat = TEXT("/Game/Imported/Materials/M_NurseryCoralGold.M_NurseryCoralGold");
+    const TCHAR* AnemMat = TEXT("/Game/Imported/Materials/M_NurseryAnemone.M_NurseryAnemone");
+    const TCHAR* KelpMat = TEXT("/Game/Imported/Materials/M_NurseryKelp.M_NurseryKelp");
+
+    auto PlaceDioramaAtZ = [&](UStaticMesh* Mesh, const TCHAR* Mat, double X, double Y, double WorldZ, const FVector& Size, const FRotator& Rot)
+    {
+        if (!Mesh)
+            return;
+        AStaticMeshActor* A = PlaceMesh(World, Mesh, FVector(X, Y, WorldZ),
+            ScaleToSize(Mesh, Size), Rot, false);
+        A->GetStaticMeshComponent()->SetCastShadow(false);
+        ApplyMaterial(A, Mat);
+    };
+
+    // LAYER 1 (Foreground Soft Bokeh Frame — bottom-right edge of 43-deg Title camera frustum, outside 220cm orbit!)
+    PlaceDioramaAtZ(RockMesh,  RockMat,  -755.0, -565.0, -565.0, FVector(190, 175, 220), FRotator(0.f, 18.f, 0.f));
+    PlaceDioramaAtZ(GrassMesh, KelpMat,  -748.0, -552.0, -478.0, FVector(78, 78, 92),    FRotator(0.f, 22.f, 0.f));
+    PlaceDioramaAtZ(StagMesh,  WarmMat,  -782.0, -580.0, -468.0, FVector(72, 72, 78),    FRotator(6.f, 45.f, -8.f));
+
+    // LAYER 2 (Midground Living Coral Sanctuary Cradle — rising reef terrace right inside the 43-deg Title portrait lower-right!)
+    // Anchored cleanly to seabed (-800cm) and rising to -445cm so vibrant anemone, plate corals & staghorn frame behind the Coral Hind!
+    PlaceDioramaAtZ(RockMesh,  RockMat, -1240.0, -490.0, -645.0, FVector(460, 380, 420), FRotator(0.f, 28.f, 0.f));
+    PlaceDioramaAtZ(ShelfMesh, RockMat, -1185.0, -415.0, -545.0, FVector(310, 255, 210), FRotator(0.f, 42.f, 0.f));
+    PlaceDioramaAtZ(AnemMesh,  AnemMat, -1150.0, -375.0, -468.0, FVector(92, 92, 74),    FRotator(0.f, 18.f, 0.f));
+    PlaceDioramaAtZ(TableMesh, WarmMat, -1255.0, -470.0, -455.0, FVector(148, 148, 88),  FRotator(-6.f, 70.f, 5.f));
+    PlaceDioramaAtZ(TableMesh, GoldMat, -1165.0, -515.0, -470.0, FVector(122, 122, 76),  FRotator(5.f, -32.f, 0.f));
+    PlaceDioramaAtZ(StagMesh,  VioletMat,-1295.0, -410.0, -460.0, FVector(126, 126, 140), FRotator(0.f, 120.f, 0.f));
+    PlaceDioramaAtZ(StagMesh,  AquaMat, -1195.0, -310.0, -490.0, FVector(104, 104, 114), FRotator(0.f, 210.f, 0.f));
+    PlaceDioramaAtZ(TubeMesh,  GoldMat, -1115.0, -455.0, -475.0, FVector(84, 84, 102),   FRotator(0.f, 64.f, 0.f));
+
+    // LAYER 3 (Background Depth Cathedral — distant sunlit limestone reef silhouette + silky crepuscular sunbeams!)
+    PlaceDioramaAtZ(RockMesh,  RockMat, -1720.0, -340.0, -660.0, FVector(520, 420, 460), FRotator(0.f, 48.f, 0.f));
+    PlaceDioramaAtZ(TableMesh, AquaMat, -1660.0, -320.0, -435.0, FVector(210, 210, 120), FRotator(0.f, 15.f, 0.f));
+    if (BeamMesh)
+    {
+        AStaticMeshActor* TitleBeam = PlaceMesh(World, BeamMesh, FVector(-1360.0, -330.0, -35.0),
+            FVector(1.25f, 1.25f, 1.05f), FRotator(14.f, -22.f, 0.f), false);
+        TitleBeam->GetStaticMeshComponent()->SetCastShadow(false);
+        ApplyMaterial(TitleBeam, GodRayMaterialPath);
     }
 }
 
@@ -4656,6 +5070,7 @@ void ANurseryPreviewMode::SetActiveMap(ANurserySwimmer* Player, ENurseryMap NewM
     ActiveMap = NewMap;
     NurseryAudio::SetBiomeReverb(static_cast<uint8>(ActiveMap));
     BuildMapLandmarkProps();
+    BuildAboveWaterVista();
     SaveProgress();
     RestartRound(Player);
     if (Player)
@@ -5549,6 +5964,9 @@ void ANurseryPreviewMode::BeginPlay()
     BuildShelterSwimThrough();
     BuildWhaleShark();
     BuildMapLandmarkProps();
+    BuildAboveWaterVista();
+    BuildMassSeabirds();
+    BuildTitleCoralDiorama();
 
     // Phase 3 (#165): 550m Concentric Radial Dual-Sided Gerstner Ocean Surface Grid (24k tris, dense 55m core -> 550m horizon!)
     UStaticMesh* OceanMesh = LoadObject<UStaticMesh>(nullptr, OceanSurfaceMeshPath);
@@ -5568,13 +5986,13 @@ void ANurseryPreviewMode::BeginPlay()
             SkyAtmo->SetMieScatteringScale(0.0028f);
         }
     }
-    // Phase 3 (#166): 4-Biome Procedural Volumetric Clouds (2.6-4.2km puffy horizontal cumulus banks, fast 60 FPS raymarch!)
+    // Phase 3 (#166): 4-Biome Procedural Volumetric Clouds (1.4-2.8km puffy horizontal cumulus banks visible behind karst peaks!)
     if (AVolumetricCloud* CloudActor = World->SpawnActor<AVolumetricCloud>())
     {
         if (UVolumetricCloudComponent* CloudComp = CloudActor->FindComponentByClass<UVolumetricCloudComponent>())
         {
-            CloudComp->SetLayerBottomAltitude(2.6f);
-            CloudComp->SetLayerHeight(1.6f);
+            CloudComp->SetLayerBottomAltitude(1.4f);
+            CloudComp->SetLayerHeight(1.4f);
             CloudComp->SetTracingStartMaxDistance(120.f);
             CloudComp->SetGroundAlbedo(FColor(14, 96, 134));
             if (UMaterialInterface* CloudMat = LoadObject<UMaterialInterface>(nullptr, VolumetricCloudMatPath))
@@ -5939,6 +6357,7 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
     AdvanceBubbleVents(Dt);
     AdvanceWhaleShark(Dt);
     AdvanceMassBoidsSchools(Dt, Player);
+    AdvanceMassSeabirds(Dt);
     if (SessionState == ENurserySessionState::Title && Player)
     {
         // Keep Title Sanctuary shallow-DOF lens clear of photobombing close-up ambient fish!
@@ -5972,6 +6391,13 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
                 Language = ENurseryLanguage::Thai;
             else if (FParse::Param(FCommandLine::Get(), TEXT("NurseryEnglish")))
                 Language = ENurseryLanguage::English;
+            if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHub")) && Player)
+            {
+                SetTimeOfDayPreset(ETimeOfDayPreset::SunlitDay);
+                if (ActiveMap != ENurseryMap::AndamanLagoon)
+                    SetActiveMap(Player, ENurseryMap::AndamanLagoon);
+                SessionState = ENurserySessionState::Title;
+            }
             if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureLoadout")))
                 HubView = ENurseryHubView::Loadout;
             else if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureCodex")))
@@ -6082,6 +6508,9 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
         const bool bCapAboveW    = FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureAboveWater"));
         const bool bForceDusk    = FParse::Param(FCommandLine::Get(), TEXT("NurseryDusk"));
         const bool bForceNight   = FParse::Param(FCommandLine::Get(), TEXT("NurseryNight"));
+        const bool bForceAbyss   = FParse::Param(FCommandLine::Get(), TEXT("NurseryAbyss"));
+        const bool bForceWreck   = FParse::Param(FCommandLine::Get(), TEXT("NurseryShipwreck"));
+        const bool bForceMang    = FParse::Param(FCommandLine::Get(), TEXT("NurseryMangrove"));
         if (SessionState == ENurserySessionState::Title && Player)
         {
             if (FParse::Param(FCommandLine::Get(), TEXT("NurseryThai")))
@@ -6117,7 +6546,10 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
                     SetTimeOfDayPreset(ETimeOfDayPreset::GoldenDusk);
                 else
                     SetTimeOfDayPreset(ETimeOfDayPreset::SunlitDay);
-                SetActiveMap(Player, ENurseryMap::AndamanLagoon);
+                const ENurseryMap TargetMap = bForceAbyss ? ENurseryMap::AbyssalDropOff
+                    : (bForceWreck ? ENurseryMap::SunkenShipwreck
+                    : (bForceMang ? ENurseryMap::MangroveNursery : ENurseryMap::AndamanLagoon));
+                SetActiveMap(Player, TargetMap);
                 if (bCapHudTimed)
                     SetDiveMode(Player, ENurseryDiveMode::Timed);
                 else if (bCapHudCalm || bCapHudCombat || bCapHudExp || bCapUnderPP || bCapAboveW || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureReefNight")))
@@ -6135,11 +6567,27 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
                         TimedRemaining = 485.f;
                     if (bCapBreach || bCapAboveW)
                     {
-                        const FVector LaunchOrigin = bCapAboveW ? FVector(-1600.0, 1100.0, 110.0) : FVector(0.0, 0.0, 110.0);
+                        FVector LaunchOrigin(-1600.0, 1100.0, 110.0);
+                        FRotator ViewRot(-3.f, -18.f, 0.f);
+                        if (bCapAboveW && bForceWreck)
+                        {
+                            LaunchOrigin = FVector(-1450.0, -450.0, 110.0);
+                            ViewRot = FRotator(2.f, 12.f, 0.f);
+                        }
+                        else if (bCapAboveW && bForceMang)
+                        {
+                            LaunchOrigin = FVector(-1280.0, -260.0, 110.0);
+                            ViewRot = FRotator(1.f, 16.f, 0.f);
+                        }
+                        else if (bCapBreach)
+                        {
+                            LaunchOrigin = FVector(0.0, 0.0, 110.0);
+                            ViewRot = FRotator(-8.f, 68.f, 0.f);
+                        }
                         Player->SetActorLocation(LaunchOrigin);
-                        Player->SetActorRotation(FRotator(0.f, 20.f, 0.f));
+                        Player->SetActorRotation(FRotator(0.f, ViewRot.Yaw, 0.f));
                         if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
-                            PC->SetControlRotation(bCapAboveW ? FRotator(-3.f, -18.f, 0.f) : FRotator(-8.f, 68.f, 0.f));
+                            PC->SetControlRotation(ViewRot);
                     }
                 }
                 else
@@ -6153,10 +6601,26 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
             bPlayerThreatened = false;
             if (CaptureFrameCount == 44)
             {
-                // Trigger clean sunlit mid-air breach so the Coral Hind soars gracefully near apex over the Gerstner waves at frame 75!
-                const FVector LaunchOrigin = bCapAboveW ? FVector(-1600.0, 1100.0, 112.0) : FVector(0.0, 0.0, 112.0);
+                // Trigger clean sunlit mid-air breach so the Coral Hind soars gracefully near apex over the archipelago horizon!
+                FVector LaunchOrigin(-1600.0, 1100.0, 112.0);
+                FVector LaunchVel(520.0, -140.0, 640.0);
+                if (bCapAboveW && bForceWreck)
+                {
+                    LaunchOrigin = FVector(-1450.0, -450.0, 112.0);
+                    LaunchVel = FVector(520.0, 110.0, 620.0);
+                }
+                else if (bCapAboveW && bForceMang)
+                {
+                    LaunchOrigin = FVector(-1280.0, -260.0, 112.0);
+                    LaunchVel = FVector(460.0, 130.0, 560.0);
+                }
+                else if (bCapBreach)
+                {
+                    LaunchOrigin = FVector(0.0, 0.0, 112.0);
+                    LaunchVel = FVector(460.0, 160.0, 620.0);
+                }
                 Player->SetActorLocation(LaunchOrigin);
-                Player->TriggerBreachLaunch(bCapAboveW ? FVector(520.0, -140.0, 640.0) : FVector(460.0, 160.0, 620.0), false);
+                Player->TriggerBreachLaunch(LaunchVel, false);
             }
         }
         if (bCapHudCombat && SessionState == ENurserySessionState::Playing && Player)
@@ -8424,11 +8888,38 @@ void ANurseryPreviewMode::RunSmokeTest()
         && LoadObject<UMaterialInterface>(nullptr, VolumetricCloudMatPath) != nullptr
         && HasVolumetricCloud();
 
+    // 24g. Phase 4 (#170-#173): 9 Above-Water Surface Meshes, 4-Biome Archipelago Skylines + Exclusion Zones & 48 MassSeabirds!
+    const bool bSurfaceAssetsOk = LoadObject<UStaticMesh>(nullptr, KarstStackAPath) != nullptr
+        && LoadObject<UStaticMesh>(nullptr, KarstStackBPath) != nullptr
+        && LoadObject<UStaticMesh>(nullptr, KarstStackCPath) != nullptr
+        && LoadObject<UStaticMesh>(nullptr, TidalSandbarPath) != nullptr
+        && LoadObject<UStaticMesh>(nullptr, TropicalPalmAPath) != nullptr
+        && LoadObject<UStaticMesh>(nullptr, TropicalPalmBPath) != nullptr
+        && LoadObject<UStaticMesh>(nullptr, CliffFoliagePath) != nullptr
+        && LoadObject<UStaticMesh>(nullptr, ShipwreckMastPath) != nullptr
+        && LoadObject<UStaticMesh>(nullptr, MangroveCanopyPath) != nullptr
+        && LoadObject<UStaticMesh>(nullptr, BasaltPillarPath) != nullptr
+        && LoadObject<UStaticMesh>(nullptr, SeabirdMeshPath) != nullptr;
+    bool bAll4VistasOk = true;
+    for (int32 m = 0; m < 4; ++m)
+    {
+        ActiveMap = static_cast<ENurseryMap>(m);
+        BuildAboveWaterVista();
+        if (GetAboveWaterVistaActorCount() < 2 || GetCoastalExclusionZoneCount() < 8)
+            bAll4VistasOk = false;
+    }
+    ActiveMap = ENurseryMap::AndamanLagoon;
+    BuildAboveWaterVista();
+    AdvanceMassSeabirds(0.04f);
+    const bool bSeabirdsOk = GetActiveSeabirdCount() >= 40 && MassSeabirdsMesh.IsValid()
+        && MassSeabirdsMesh->GetInstanceCount() >= 40;
+    const bool bVista4BiomesOk = bSurfaceAssetsOk && bAll4VistasOk && bSeabirdsOk;
+
     const bool bSurfaceBreachOk = bBay260mOk && bSurfaceSkimOk && bBreachArcOk && bSpearPorpoiseOk
-        && bPreyCarryOk && bAntiBeachOk && bCamEyeSwitchOk && bRenderAssetsOk;
+        && bPreyCarryOk && bAntiBeachOk && bCamEyeSwitchOk && bRenderAssetsOk && bVista4BiomesOk;
     UE_LOG(LogTemp, Display,
-        TEXT("NURSERY_SURFACE_BREACH (bay260m=%d, surfaceSkim=%d, breachArc=%d, spearPorpoise=%d, preyCarry=%d, antiBeach=%d, camEyeSwitch=%d, renderAssets=%d)"),
-        bBay260mOk, bSurfaceSkimOk, bBreachArcOk, bSpearPorpoiseOk, bPreyCarryOk, bAntiBeachOk, bCamEyeSwitchOk, bRenderAssetsOk);
+        TEXT("NURSERY_SURFACE_BREACH (bay260m=%d, surfaceSkim=%d, breachArc=%d, spearPorpoise=%d, preyCarry=%d, antiBeach=%d, camEyeSwitch=%d, renderAssets=%d, vista4Biomes=%d)"),
+        bBay260mOk, bSurfaceSkimOk, bBreachArcOk, bSpearPorpoiseOk, bPreyCarryOk, bAntiBeachOk, bCamEyeSwitchOk, bRenderAssetsOk, bVista4BiomesOk);
 
     const bool bReady = bSurfaceBreachOk && bPhase1CoreOk && bAaaPlatformOk && bAaaContentOk && bAaaVisualsOk && bAaaRetentionOk && bLaunchIssuesOk && bHubV2Ok && bAaaPolish && bSubnauticaBiomech && bMap2Apex && bMorayLeviathan && bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
         && bOpenWaterMiss && bRockBlocksSight && bKilledJuvenile && bSwallowedJuvenile

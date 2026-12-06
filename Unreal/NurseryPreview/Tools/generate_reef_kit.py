@@ -982,6 +982,413 @@ def gen_ocean_surface_grid():
     write_obj(OUT_DIR / "SM_OceanSurfaceGrid.obj", verts, uvs, tris, "OceanSurfaceGrid")
 
 
+# ============================================================================
+# Phase 4 (#170): 9 Above-Water Andaman Archipelago & 4-Biome Skyline Meshes
+# ============================================================================
+
+def _karst_stack_mesh(filename, group_name, seed, radius_x, radius_y, height_above, depth_below,
+                      notch_pinch=0.82, lean_x=0.0, lean_y=0.0, twin_peak=False):
+    """Generates authentic Koh Phi Phi vertical craggy limestone karst sea-stack (Z=0 = waterline, smooth craggy spires, zero sawtooth!)."""
+    rng = np.random.default_rng(seed)
+    nu, nv = 60, 52
+    u = np.linspace(0.0, 2.0 * np.pi, nu, endpoint=False)
+    v = np.linspace(0.0, 1.0, nv)
+    uu, vv = np.meshgrid(u, v, indexing="ij")
+
+    # Smooth elevation from deep seabed (-depth_below) through waterline (0) to craggy asymmetric peak (+height_above)
+    z_lin = -depth_below + (depth_below + height_above) * vv
+    above_t = np.clip(z_lin / max(height_above, 1.0), 0.0, 1.0)
+
+    # Subtle authentic Andaman tidal undercut notch at waterline (gentle concave groove, NOT mushroom stem!)
+    notch = 1.0 - (1.0 - notch_pinch) * np.exp(-((z_lin - 75.0) / 165.0) ** 2)
+    # Natural wide submerged reef skirt below Z = -120cm
+    apron = 1.0 + 0.42 * np.clip((-z_lin - 100.0) / max(depth_below, 1.0), 0.0, 1.0) ** 0.9
+    # Iconic Koh Phi Phi profile: steep dramatic limestone cliff walls tapering gracefully to asymmetric craggy peaks!
+    spire_taper = (1.0 - 0.36 * (above_t ** 1.35)) * np.where(above_t > 0.72,
+        np.cos(((above_t - 0.72) / 0.28) * (np.pi * 0.49)), 1.0)
+    spire_taper = np.clip(spire_taper, 0.04, 1.15)
+
+    # Smooth angular karst buttresses & vertical cliff facets (zero jagged horizontal sawtooth rings!)
+    p1 = rng.uniform(0, 6.28)
+    p2 = rng.uniform(0, 6.28)
+    buttress = 1.0 + 0.19 * np.cos(uu * 3.0 + p1) + 0.11 * np.sin(uu * 5.0 + p2) + 0.06 * np.cos(uu * 7.0 - above_t * 1.4)
+    crag = fbm3(np.cos(uu) * 1.4 + seed * 0.31, np.sin(uu) * 1.4, vv * 2.2, octaves=3)
+    disp = buttress * (0.94 + 0.16 * crag)
+
+    rad_profile = notch * apron * spire_taper * disp
+    lean_t = above_t ** 1.45
+    x = np.cos(uu) * radius_x * rad_profile + lean_x * lean_t
+    y = np.sin(uu) * radius_y * rad_profile + lean_y * lean_t
+
+    # Asymmetric craggy ridge skyline across summit (authentic Koh Phi Phi twin/triple-shoulder crest!)
+    crest_shape = 0.18 * np.cos(uu * 2.0 + p1) + 0.10 * np.sin(uu * 3.0 + p2)
+    if twin_peak:
+        crest_shape -= 0.24 * np.exp(-((np.sin(uu + 0.35) * 1.8) ** 2))
+    z = z_lin + height_above * crest_shape * (above_t ** 1.6)
+
+    verts = np.stack([x.ravel(), y.ravel(), z.ravel()], axis=1)
+    uvs = np.stack([(uu / (2.0 * np.pi)).ravel() * 4.0, vv.ravel() * 4.0], axis=1)
+    tris = grid_mesh(nu, nv, wrap_u=True)
+    # Clean summit cap
+    top_ring_z = z[:, nv - 1]
+    top_center = np.array([[lean_x, lean_y, float(np.mean(top_ring_z)) + 45.0]])
+    top_idx = len(verts)
+    verts = np.concatenate([verts, top_center], axis=0)
+    uvs = np.concatenate([uvs, [[0.5, 1.0]]], axis=0)
+    cap_tris = [[iu * nv + (nv - 1), top_idx, ((iu + 1) % nu) * nv + (nv - 1)] for iu in range(nu)]
+    tris = np.concatenate([tris, np.asarray(cap_tris, dtype=np.int32)], axis=0)
+    write_obj(OUT_DIR / filename, verts, uvs, tris, group_name)
+
+
+def gen_karst_island_stacks():
+    # A: Towering iconic Koh Phi Phi limestone spire (31m tall, tapered craggy vertical faces!)
+    _karst_stack_mesh("SM_KarstIslandStack_A.obj", "KarstIslandStackA", seed=401,
+                      radius_x=1180.0, radius_y=860.0, height_above=3150.0, depth_below=1650.0,
+                      notch_pinch=0.80, lean_x=190.0, lean_y=-95.0, twin_peak=False)
+    # B: Iconic Koh Phi Phi Twin-Peak Cathedral Sea-Stack (26m tall)
+    _karst_stack_mesh("SM_KarstIslandStack_B.obj", "KarstIslandStackB", seed=402,
+                      radius_x=960.0, radius_y=1380.0, height_above=2650.0, depth_below=1600.0,
+                      notch_pinch=0.78, lean_x=-140.0, lean_y=130.0, twin_peak=True)
+    # C: Broad sweeping Andaman headland cliff island (22m tall, 39m wide!)
+    _karst_stack_mesh("SM_KarstIslandStack_C.obj", "KarstIslandStackC", seed=403,
+                      radius_x=1950.0, radius_y=1180.0, height_above=2250.0, depth_below=1550.0,
+                      notch_pinch=0.84, lean_x=110.0, lean_y=80.0, twin_peak=True)
+
+
+def gen_tidal_sandbar():
+    """Crescent golden-white tropical Andaman sandbar + half-buried beach boulders (Z=0 = waterline!)."""
+    parts = []
+    nu, nv = 48, 24
+    u = np.linspace(0.0, 2.0 * np.pi, nu, endpoint=False)
+    v = np.linspace(0.06, 1.0, nv)
+    uu, vv = np.meshgrid(u, v, indexing="ij")
+
+    # Organic crescent-shaped shoal dome rising smoothly from Z=-650cm up to +168cm dry beach crest
+    r_x = 1750.0 * vv
+    r_y = 920.0 * vv
+    x = np.cos(uu) * r_x
+    y = np.sin(uu) * r_y + 260.0 * (np.cos(uu) ** 2 - 0.5) * vv
+    dome = np.cos(vv * np.pi * 0.5) ** 1.45
+    ripple = fbm3(x * 0.0012, y * 0.0012, np.zeros_like(x), octaves=3) * 38.0 * (1.0 - vv * 0.5)
+    z = -620.0 * (vv ** 1.8) + 175.0 * dome + ripple
+
+    verts = np.stack([x.ravel(), y.ravel(), z.ravel()], axis=1)
+    uvs = np.stack([(x / 3600.0 + 0.5).ravel(), (y / 2400.0 + 0.5).ravel()], axis=1)
+    # Winding: outward normal +Z
+    tris_raw = grid_mesh(nu, nv, wrap_u=True)
+    tris = tris_raw[:, [0, 2, 1]]
+    center_v = np.array([[0.0, -110.0, 178.0]])
+    c_idx = len(verts)
+    verts = np.concatenate([verts, center_v], axis=0)
+    uvs = np.concatenate([uvs, [[0.5, 0.5]]], axis=0)
+    cap = [[c_idx, iu * nv, ((iu + 1) % nu) * nv] for iu in range(nu)]
+    tris = np.concatenate([tris, np.asarray(cap, dtype=np.int32)], axis=0)
+    parts.append((verts, uvs, tris))
+
+    # Add 3 weathered shore limestone boulders seated along one edge of the sandbar
+    rng = np.random.default_rng(404)
+    for bx, by, bz, br in [(-580.0, 140.0, 45.0, 155.0), (-410.0, 220.0, 30.0, 110.0), (620.0, -90.0, 25.0, 130.0)]:
+        su, sv = 18, 12
+        su_g, sv_g = np.meshgrid(np.linspace(0, 2 * np.pi, su, endpoint=False), np.linspace(0.08, np.pi - 0.08, sv), indexing="ij")
+        n = 0.78 + 0.34 * ridged3(np.cos(su_g) * 2.0 + bx * 0.01, np.sin(su_g) * 2.0, np.cos(sv_g) * 2.0, octaves=3)
+        rx = bx + np.sin(sv_g) * np.cos(su_g) * br * 1.2 * n
+        ry = by + np.sin(sv_g) * np.sin(su_g) * br * 0.95 * n
+        rz = bz + np.cos(sv_g) * br * 0.68 * n
+        bv = np.stack([rx.ravel(), ry.ravel(), rz.ravel()], axis=1)
+        buv = np.stack([(su_g / (2 * np.pi)).ravel(), (sv_g / np.pi).ravel()], axis=1)
+        parts.append((bv, buv, grid_mesh(su, sv, wrap_u=True)))
+
+    v_all, uv_all, t_all = combine_parts(parts)
+    write_obj(OUT_DIR / "SM_TidalSandbar.obj", v_all, uv_all, t_all, "TidalSandbar")
+
+
+def _build_palm_frond(origin, yaw, pitch, length, width, droop, seed_idx):
+    """Builds a sculpted curved tropical palm frond blade (UV.x in 0.55..0.98 = frond mask, UV.y = 0..1 base->tip)."""
+    n_len, n_lat = 10, 5
+    verts, uvs = [], []
+    cy, sy = math.cos(yaw), math.sin(yaw)
+    for i in range(n_len):
+        t = i / (n_len - 1)
+        # Graceful parabolic arch rising from crown then drooping toward sunlit tip
+        along = length * t
+        arch_z = math.sin(t * math.pi * 0.78) * (length * 0.24) - droop * (t ** 2.1)
+        half_w = width * math.sin(max(0.05, t) ** 0.72 * math.pi) * (1.0 - 0.12 * t)
+        for j in range(n_lat):
+            s = (j / (n_lat - 1)) * 2.0 - 1.0  # -1..+1 across leaflets
+            # V-shaped central spine fold + jagged serrated leaflet notch
+            serr = 1.0 - 0.22 * (i % 2) * abs(s)
+            lat = s * half_w * serr
+            v_fold = -abs(s) * (half_w * 0.28)
+            lx = along * math.cos(pitch)
+            lz = arch_z + along * math.sin(pitch) + v_fold
+            wx = origin[0] + lx * cy - lat * sy
+            wy = origin[1] + lx * sy + lat * cy
+            wz = origin[2] + lz
+            verts.append([wx, wy, wz])
+            uvs.append([0.58 + 0.38 * (j / (n_lat - 1)), t])
+    tris = []
+    for i in range(n_len - 1):
+        for j in range(n_lat - 1):
+            i00 = i * n_lat + j
+            i10 = (i + 1) * n_lat + j
+            i01 = i * n_lat + (j + 1)
+            i11 = (i + 1) * n_lat + (j + 1)
+            tris.append([i00, i10, i11])
+            tris.append([i00, i11, i01])
+    return np.asarray(verts, dtype=np.float64), np.asarray(uvs, dtype=np.float64), np.asarray(tris, dtype=np.int32)
+
+
+def _gen_tropical_palm(filename, group_name, seed, height, lean_dist, n_fronds):
+    """Curved ringed coconut palm trunk (UV.x < 0.42) + lush arching palm frond crown (UV.x > 0.55) for Wind WPO!"""
+    rng = np.random.default_rng(seed)
+    parts = []
+    steps = 16
+    pts, rads = [], []
+    for s in range(steps):
+        t = s / (steps - 1)
+        curve = lean_dist * (t ** 1.45) + math.sin(t * math.pi) * 65.0
+        pts.append([curve, math.sin(t * math.pi * 1.1) * 35.0, height * t])
+        rads.append(28.0 * (1.0 - 0.58 * t) + (10.0 if s == 0 else 0.0))
+    tv, tuv, tt = make_tube(pts, rads, sides=11, cap_start=True, cap_end=True, rib_amp=0.06, rib_freq=22.0)
+    # Remap trunk UV.x strictly into [0.02, 0.38] so M_SurfaceTropicalPalm cleanly separates bark vs fronds!
+    tuv[:, 0] = 0.02 + (tuv[:, 0] % 1.0) * 0.36
+    parts.append((tv, tuv, tt))
+
+    crown = pts[-1]
+    for f in range(n_fronds):
+        layer = f % 2
+        yaw = f * (2.0 * math.pi / n_fronds) + rng.uniform(-0.16, 0.16)
+        pitch = 0.48 if layer == 0 else 0.14
+        length = rng.uniform(280.0, 380.0) * (0.92 if layer == 0 else 1.08)
+        width = rng.uniform(52.0, 74.0)
+        droop = rng.uniform(115.0, 175.0)
+        parts.append(_build_palm_frond(crown, yaw, pitch, length, width, droop, f))
+
+    v_all, uv_all, t_all = combine_parts(parts)
+    write_obj(OUT_DIR / filename, v_all, uv_all, t_all, group_name)
+
+
+def gen_tropical_palms():
+    _gen_tropical_palm("SM_TropicalPalm_A.obj", "TropicalPalmA", seed=410, height=960.0, lean_dist=360.0, n_fronds=12)
+    _gen_tropical_palm("SM_TropicalPalm_B.obj", "TropicalPalmB", seed=411, height=1180.0, lean_dist=185.0, n_fronds=14)
+
+
+def gen_cliff_foliage():
+    """Lush tropical cliff-cap ferns, pandanus shrubs & hanging karst jungle foliage cluster."""
+    rng = np.random.default_rng(420)
+    parts = []
+    # Layered billowing jungle foliage bush domes + radiating tropical fern fronds!
+    for i in range(9):
+        ang = i * (2.0 * math.pi / 9.0) + rng.uniform(-0.2, 0.2)
+        dist = 0.0 if i == 0 else rng.uniform(120.0, 310.0)
+        cx, cy = math.cos(ang) * dist, math.sin(ang) * dist
+        cz = rng.uniform(40.0, 145.0) if i > 0 else 165.0
+        rad = rng.uniform(150.0, 245.0)
+        su, sv = 18, 12
+        su_g, sv_g = np.meshgrid(np.linspace(0, 2 * np.pi, su, endpoint=False), np.linspace(0.08, np.pi * 0.88, sv), indexing="ij")
+        puff = 0.72 + 0.36 * fbm3(np.cos(su_g) * 2.5 + i, np.sin(su_g) * 2.5, np.cos(sv_g) * 2.5, octaves=3)
+        x = cx + np.sin(sv_g) * np.cos(su_g) * rad * 1.25 * puff
+        y = cy + np.sin(sv_g) * np.sin(su_g) * rad * 1.15 * puff
+        z = cz + np.cos(sv_g) * rad * 0.72 * puff
+        bv = np.stack([x.ravel(), y.ravel(), z.ravel()], axis=1)
+        buv = np.stack([(su_g / (2 * np.pi)).ravel(), np.clip(1.0 - sv_g / np.pi, 0.0, 1.0).ravel()], axis=1)
+        parts.append((bv, buv, grid_mesh(su, sv, wrap_u=True)))
+
+    # Radiating large tropical fern/pandanus blades draping outward!
+    for f in range(14):
+        yaw = f * (2.0 * math.pi / 14.0) + rng.uniform(-0.12, 0.12)
+        orig = [math.cos(yaw) * 180.0, math.sin(yaw) * 180.0, rng.uniform(50.0, 120.0)]
+        parts.append(_build_palm_frond(orig, yaw, rng.uniform(-0.15, 0.28),
+                                       rng.uniform(210.0, 310.0), rng.uniform(44.0, 66.0), rng.uniform(120.0, 210.0), f))
+
+    v_all, uv_all, t_all = combine_parts(parts)
+    write_obj(OUT_DIR / "SM_CliffFoliage.obj", v_all, uv_all, t_all, "CliffFoliage")
+
+
+def gen_shipwreck_broken_mast():
+    """Weathered tilted shipwreck mast emerging above waves (Z=-900..+1450cm) + cross-yardarm + tattered billowing sail (UV.x > 0.52)!"""
+    parts = []
+    # Main splintered wooden mast tilted dramatically 14 degrees
+    mast_pts = [[-160.0, -40.0, -900.0], [-40.0, -10.0, 0.0], [110.0, 25.0, 720.0], [235.0, 52.0, 1420.0]]
+    mv, muv, mt = make_tube(mast_pts, [48.0, 42.0, 34.0, 18.0], sides=12, cap_start=True, cap_end=True, rib_amp=0.06, rib_freq=9.0)
+    muv[:, 0] = 0.04 + (muv[:, 0] % 1.0) * 0.36
+    parts.append((mv, muv, mt))
+
+    # Crooked broken cross-yardarm spar at Z ~ 920cm
+    yard_pts = [[95.0, -460.0, 810.0], [135.0, 25.0, 930.0], [175.0, 440.0, 1020.0]]
+    yv, yuv, yt = make_tube(yard_pts, [16.0, 26.0, 12.0], sides=10, cap_start=True, cap_end=True, rib_amp=0.05, rib_freq=8.0)
+    yuv[:, 0] = 0.04 + (yuv[:, 0] % 1.0) * 0.36
+    parts.append((yv, yuv, yt))
+
+    # Crow's nest ring platform at Z ~ 1120cm
+    nest_pts = [[185.0 + math.cos(a) * 85.0, 40.0 + math.sin(a) * 85.0, 1120.0] for a in np.linspace(0, 2 * math.pi, 13)]
+    nv_m, nuv_m, nt_m = make_tube(nest_pts, [14.0] * len(nest_pts), sides=8, cap_start=False, cap_end=False)
+    nuv_m[:, 0] = 0.04 + (nuv_m[:, 0] % 1.0) * 0.36
+    parts.append((nv_m, nuv_m, nt_m))
+
+    # Tattered billowing canvas sailcloth draped down from yardarm (UV.x in [0.56, 0.96] -> cloth shader + wind WPO!)
+    nx, nz = 18, 14
+    s_verts, s_uvs = [], []
+    for iz in range(nz):
+        tz = iz / (nz - 1)  # 0 at yardarm top -> 1 at ragged torn lower edge
+        for ix in range(nx):
+            tx = ix / (nx - 1)  # 0..1 across yardarm
+            tear = 0.76 + 0.24 * math.sin(tx * 15.0 + 0.7) * math.cos(tx * 9.0)
+            drop = 520.0 * tz * tear
+            sy = -390.0 + 780.0 * tx
+            sz = (830.0 + 170.0 * tx) - drop
+            billow = math.sin(tz * math.pi) * 145.0 * (0.65 + 0.35 * math.sin(tx * math.pi)) + math.sin(tx * 8.0 + tz * 5.0) * 22.0
+            sx = (100.0 + 70.0 * tx) + billow
+            s_verts.append([sx, sy, sz])
+            s_uvs.append([0.56 + 0.40 * tx, tz])
+    s_tris = []
+    for iz in range(nz - 1):
+        for ix in range(nx - 1):
+            i00 = iz * nx + ix
+            i10 = i00 + 1
+            i01 = i00 + nx
+            i11 = i01 + 1
+            s_tris.append([i00, i10, i11])
+            s_tris.append([i00, i11, i01])
+    parts.append((np.asarray(s_verts, dtype=np.float64), np.asarray(s_uvs, dtype=np.float64), np.asarray(s_tris, dtype=np.int32)))
+
+    v_all, uv_all, t_all = combine_parts(parts)
+    write_obj(OUT_DIR / "SM_ShipwreckBrokenMast.obj", v_all, uv_all, t_all, "ShipwreckBrokenMast")
+
+
+def gen_mangrove_canopy():
+    """Airy dappled tropical Rhizophora mangrove crown (gnarled rising limbs UV.x < 0.40 + spaced emerald leaf clusters UV.x > 0.56)."""
+    rng = np.random.default_rng(430)
+    parts = []
+    # 5 graceful spreading upper woody mangrove branches rising airy above the waterline (Z=-90..+260cm)
+    for b in range(5):
+        ang = b * (2.0 * math.pi / 5.0) + rng.uniform(-0.22, 0.22)
+        reach = rng.uniform(220.0, 340.0)
+        pts = [[0.0, 0.0, -90.0],
+               [math.cos(ang) * reach * 0.45, math.sin(ang) * reach * 0.45, rng.uniform(95.0, 165.0)],
+               [math.cos(ang) * reach, math.sin(ang) * reach, rng.uniform(190.0, 275.0)]]
+        bv, buv, bt = make_tube(pts, [22.0, 14.0, 8.0], sides=8, cap_start=True, cap_end=True)
+        buv[:, 0] = 0.04 + (buv[:, 0] % 1.0) * 0.34
+        parts.append((bv, buv, bt))
+
+        # Airier sunlit emerald mangrove leaf boughs with dappled sky gaps between branches!
+        tip = pts[-1]
+        for sub in range(2):
+            ox = tip[0] + rng.uniform(-65.0, 65.0)
+            oy = tip[1] + rng.uniform(-65.0, 65.0)
+            oz = tip[2] + rng.uniform(35.0, 95.0)
+            rad = rng.uniform(118.0, 168.0)
+            su, sv = 14, 10
+            su_g, sv_g = np.meshgrid(np.linspace(0, 2 * np.pi, su, endpoint=False), np.linspace(0.08, np.pi - 0.08, sv), indexing="ij")
+            puff = 0.72 + 0.36 * fbm3(np.cos(su_g) * 2.8 + b, np.sin(su_g) * 2.8 + sub, np.cos(sv_g) * 2.8, octaves=3)
+            x = ox + np.sin(sv_g) * np.cos(su_g) * rad * 1.18 * puff
+            y = oy + np.sin(sv_g) * np.sin(su_g) * rad * 1.12 * puff
+            z = oz + np.cos(sv_g) * rad * 0.56 * puff
+            lv = np.stack([x.ravel(), y.ravel(), z.ravel()], axis=1)
+            luv = np.stack([0.56 + 0.40 * (su_g / (2 * np.pi)).ravel(), np.clip(1.0 - sv_g / np.pi, 0.0, 1.0).ravel()], axis=1)
+            parts.append((lv, luv, grid_mesh(su, sv, wrap_u=True)))
+
+    v_all, uv_all, t_all = combine_parts(parts)
+    write_obj(OUT_DIR / "SM_MangroveCanopy.obj", v_all, uv_all, t_all, "MangroveCanopy")
+
+
+def gen_basalt_sea_pillar():
+    """Towering volcanic hexagonal columnar Basalt Sea-Stack for Abyssal Drop-Off (Z=-2200..+2650cm)."""
+    rng = np.random.default_rng(440)
+    parts = []
+    # Cluster of 9 stepped jagged hexagonal volcanic columns!
+    specs = [
+        (0.0, 0.0, 420.0, 2650.0, 0.0),
+        (360.0, 190.0, 310.0, 1950.0, 0.35),
+        (-340.0, 240.0, 330.0, 2180.0, 0.70),
+        (290.0, -340.0, 285.0, 1620.0, 1.15),
+        (-380.0, -290.0, 305.0, 1840.0, 1.55),
+        (610.0, -80.0, 240.0, 1180.0, 2.05),
+        (-590.0, 40.0, 255.0, 1320.0, 2.40),
+        (70.0, 560.0, 260.0, 1450.0, 2.85),
+        (-95.0, -580.0, 235.0, 1040.0, 3.20),
+    ]
+    for cx, cy, rad, h_top, rot in specs:
+        sides = 6
+        nv = 10
+        angs = np.linspace(0.0, 2.0 * np.pi, sides, endpoint=False) + rot
+        v_t = np.linspace(0.0, 1.0, nv)
+        uu, vv = np.meshgrid(angs, v_t, indexing="ij")
+        z = -2200.0 + (2200.0 + h_top) * vv
+        # Crisp hexagonal columns with subtle volcanic joint cracks & flared abyssal base
+        taper = 1.0 + 0.25 * (1.0 - vv) ** 2.2 - 0.12 * (vv ** 2)
+        crack = 1.0 + 0.06 * np.sin(vv * 22.0 + rot * 3.0)
+        x = cx + np.cos(uu) * rad * taper * crack
+        y = cy + np.sin(uu) * rad * taper * crack
+        # Slightly sloped sheared basalt fracture cap
+        z = z + np.cos(uu - rot) * (rad * 0.28) * (vv ** 3)
+        cv = np.stack([x.ravel(), y.ravel(), z.ravel()], axis=1)
+        cuv = np.stack([(uu / (2 * np.pi)).ravel() * 2.0, vv.ravel() * 5.0], axis=1)
+        ct = grid_mesh(sides, nv, wrap_u=True)
+        # Flat sheared hexagonal top cap
+        top_c = np.array([[cx, cy, h_top + 10.0]])
+        tidx = len(cv)
+        cv = np.concatenate([cv, top_c], axis=0)
+        cuv = np.concatenate([cuv, [[0.5, 1.0]]], axis=0)
+        cap = [[iu * nv + (nv - 1), tidx, ((iu + 1) % sides) * nv + (nv - 1)] for iu in range(sides)]
+        ct = np.concatenate([ct, np.asarray(cap, dtype=np.int32)], axis=0)
+        parts.append((cv, cuv, ct))
+
+    v_all, uv_all, t_all = combine_parts(parts)
+    write_obj(OUT_DIR / "SM_BasaltSeaPillar.obj", v_all, uv_all, t_all, "BasaltSeaPillar")
+
+
+def gen_seabird():
+    """Graceful tropical Andaman Sea Eagle / Tern (facing +X, wingspan along +-Y) ready for GPU ISM Wing-Flap WPO!"""
+    parts = []
+    # Sleek aerodynamic fuselage body along X (-48..+52 cm)
+    body_pts = [[-48.0, 0.0, 2.0], [-20.0, 0.0, 0.0], [10.0, 0.0, -1.0], [34.0, 0.0, 4.0], [52.0, 0.0, 3.0]]
+    bv, buv, bt = make_tube(body_pts, [2.5, 9.5, 11.5, 6.5, 1.2], sides=10, cap_start=True, cap_end=True)
+    buv[:, 0] = 0.15
+    parts.append((bv, buv, bt))
+
+    # Swept-back dihedral gull wings along +Y and -Y (wingspan = 210 cm!)
+    for side in (-1.0, 1.0):
+        n_span, n_chord = 9, 4
+        wv, wuv, wt = [], [], []
+        for i in range(n_span):
+            t = i / (n_span - 1)  # 0 at shoulder -> 1 at wingtip
+            y = side * (8.0 + 98.0 * t)
+            sweep_x = 12.0 - 24.0 * (t ** 1.35) + 12.0 * math.sin(t * math.pi)
+            chord = 26.0 * (1.0 - 0.68 * (t ** 1.25))
+            dihedral_z = 11.0 * math.sin(t * math.pi * 0.85) - 6.0 * (t ** 2)
+            for j in range(n_chord):
+                s = j / (n_chord - 1)  # 0 leading edge -> 1 trailing edge
+                x = sweep_x - chord * s
+                z = dihedral_z + 2.8 * math.sin(s * math.pi) * (1.0 - 0.5 * t)
+                wv.append([x, y, z])
+                wuv.append([0.5 + 0.48 * t, s])
+        for i in range(n_span - 1):
+            for j in range(n_chord - 1):
+                i00 = i * n_chord + j
+                i10 = (i + 1) * n_chord + j
+                i01 = i * n_chord + (j + 1)
+                i11 = (i + 1) * n_chord + (j + 1)
+                if side > 0:
+                    wt.append([i00, i10, i11])
+                    wt.append([i00, i11, i01])
+                else:
+                    wt.append([i00, i11, i10])
+                    wt.append([i00, i01, i11])
+        parts.append((np.asarray(wv, dtype=np.float64), np.asarray(wuv, dtype=np.float64), np.asarray(wt, dtype=np.int32)))
+
+    # Forked tail fan at rear (-42..-72 cm)
+    tv = np.array([
+        [-40.0, 0.0, 1.5], [-74.0, -24.0, 3.0], [-58.0, 0.0, 2.0], [-74.0, 24.0, 3.0]
+    ], dtype=np.float64)
+    tuv = np.array([[0.3, 0.0], [0.85, 1.0], [0.5, 0.6], [0.85, 1.0]], dtype=np.float64)
+    tt = np.array([[0, 1, 2], [0, 2, 3]], dtype=np.int32)
+    parts.append((tv, tuv, tt))
+
+    v_all, uv_all, t_all = combine_parts(parts)
+    write_obj(OUT_DIR / "SM_Seabird.obj", v_all, uv_all, t_all, "Seabird")
+
+
 def main():
     gen_craggy_boulder()
     gen_limestone_shelf()
@@ -1000,7 +1407,15 @@ def main():
     gen_shipwreck_ribs()
     gen_mangrove_root_cluster()
     gen_ocean_surface_grid()
-    print("ALL SUBNAUTICA-2 NANITE REEF, SHIPWRECK, MANGROVE & OCEAN SURFACE MESHES GENERATED!")
+    gen_karst_island_stacks()
+    gen_tidal_sandbar()
+    gen_tropical_palms()
+    gen_cliff_foliage()
+    gen_shipwreck_broken_mast()
+    gen_mangrove_canopy()
+    gen_basalt_sea_pillar()
+    gen_seabird()
+    print("ALL SUBNAUTICA-2 NANITE REEF, SURFACE ARCHIPELAGO & SKYLINE MESHES GENERATED!")
 
 
 if __name__ == "__main__":
