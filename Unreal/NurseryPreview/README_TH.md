@@ -1,34 +1,34 @@
-# FISH UR FOOD · Nursery Preview (Unreal)
+# FISH UR FOOD · NurseryPreview (Unreal Engine 5.8)
 
-ต้นแบบ Windows สำหรับเทียบภาพและการควบคุมกับ Unity รุ่น NurseryLight ที่คอมมิต `9099f35` โฟลเดอร์นี้เป็นโปรเจกต์ Unreal ของทีม ใช้ซอร์ส FBX และ PNG ชุดเดียวกับ Unity ผ่านสคริปต์นำเข้า
+โปรเจกต์หลักของเกม **FISH UR FOOD** บน **Unreal Engine 5.8** เขียนด้วย **Pure C++ Runtime (`NurseryPreview` module)** ร่วมกับ Python Asset & Shader Pipeline (`Tools/`)
 
-## เตรียมและเปิดต้นแบบ
+## โครงสร้างซอร์สโค้ดหลัก (`Source/NurseryPreview/`)
+- `NurseryTypes.h` — โครงสร้างข้อมูลสายพันธุ์, 4 แผนที่, Mutations, Achievements, Contracts และตารางกติกา (`NurseryRules`)
+- `NurserySave.h` — ระบบบันทึกข้อมูลถาวร `UNurserySaveGame` (`NurseryProfile.sav` + Backup)
+- `NurseryPreviewMode.h/.cpp` — GameMode, การสร้างแนวปะการังทั้ง 4 ไบโอม, Mass Boids, บอสประจำโซน, ระบบความก้าวหน้า, ชุดตรวจ `-NurserySmoke` (17+ Suites) และ Flag จับภาพอัตโนมัติบน GPU
+- `NurserySwimmer.h/.cpp` — ตัวละครปลาผู้เล่น 3 สายพันธุ์, สกิล, กล้อง Showcase 360° + Bokeh DOF และ Post-Process Grading
+- `NurseryPredatorAI.cpp` — ระบบ AI นักล่าและบอส (Telegraph Windup, Ambush, Retreat, Scent)
+- `NurseryHUD.h/.cpp` — ระบบ UI เต็มรูปแบบบน Canvas + Slate HarfBuzz (Frameless Title Sanctuary, Organic Contextual Gameplay HUD, Death Modal, Loadout, Evolution, Codex, Trophies, Settings, Photo Mode, Dive Report)
+- `NurseryAudio.h/.cpp` — ระบบสังเคราะห์เสียง Procedural SFX, ดนตรี Adaptive 4 เลเยอร์ และ 3D Spatial Audio + Biome Reverb
 
-1. ติดตั้ง Unreal Engine 5.8 จาก Epic Games Launcher และติดตั้ง MSVC x64 กับ Windows SDK สำหรับ Unreal 5.8
-2. จากโฟลเดอร์ repo รัน `git lfs pull` เพื่อให้ FBX และ PNG โหลดครบ
-3. รัน `powershell -NoProfile -File Unreal/NurseryPreview/Tools/Build-Preview.ps1 -Play` หากลง Engine ไว้ที่อื่น ให้ระบุ `-EngineRoot`
-4. ในหน้าเมนูเลือกโหมด (`M`: Nursery / Free Swim / Timed 10:00) และสายพันธุ์ (`Tab`: Coral hind / Ocellaris clownfish) แล้วกด Enter / Space / คลิกซ้ายเพื่อ Dive ระหว่างเล่นใช้ W/S/A/D + เมาส์ว่าย Shift เร่ง คลิกซ้ายกัด/ฉีกซาก คลิกขวากลืน/กิน F วางไข่/ป้อนลูกปลา P พักเกม H ดูปุ่มควบคุม F3 ดู FPS/ms และ R เริ่มรอบใหม่
-5. หากต้องการแพ็กเกจเป็นไฟล์ Windows `.exe` ส่งเพื่อนทดสอบ รัน `powershell -NoProfile -File Unreal/NurseryPreview/Tools/Build-Preview.ps1 -Package` ผลลัพธ์จะอยู่ใน `Build/UnrealNursery`
+## การบิลด์ นำเข้าแอสเซ็ต และรันทดสอบ
 
-ใช้ `-OpenEditor` เมื่อต้องการแก้ใน Editor สคริปต์จะคอมไพล์โมดูลและนำเข้าภาพก่อนเปิด การนำเข้าซ้ำจะใช้ mesh และ texture ที่มีอยู่แล้วพร้อมสร้างวัสดุของต้นแบบจากสคริปต์ใหม่ ไฟล์นำเข้าที่สร้างอัตโนมัติอยู่ใน `Content/Imported`
+1. **ติดตั้งข้อกำหนด:** Unreal Engine 5.8 + MSVC x64 + Windows SDK และรัน `git lfs pull` ที่รากรีโป
+2. **นำเข้าแอสเซ็ต/สร้าง Material ใหม่ทั้งหมด (ดึงซอร์สจาก `ArtSource/` และ `Tools/`):**
+   ```powershell
+   powershell -NoProfile -File Unreal/NurseryPreview/Tools/Build-Preview.ps1 -Play
+   ```
+   *(ใส่ `-OpenEditor` เพื่อเปิด Unreal Editor หรือ `-Package` เพื่อแพ็กเกจเต็ม)*
+3. **คอมไพล์เร็ว + รัน `-NurserySmoke` + จับภาพ GPU ตรวจ EN/TH:**
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File ".agents/skills/fish-build-smoke-qa/scripts/build_and_verify.ps1" -Captures Hub,HudCalm,HudCombat -Languages English,Thai
+   ```
+   *(เพิ่ม `-FullCook` ทุกครั้งที่แก้ Material, Texture หรือ `.uasset`)*
 
-## เกณฑ์เทียบสองเอนจิน
-
-| มุม | สิ่งที่เทียบ |
-| --- | --- |
-| จากน้ำตื้นมองขึ้นผิวน้ำ | รูปคลื่น สีบริเวณผิวน้ำ ระดับแสงจ้า และความนิ่งตอนหมุนกล้อง |
-| ว่ายผ่านหินและปะการัง | ผิวหินในเงา แสงสะท้อน ขอบเงา และความชัดของปลาที่ว่ายตัดผ่าน |
-| มองจากขอบร่องลึก | สีปลาเมื่อไกลออกไปและความชัดของฉากแต่ละระยะ |
-
-วัดที่ 1920×1080 บนเครื่องเดียวกัน ใช้จุดมองและความเร็วกล้องใกล้เคียงกัน เก็บเวลา CPU และ GPU หนึ่งรอบหลัง shader cache อุ่นแล้ว บันทึกเฟรมที่ช้าที่สุดพร้อมสาเหตุจาก Unreal Insights
-
-## ขอบเขตต้นแบบ
-
-- **แมพ** ใช้สมการพื้นทะเลและจุดวางกลุ่มแนวปะการังจาก Unity Nursery ผู้เล่นเกิดเป็นปลากะรังจุดฟ้า (Coral hind) ที่จุด `HuntStart` พร้อมจุดหลบหลังแนวหิน (`hideout`) ภายในแต่ละกลุ่มจัดหิน ปะการัง ฟองน้ำ และหญ้าทะเลใน Unreal ด้วย seed คงที่
-- **กราฟิก** ใช้ DX12/SM6, Lumen, Virtual Shadow Maps, TSR, Single Layer Water และหมอกปริมาตร เพิ่มลอนทรายและลายแสงเคลื่อนบนพื้น สคริปต์ใช้ Nanite กับ mesh สิ่งแวดล้อมที่นำเข้า
-- **วงชีวิตปลากะรังครบช่วง 1→4 และปลา AI** มีโครมิสวัยเล็ก 3 ตัวที่ปากทาง, ฝูงโครมิส 40 ตัวในห้าฝูง (พร้อมเติมฝูงอัตโนมัติเมื่อเหลือน้อย), นักล่าคู่แข่ง 1 ตัวที่เข้ามาชิงซากหลังผู้เล่นฉีกเนื้อชิ้นแรก, และผู้เฝ้าโพรง 1 ตัวที่แนวลึก รองรับระบบกัด (ใช้สแตมิน่า เอฟเฟกต์เลือด และกันกัดทะลุหิน), ซากปลา, ฉีกเนื้อ, กลืน, กระเพาะ, การย่อย, กลืนโครมิสเป็นได้ทั้งตัวตั้งแต่ช่วง 3, ไล่ผู้เฝ้าโพรงและครองโพรงต่อเนื่อง 12 วินาทีเพื่อจบรอบช่วง 4 พร้อม HUD มินิมอล (กลางจอโล่ง + แถบครองโพรงขวาสุด) และชุดตรวจ `-Smoke` อัตโนมัติครบวง
-- **คุณ** ตรวจการว่าย กล้อง การกัด และผลภาพหลังการทดสอบจริง
-- **Kuroko** ใช้ต้นฉบับ Blender ส่ง FBX กับแผนที่ผิวแบบ PBR ส่ง rig และคลิปว่ายแยกเมื่อพร้อม
-- **Dome** ส่ง WAV พร้อมระบุเหตุการณ์ ชื่อไฟล์ และสิทธิใช้งาน งานเสียงใช้ร่วมกันได้ทั้งสองเอนจิน
-
-โค้ดต้นแบบจัดแสงและวางฉากขณะเริ่มเกม โมเดลปลาการ์ตูนใช้เป็น static mesh ในรอบเทียบภาพ การต่อ rig ว่าย ปลา AI นักล่า และระบบ Free Swim ฉบับเต็มเป็นงานพอร์ตถัดไปตามผลทดสอบ
+## ข้อมูลเทคนิคเรนเดอร์ (UE 5.8)
+- **RHI & Features (`Config/DefaultEngine.ini`):** DirectX 12 SM6, **Lumen GI**, **Lumen Reflections**, **Virtual Shadow Maps**, **TSR**, **Mesh Distance Fields**, **Nanite**
+- **แหล่งโมเดลต้นทาง:**
+  - ต้นฉบับ Blender & Skeletal Export: `ArtSource/Creatures/`
+  - ต้นฉบับ FBX/PNG (Clownfish, Coral Hind, ReefKit): `ArtSource/ImportedSources/`
+  - สคริปต์สร้างโมเดล Nanite & PBR อัตโนมัติ: `Tools/generate_reef_kit.py`, `Tools/generate_creatures.py`, `Tools/generate_pbr_textures.py` → นำเข้าผ่าน `Tools/import_nursery.py`
+- **ผลบิลด์แพ็กเกจ (ไม่อยู่ใน Git):** `Build/UnrealNursery/Windows/NurseryPreview/Binaries/Win64/NurseryPreview.exe`

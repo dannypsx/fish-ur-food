@@ -1,38 +1,28 @@
-# แผนพัฒนา FISH UR FOOD สำหรับทีม
+# แผนพัฒนา FISH UR FOOD (`v0.1 → v1.0`)
 
-เป้าหมายคือทำเกมกับเพื่อน ฝึกการส่งงานและรีวิว และออกบิลด์ Windows ให้ทีมลองเล่น ใช้ลำดับ M0–M7 จากแผนเดิม โดยประเมินขอบเขตตามเวลาของทีมและผลทดสอบ ใช้ [สเปกอันดามัน](../ANDAMAN_GAME_DESIGN_TH.md) อ้างอิงภูมิประเทศ สายพันธุ์ และพฤติกรรม ส่วน [README](../README.md) อธิบายวิธีเล่นบิลด์ Nursery ปัจจุบัน
+แผนพัฒนาฉบับนี้เป็นแผนหลักบน **Unreal Engine 5.8 (Pure C++ `NurseryPreview`)** ที่เชื่อมตรงกับ [GitHub Milestones](https://github.com/dannypsx/fish-ur-food/milestones) โดยยึดกติกา **ทำและผ่าน QA Gate ให้จบทีละ Version/Phase 100% ก่อนขยับไป Phase ถัดไป**
 
-## ขอบเขตบิลด์ทดสอบ
+> **วิสัยทัศน์หลักของเกม:** ล่า–กิน–เติบโต–สู้บอสเข้มข้น แต่ลงว่ายน้ำชิลๆ ล่าได้เรื่อยๆ ไม่ตันไม่น่าเบื่อหลังจบ (ทั้ง Dynamic Ocean Events, Apex Rebirth Prestige และโหมดสุดฮา **Leviathan Overgrowth** โตไร้เพดานจนตัวใหญ่คับทะเล!) ห่อหุ้มด้วยภาพ แสง และบรรยากาศระดับ ***Subnautica 2 × ABZÛ*** ทั้งใต้น้ำและเหนือน้ำ
 
-- เดโม Windows เล่นคนเดียวแบบออฟไลน์ ใช้ Free Swim เป็นโหมดแรกสำหรับว่ายสำรวจและโตต่อได้เรื่อย ๆ เมื่อตายเริ่มชีวิตใหม่ที่ช่วง 1 ใช้ผลทดสอบและกำลังทีมประเมินโหมดเอาตัวรอดกับโหมดชีวิตสั้น
-- โหมดเสริม Timed ใช้เวลาสูงสุด 10 นาที โตถึงช่วง 4 ก่อนหมดเวลาถือว่าชนะ ให้ 25 แต้มต่อช่วงและโบนัสชนะ 25 แต้ม สูงสุด 100 แต้มต่อรอบ
-- ขอบเขตเต็มของแผนมีแมพ 2 แห่ง และปลาที่เล่นได้ 3 ชนิด ได้แก่ ปลาการ์ตูน ปลากะรัง และมอเรย์ รองรับภาษาไทยและอังกฤษ คีย์บอร์ด เมาส์ และจอย ฉลามวาฬใช้เป็นเหตุการณ์
-- เมื่อจบ M2 ให้ทบทวนกำลังคนและผลเล่น ขอบเขตขั้นต่ำคือ Free Swim ปลาสองตัวแรก แมพแรก และงานภาพเสียงสำหรับบิลด์ทีม หากเวลาไม่พอ ให้เลื่อนโหมดชีวิตสั้น เอาตัวรอด มอเรย์ และแมพที่สองตามลำดับ
-- วงรังและโพรงที่มีแล้วใช้เป็นฐานของโหมดชีวิตสั้น เป้าของปลาการ์ตูนในโหมดนี้คือไข่ฟักและลูกลอยตามน้ำ เก็บชีวิตครบ 7 ช่วงและออนไลน์ไว้พิจารณาหลังทดสอบวงหลัก
+---
 
-## Milestones และเกณฑ์ผ่าน
+## ตาราง Milestones (`v0.1 → v1.0`)
 
-| ระยะ | เส้นตายเป้าหมาย | เกณฑ์ผ่าน |
-| --- | --- | --- |
-| [M0 · ฐานโปรเจกต์](https://github.com/dannypsx/fish-ur-food/milestone/1) | 20 ธ.ค. 2026 | บันทึก baseline, CI คอมไพล์และรันเทสต์ได้ และตัดสินใจเรื่อง URP |
-| [M1 · แกนเกม Free Swim](https://github.com/dannypsx/fish-ur-food/milestone/2) | 14 ก.พ. 2027 | Free Swim เล่นได้ในฉากทดสอบ ผู้ทดสอบอย่างน้อย 3 ใน 5 คนอยากเล่นอีก |
-| [M2 · เล่นได้จบรอบ](https://github.com/dannypsx/fish-ur-food/milestone/3) | 2 พ.ค. 2027 | ผู้เล่นใหม่ 5 คนเริ่มและจบรอบเองได้ และทีมยืนยันขอบเขตบิลด์ถัดไป |
-| [M3 · งานภาพจริงและคู่มือเดโม](https://github.com/dannypsx/fish-ur-food/milestone/4) | 25 ก.ค. 2027 | แมพแรกและปลาในเดโมใช้งานภาพจริง พร้อมภาพอ้างอิงและคู่มือเล่น |
-| [M4 · ทดสอบเดโม Windows](https://github.com/dannypsx/fish-ur-food/milestone/5) | 5 ก.ย. 2027 | ผู้ทดสอบเปิดบิลด์จากโฟลเดอร์ใหม่และส่งข้อเสนอแนะกลับทีมได้ |
-| [M5 · เนื้อหาครบสำหรับทดสอบ](https://github.com/dannypsx/fish-ur-food/milestone/6) | 14 พ.ย. 2027 | มีเนื้อหาตามขอบเขตที่ทีมเลือกและผลแก้หลังทดสอบเดโม |
-| [M6 · เบต้าและขัดเกลา](https://github.com/dannypsx/fish-ur-food/milestone/7) | 2 ม.ค. 2028 | แก้บั๊กหนักและทำได้ 60 FPS ที่ 1080p บนเครื่องขั้นต่ำ |
-| [M7 · บิลด์ส่งทีมและแพตช์แรก](https://github.com/dannypsx/fish-ur-food/milestone/8) | 6 ก.พ. 2028 | ทีมได้รับบิลด์ Windows ที่ย้อนเวอร์ชันได้ เก็บผลเล่นและแก้ปัญหาหลังทดสอบ |
+| Version / Phase | สถานะ | ขอบเขตงานหลัก | GitHub Milestone & Issues |
+|---|---|---|---|
+| **v0.1 · Phase 0** — Baseline Checkpoint & Title Polish | ✅ เสร็จแล้ว (`2fa23c3`) | ล้างไฟล์/Branch Unity เก่า 100%, ส่งมอบ Organic Contextual Gameplay HUD + Frameless Title Screen (`0.88` contrast), ตรวจ EN/TH GPU + 17/17 Smoke | [Milestone #9](https://github.com/dannypsx/fish-ur-food/milestone/9) (`#153`–`#154`) |
+| **v0.2 · Phase 1** — Core Feel, Biteable MassBoids, Fish Swim & Smart AI | 🔜 ถัดไป | กัด `MassBoids` ได้ทุกตัว + Magnetic Aim-Assist, ยกเครื่องแอนิเมชันว่าย (แก้แกน WPO + Burst-and-Coast + เลิก Hard Cut บน SkeletalFish), AI ปลาตามชีววิทยาจริง (Depth-Stratified + State Machine), AI-vs-AI + Anti-Gank + Stage 1→4 Pacing · **Gate: 18/18 Smoke** | [Milestone #10](https://github.com/dannypsx/fish-ur-food/milestone/10) (`#155`–`#159`) |
+| **v0.3 · Phase 2** — 105m Bay, Pure Momentum Surface Swim & Breach Jump | ⏳ รอ Phase 1 | ขยายอ่าว `105×105 ม.` + กระแสน้ำอุ่นแทนกำแพงล่องหน, `SampleWaterSurfaceZ` 3-Wave Gerstner, `SurfaceSkim` (+25% Stamina), กระโดด **Pure Momentum `2.5–3.8 ม.`** (3 สายพันธุ์ + คาบเหยื่อกระโดด), Spear Re-Entry + Porpoise Chain `x3` (คง Combo Timer), เกราะกันเกยตื้น `FCoastalExclusionZone` 100% · **Gate: 19/19 Smoke** | [Milestone #11](https://github.com/dannypsx/fish-ur-food/milestone/11) (`#160`–`#164`) |
+| **v0.4 · Phase 3** — Dual-Sided Ocean Surface, Camera-Eye & *Subnautica 2* Rendering | ⏳ รอ Phase 2 | `SM_OceanSurfaceGrid` + ผิวน้ำ Gerstner 2 ด้าน (Snell's Window + Fresnel เทอร์ควอยซ์ + Sun Glitter + ฟองริมเกาะ), `CameraEyeZ` สลับ 2 โลก (`±6 cm` Hysteresis), `AVolumetricCloud` 4 บีโอม, Real RGB Caustics Light Function, Adaptive-Clarity Beer-Lambert PP + Wet Lens, เกล็ดเปียกวาว + Fin Subsurface + Lumen Biolum | [Milestone #12](https://github.com/dannypsx/fish-ur-food/milestone/12) (`#165`–`#169`) |
+| **v0.5 · Phase 4** — Above-Water Andaman Archipelago & 3-Layer Title Diorama | ⏳ รอ Phase 3 | สร้าง & Import **9 โมเดล Nanite-grade เหนือน้ำ** (ผาหินปูนพีพี, มะพร้าว, สันทราย, พุ่มผา, เสากระโดงเรือ, เรือนยอดโกงกาง, เสาหินบะซอลต์, นกทะเล), วงแหวนหมู่เกาะ 360° ครบ 4 แผนที่ + ฝูงนก `MassSeabirds` 40+ ตัว + ฉากหลังหน้า Title แบบ 3-Layer Coral Diorama | [Milestone #13](https://github.com/dannypsx/fish-ur-food/milestone/13) (`#170`–`#173`) |
+| **v0.6 · Phase 5** — Niagara GPU Fluid VFX & Dual-Medium Audio | ⏳ รอ Phase 4 | เปิดปลั๊กอิน **Niagara** สร้าง 6 ระบบ GPU VFX (Breach Burst, Droplets, Splash Crown + Bubble Vortex, Tail Bubbles, 2,000+ Plankton, Volumetric Blood/Scales) + ระบบเสียง 2 โลกแบบ Dramatic Relief (คลื่น/ลม/นก + ดนตรีเปิดโล่ง + 5 Surface SFX + Kaiju Bass Scaling + Haptics/Subtitles) | [Milestone #14](https://github.com/dannypsx/fish-ur-food/milestone/14) (`#174`–`#177`) |
+| **v0.7 · Phase 6** — Leviathan Overgrowth, Studio Photo Mode & Unified Fantasy UI | ⏳ รอ Phase 5 | โหมดฮาไร้เพดาน **Leviathan Overgrowth** (โตทะลุ Stage 4 จนตัวใหญ่คับทะเลตาย!) + Apex Rebirth Prestige, **Studio Photo Mode** (กลางอากาศ + สลับ Day/Dusk/Night + FOV), แปลงเมนูย่อยทุกหน้าเป็น Fantasy Soft Ocean 100% + Breach Whisper · **Final Dev Gate: 20/20 Smoke + 60 FPS High 1280×720** | [Milestone #15](https://github.com/dannypsx/fish-ur-food/milestone/15) (`#178`–`#182`) |
+| **v1.0 · Phase 7** — Beta, Legal & Windows Release | ⏳ รอ Phase 6 | ตรวจเครื่องหมายการค้าและทะเบียนสิทธิแอสเซ็ต/AI, Crash log & Bug report, Closed Beta, ปรับบาลานซ์และเฟรมเรตขั้นสุดท้าย, คลิปตัวอย่าง, แพ็กบิลด์ Windows ส่งทีมและแพตช์แรก | [Milestone #16](https://github.com/dannypsx/fish-ur-food/milestone/16) (`#18, #19, #21, #87, #93, #95–#97, #99–#103`) |
 
-วันที่ในตารางเป็นจุดทบทวนภายในที่ปรับได้ตามเวลาของทีม งานบัญชีและหน้าร้าน Steam, Next Fest, ราคา และ Steamworks ถูกพักไว้ในประวัติ Issues ประเมินชั่วโมงของงานส่งบิลด์ที่ปรับขอบเขตใหม่ก่อนใช้วางกำลังคน
+---
 
-## เริ่มงานจาก M0
-
-- [C02 · บิลด์อ้างอิงและผลวัด](https://github.com/dannypsx/fish-ur-food/issues/7) มีบิลด์ Nursery จากซอร์ส `4dcf284` บนเครื่องพัฒนาแล้ว เก็บเช็กลิสต์ ผลวัด และกำหนดเครื่องขั้นต่ำให้ครบก่อนใช้เป็นฐานเทียบ
-- ใช้รหัสเดิมจากแผนใน Issues ได้แก่ **C** ระบบ **G** ภาพ **A** เสียง **L** แมพ/สายพันธุ์ และ **R** ทดสอบ/ส่งบิลด์ ทำตามลิงก์งานที่ต้องเสร็จก่อนและแนบหลักฐานใน PR ของงาน
-- หลัง baseline ให้เพิ่มชุดเทสต์ C03 และ CI C04 แล้วค่อยแยกส่วนของ `Dive.cs` ตาม C10 ก่อนต่อระบบกัด/อาหาร C11 และข้อมูลปลา C12
-- เทสต์สำคัญก่อนแยกระบบคือกัดหนึ่งครั้งให้ผลครั้งเดียว กัดทะลุหินไม่ได้ ฝูงปลาที่อยู่นอกระยะไม่สร้างดาเมจหรือชิ้นเนื้อ และรัง/โพรงใน Nursery เล่นจบได้ทั้งคู่
-- ใช้ภาพเทียบจากฉากเดิมตัดสิน URP ใน G01 แล้วเดินงาน G10 ตามผลที่ได้ องค์ประกอบ HUD ใช้ข้อตกลงปัจจุบัน กลางจอโล่งขณะว่าย ฟันแสดงตอนกัด และตัวเลขขึ้นเมื่อเกิดดาเมจจริง
-
-## เกณฑ์พร้อมส่งบิลด์ให้ทีม
-
-ผู้เล่นใหม่อย่างน้อย 4 ใน 5 คนกินได้ภายในสองนาทีแรกโดยไม่มีคนช่วย Free Swim เริ่มใหม่เมื่อตายและผู้เล่นออกได้เอง ส่วนโหมดที่มีเป้าหมายจบรอบต้องจบและกลับเมนูได้ เก็บผล 60 FPS ที่ 1080p บนเครื่องขั้นต่ำ ตรวจการเล่นสะสมสองชั่วโมงและปิดเกมกลางทางโดยเซฟยังใช้ได้ งานภาพและเสียงมีบันทึกสิทธิ แจกเป็นบิลด์ Windows ที่ระบุเวอร์ชันและคอมมิต พร้อมคู่มือเปิดและวิธีรายงานบั๊ก
+## กติกา QA Gate ประจำทุก Phase (ห้ามข้าม!)
+1. **Clean UE 5.8 Compile:** `BUILD_EXIT=0` ไร้ warning shadowing (`C4458`)
+2. **Automated Smoke Suites:** `SMOKE_EXIT=0` ผ่านครบทุก Suite ของเฟสนั้น (`17/17` → `18/18` → `19/19` → `20/20`)
+3. **Real-GPU Visual Audit (EN + ไทย):** จับภาพจริง `1280×720` ทั้งภาษาอังกฤษและภาษาไทย ตรวจด้วยตาเปล่าว่าไม่มีสระ/วรรณยุกต์ไทยซ้อน ไม่มี artifact แสง/เงา และเฟรมเรตเข้าเป้า
+4. **Git & GitHub Sync:** Commit & Push เฉพาะไฟล์สะอาดขึ้น `main` และปิด Issues + Milestone ของ Phase ปัจจุบันให้ครบก่อนเริ่ม Phase ถัดไป

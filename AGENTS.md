@@ -10,15 +10,17 @@
   - `NurseryPreviewMode.h/.cpp` — GameMode, ecosystem spawner, 4 biomes, Mass Boids, bosses, progression, 17-suite `-NurserySmoke`, and automated GPU capture flags
   - `NurserySwimmer.h/.cpp` — Player 3D swimmer pawn, 3 species, abilities, showcase turntable camera, DOF, and underwater post-process grading
   - `NurseryPredatorAI.cpp` — Predator/boss steering, telegraph windups, ambush & retreat AI
-  - `NurseryHUD.h/.cpp` — Full Canvas + Slate HarfBuzz UI (Title Hub v5, Loadout, Evolution, Codex, Trophies, Settings, Gameplay HUD, Pause, Photo Mode, Dive Report)
+  - `NurseryHUD.h/.cpp` — Full Canvas + Slate HarfBuzz UI (Frameless Title Sanctuary, Organic Contextual Gameplay HUD, Death Modal, Loadout, Evolution, Codex, Trophies, Settings, Pause, Photo Mode, Dive Report)
   - `NurseryAudio.h/.cpp` — Procedural WebAudio/USoundWave synth SFX, ocean ambience & spatial reverb
+- **Raw 3D/Texture Art Sources:** `ArtSource/Creatures/` and `ArtSource/ImportedSources/` (imported via `Unreal/NurseryPreview/Tools/import_nursery.py`)
 - **Packaged output (DO NOT commit):** `Build/UnrealNursery/Windows/NurseryPreview/Binaries/Win64/NurseryPreview.exe`
 - **Design System Authority:** Read `DESIGN.md` before any UI, HUD, lighting, or visual change.
+- **Active Roadmap & Milestones:** `docs/DEVELOPMENT_ROADMAP_TH.md` (`v0.1 · Phase 0` → `v1.0 · Phase 7` on GitHub Milestones).
 - **Engine Context for UE 5.8 Skills:** `.agents/ue-project-context.md`
 
 ## Mandatory Engineering & Quality Laws
 1. **UE 5.8 C++ Clean Compile:** Never shadow `AActor` / `AHUD` members (e.g., `Layers`, `Canvas`, `PlayerOwner`) — MSVC treats `C4458` as an error. Keep `#include "*.generated.h"` last in every UObject header.
-2. **HarfBuzz Thai Typography (NEVER Regress):** Always draw Canvas text via `ANurseryHUD::DrawVecText`, `DrawFlatVecText`, or `DrawSoftVecText`, which shape text through `FSlateFontCache::ShapeUnidirectionalText(..., ETextShapingMethod::FullShaping)` + `FCanvasShapedTextItem`. Never bypass with raw `FCanvasTextItem` for Thai strings (raw `FCanvasTextItem` collapses 3-tier Thai vowels + tone marks such as `เริ่ม`, `แผนที่`, `ตั้งค่า`).
+2. **HarfBuzz Thai Typography (NEVER Regress):** Always draw Canvas text via `ANurseryHUD::DrawAiryText`, `DrawSoftVecText`, `DrawFlatVecText`, or `DrawVecText`, which shape text through `FSlateFontCache::ShapeUnidirectionalText(..., ETextShapingMethod::FullShaping)` + `FCanvasShapedTextItem`. Never apply non-zero `LetterSpacing` to Thai codepoints (`0x0E00–0x0E7F`) and never bypass with raw `FCanvasTextItem` for Thai strings.
 3. **Art Direction Lock (`DESIGN.md`):** Follow the **Fantasy Soft Ocean Sanctuary (*ABZÛ × Ori × Endless Ocean*)** language. Never reintroduce harsh sci-fi 45° chamfer boxes, neon cyan grids, thick black text outlines, or 4-corner spreadsheet clutter on frontend/sanctuary surfaces.
 4. **Mandatory Real-GPU Verification:** After any C++ change, compile via UE 5.8 `RunUAT.bat BuildCookRun` and run `-NurserySmoke` until `SMOKE_EXIT=0` with all **17/17** smoke suites passing. After any UI/HUD/lighting change, capture real-GPU PNGs (`-NurseryCaptureHub` / `-NurseryCaptureHUD` / etc., both `-NurseryEnglish` and `-NurseryThai`) and visually inspect them with `read_file` before committing.
 5. **Honest Reporting Only:** Never claim a build, smoke test, or visual fix passed unless directly observed in command output and inspected screenshots.

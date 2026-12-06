@@ -1,49 +1,89 @@
 # FISH UR FOOD
-โปรเจกต์ Unity สำหรับ Windows PC · ผู้เล่นคนเดียว · Built-in Render Pipeline
 
-อ่าน [ข้อตกลงการทำงานของทีม](CONTRIBUTING.md) ก่อนเริ่มแก้โปรเจกต์ ใช้ [แผนพัฒนาสำหรับทีมและ Milestones](docs/DEVELOPMENT_ROADMAP_TH.md) เพื่อจัดลำดับงาน และใช้ [สเปกอันดามัน](ANDAMAN_GAME_DESIGN_TH.md) เป็นข้อมูลฉาก สายพันธุ์ และโหมดชีวิต
+เกมแอ็กชันเอาตัวรอดและระบบนิเวศใต้น้ำ 3 มิติแบบผู้เล่นคนเดียวบน Windows PC สร้างด้วย **Unreal Engine 5.8 (Pure C++ Runtime module `NurseryPreview` · DX12 SM6 · Lumen · Virtual Shadow Maps · Nanite · HarfBuzz EN/TH)**
 
-## เปิดเล่นครั้งแรก
-1. ตั้งค่า Git LFS ด้วย `git lfs install` ก่อนโคลนรีโป ใช้ `git lfs pull` หลังสลับ branch หรือถ้าไฟล์โมเดลยังเป็น pointer แล้วเลือกโฟลเดอร์ที่มี Assets, Packages และ ProjectSettings
-2. เปิด Unity Hub เลือก Installs และติดตั้ง Unity 6.3 LTS รุ่น 6000.3.x หาก Hub ถามให้อัปเกรดจาก 6000.3.0f1 ไปแพตช์ใหม่ในสายเดียวกันให้เลือกเปิดด้วยรุ่นที่ติดตั้ง
-3. ใน Projects เลือก Add project from disk แล้วเลือกโฟลเดอร์โปรเจกต์ รอให้ Editor นำเข้าไฟล์เสร็จ
-4. ดับเบิลคลิก Assets/Scenes/Nursery.unity แล้วกด Play เลือกโหมด Free Swim, Timed หรือ Nursery และเลือก Ocellaris clownfish หรือ Coral hind ในหน้าต่าง Game แล้วกด Dive ฉากแนวปะการังและโมเดลสร้างตอนเริ่มเล่น
-5. สร้างไฟล์สำหรับเปิดเล่นนอก Editor ที่เมนู FISH UR FOOD → Build Windows Demo ผลอยู่ใน Build/FishUrFood.exe เวลาแจกให้นำโฟลเดอร์ Build ทั้งหมดไปด้วยกัน
+> **สถานะปัจจุบัน:** จบ **`v0.1 · Phase 0`** (Organic Contextual HUD + Frameless *Subnautica 2 × ABZÛ* Title Sanctuary + ล้างโค้ด Unity เดิมครบ 100%) — กำลังเดินหน้าตาม [แผนพัฒนาเวอร์ชัน `v0.1 → v1.0`](docs/DEVELOPMENT_ROADMAP_TH.md) และ [GitHub Milestones](https://github.com/dannypsx/fish-ur-food/milestones)
 
-## วิธีเล่น
-เมาส์หันขึ้นลงและเลี้ยว W/S ว่ายหน้าหรือถอย Shift เร่ง คลิกซ้ายหนึ่งครั้งเพื่อกัดหรือฉีกซาก คลิกขวากลืน Esc พักและดูปุ่มควบคุม ระหว่างว่ายไม่มีเป้าค้างจอ ฟันจะปรากฏตอนกัด และตัวเลขความเสียหายจะแสดงเมื่อปากกัดโดนปลาที่ยังมีชีวิต การกัดใช้สแตมิน่าและมีช่วงพักก่อนกัดซ้ำ
-ทั้งสองสายพันธุ์เล่นใน Nursery Reef เดียวกัน นักล่าล่าปลาเล็กและกัดกันเองเมื่อพบคู่แข่ง ว่ายอ้อมแนวหินเพื่อหลบสายตาหรือหนีผู้ล่า การเลือกสายพันธุ์เริ่มชีวิตใหม่และล้างความก้าวหน้าของรอบเดิม
+## เอกสารหลักของโปรเจกต์
+- [แผนพัฒนาเวอร์ชันและ Milestones (`v0.1 → v1.0`)](docs/DEVELOPMENT_ROADMAP_TH.md) — ลำดับ Phase, เลข Issue และ QA Gate ของทุกเวอร์ชัน
+- [คู่มือการเล่นและฟีเจอร์ UE 5.8](docs/UE5_PLAYTEST_GUIDE_TH.md) — ระบบทั้งหมด โหมด แมพ บอส และปุ่มควบคุม
+- [Design System (`DESIGN.md`)](DESIGN.md) — มาตรฐานศิลป์ *Fantasy Soft Ocean Sanctuary (ABZÛ × Ori × Endless Ocean)* และ Typography ไทย/อังกฤษ
+- [ข้อตกลงการทำงานของทีม (`CONTRIBUTING.md`)](CONTRIBUTING.md) — กติกา Branch, PR, UE 5.8 Build & Real-GPU QA
+- [คู่มือโปรเจกต์ Unreal (`Unreal/NurseryPreview/README_TH.md`)](Unreal/NurseryPreview/README_TH.md) — โครงสร้าง C++, Python Import Pipeline และ Smoke Tests
+- [สเปกโลกอันดามัน (`ANDAMAN_GAME_DESIGN_TH.md`)](ANDAMAN_GAME_DESIGN_TH.md) — ข้อมูลอ้างอิงภูมิประเทศและชีววิทยาสายพันธุ์ทะเลอันดามัน
 
-### Free Swim และ Timed
+---
 
-Free Swim เป็นโหมดเริ่มต้น ว่ายสำรวจและโตต่อได้เรื่อย ๆ ตายแล้วเริ่มใหม่ที่ช่วง 1 ส่วน Timed เป็นความท้าทายให้โตถึงช่วง 4 ภายใน 10 นาที ดูกติกาและวิธีให้ทีมลองเล่นใน [คู่มือ Free Swim](docs/RAMPAGE_PLAYTEST_TH.md)
+## ฟีเจอร์ปัจจุบันในบิลด์ (`v0.1`)
+- **3 สายพันธุ์ที่เล่นได้พร้อมท่าเฉพาะตัว:**
+  - **Coral Hind Grouper (ปลากะรังจุดฟ้า)** — *Ambush Lunge* (Skeletal Rig + 6 Clips)
+  - **Ocellaris Clownfish (ปลาการ์ตูนส้มขาว)** — *Reef Dart* + มุดช่องแคบดอกไม้ทะเล
+  - **Giant Moray Eel (ปลาไหลมอเรย์ยักษ์)** — *Coil Strike* + โบนัสซุ่มซอกหิน
+- **4 แผนที่ทะเลอันดามัน + บอสค่าหัวประจำโซน (Named Apex Bounties):**
+  - **Andaman Lagoon** (*Old Scar*), **Abyssal Drop-Off** (*Phantom*), **Sunken Shipwreck** (*Ironjaw*), **Mangrove Nursery** (*Mangrove King*)
+- **4 โหมดการเล่น & 3 ระดับความยาก:** `Free Swim`, `Nursery Campaign`, `Timed 10:00`, `Survival` · ความยาก `Chill / Normal / Apex` · ช่วงเวลา `Dynamic Cycle / Sunlit Day / Golden Dusk / Biolum Night`
+- **UI & Typography ระดับ AAA (EN / ไทย 100%):**
+  - **Frameless *Subnautica 2 × ABZÛ* Title Sanctuary** พร้อมหมุนชมปลา 360° และ Bokeh DOF
+  - **Bioluminescent Organic Contextual Gameplay HUD** (เปิดพื้นที่มหาสมุทร 80%+, จางอัตโนมัติตอนว่ายสงบ, แสดงคมชัดทันทีเมื่อต่อสู้/อันตราย, Zero-Crosshair + Diegetic Bite Teeth)
+  - **Fantasy Ocean Death Screen**, **Evolution Lab & 3 Mutation Sets**, **Reef Codex**, **30 Achievements + Trophy Room**, **Photo Mode (`P`)**, **Accessibility** (Colorblind 3 โหมด, UI Text Scale, Reduced Motion, Audio Subtitles, Gamepad Haptics)
+  - แสดงผลภาษาไทยผ่าน **Slate HarfBuzz `FullShaping`** ไม่มีสระหรือวรรณยุกต์ซ้อน
+- **ระบบเสียง Procedural Spatial Audio:** ดนตรี Adaptive 4 เลเยอร์, เสียงนักล่าแยกทิศซ้าย-ขวา และ Reverb เฉพาะ 4 ไบโอม
 
-### Nursery
+---
 
-- **ปลาการ์ตูนส้มขาว** หาแพลงก์ตอนใกล้อ่าวแล้วกลับที่หลบ ฝูงปลาที่แตกออกจากกันและเสียงเตือนเป็นสัญญาณว่ามีผู้ล่า เมื่อโตแล้วเลือกจุดทำรังได้สองแห่ง กด F ที่จุดปลอดภัยเพื่อวางไข่ คอยกลับมาคุ้มรังเมื่อผู้ล่าอยู่ใกล้ หากเสียรังสามารถเริ่มวางไข่ใหม่ที่จุดสำรองได้ เมื่อไข่ฟักให้หาแพลงก์ตอนและกลับมากด F ป้อนลูกปลาทีละตัว เลี้ยงครบสามตัวเพื่อจบรอบ
-- **ปลากะรังจุดฟ้า** เริ่มใกล้โครมิสวัยเล็ก กัดแล้วคลิกขวากลืนได้ทั้งตัวตั้งแต่เริ่ม ส่วนเหยื่อตัวใหญ่ต้องกัดซากแยกเป็นชิ้น มื้อจากโครมิสวัยเล็กหนึ่งตัวกับเนื้อสองชิ้นเพียงพอให้โตครั้งแรก คู่แข่งส่งเสียงเตือนเมื่อเข้ามาชิงซาก ผู้เล่นจะกินต่อหรือถอยตามจุดสีเขียวไปหลังแนวหินก็ได้
-- **ช่วงถัดไปของปลากะรัง** ย่อยอาหารจนถึงช่วง 2 แล้วหาอาหารเพิ่มแถวฝูงด้านนอก เมื่อถึงช่วง 3 จะกลืนโครมิสขนาดปกติได้ในระยะปากและเห็นสัญลักษณ์โพรง สู้จนผู้เฝ้าถอยหรือแพ้ แล้วอยู่ในเขตโพรงที่ปลอดคู่แข่งต่อเนื่อง 12 วินาที แถบขวาสุดจะแสดงเวลาครองโพรงก่อนจบรอบที่ช่วง 4
-เดโมใช้ UI ภาษาอังกฤษ คู่มือนี้เป็นภาษาไทย
+## เริ่มต้นบิลด์และเล่น (Unreal Engine 5.8 · Windows)
 
-## กราฟิกและการทำงานต่อ
+### สิ่งที่ต้องติดตั้ง
+1. **Unreal Engine 5.8** (Epic Games Launcher · ตำแหน่งเริ่มต้น `C:\Program Files\Epic Games\UE_5.8`)
+2. **Visual Studio / MSVC x64 + Windows SDK** ที่รองรับ UE 5.8
+3. **Git LFS** (`git lfs install` แล้วรัน `git lfs pull` เพื่อให้ไฟล์โมเดล/เท็กซ์เจอร์โหลดครบ)
 
-ใช้ [คู่มือโมเดลสัตว์ทะเลและพรอมป์](docs/MODEL_PROMPTS_TH.md) สำหรับทำโมเดลปลากับสัตว์ทะเลในแมพอันดามัน
+### คำสั่งบิลด์ ทดสอบ และเปิดเล่น
+- **เปิดเล่นเร็ว (Compile + Import Assets + Launch):**
+  ```powershell
+  powershell -NoProfile -File Unreal/NurseryPreview/Tools/Build-Preview.ps1 -Play
+  ```
+- **คอมไพล์ C++ + แพ็กเกจ + รัน 17-Suite GPU Smoke Test + จับภาพตรวจ EN/TH (แนะนำสำหรับงาน Dev/QA):**
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File ".agents/skills/fish-build-smoke-qa/scripts/build_and_verify.ps1" -Captures Hub -Languages English,Thai
+  ```
+- **แพ็กเกจเต็มรูปแบบรวม Cook (ใช้เมื่อแก้ Material / Texture / `.uasset`):**
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File ".agents/skills/fish-build-smoke-qa/scripts/build_and_verify.ps1" -FullCook
+  ```
+- **ไฟล์เกมที่แพ็กเกจแล้ว:** `Build/UnrealNursery/Windows/NurseryPreview/Binaries/Win64/NurseryPreview.exe` *(ไม่ commit ลง Git)*
 
-เปิด `ArtSource/NurseryReef.blend` ใน Blender เพื่อแก้หินปูน ปะการัง ฟองน้ำ หญ้าทะเล และเคลป์ ชุดที่ Unity ใช้อยู่ใน `Assets/Resources/ReefKit` เมื่อต้องการแทนโมเดล ให้ส่งออกเฉพาะวัตถุที่เลือกเป็น FBX ด้วยชื่อไฟล์เดิม ตั้งแกนขึ้นเป็น Y และเก็บ vertex colors ไว้ วางวัตถุที่จุดกำเนิดก่อนส่งออก เพราะไฟล์ Blender จัดวางโมเดลแยกกันเพื่อให้เลือกแก้ได้ง่าย
+---
 
-`LagoonWorld.cs` จัดตำแหน่งแนวหินและสร้างพื้นทะเล `ReefEnvironment.shader` สร้างลายทรายและแสงหักเหที่ตกบนพื้น `WaterSurface.shader` ควบคุมผิวน้ำเมื่อมองจากด้านล่าง `ReefOptics.cginc` ควบคุมการลดทอนสีและความคมชัดตามระยะใต้น้ำ `ReefMesh.cs` ยังสร้างโมเดลปลาที่ใช้ในเดโมและ `Dive.cs` ควบคุมเกมกับ HUD
-สเปกต้นแบบเดิมอยู่ใน [Design_TH.md](Design_TH.md) ส่วนขั้นตอนใน README นี้อ้างอิงเดโม Nursery ปัจจุบัน
+## ปุ่มควบคุมเริ่มต้น (ปรับแต่งได้ทั้ง 15 ปุ่มใน Settings · รองรับจอยเกมเต็มรูปแบบ)
 
-## เช็กรอบแรกใน Editor
+| ปุ่ม | คำสั่ง |
+|---|---|
+| `W` / `S` | ว่ายไปข้างหน้า / ถอยหลัง |
+| `A` / `D` + เมาส์ | เลี้ยวซ้าย-ขวา และหันทิศทางว่าย 3 มิติ |
+| `Space` / `C` | ว่ายขึ้น / ดำลง |
+| `Left Shift` | พุ่งเร่งความเร็ว (Sprint) |
+| `คลิกซ้าย` | กัด / ฉีกซาก (กดค้างเพื่อคาบเหยื่อ) |
+| `คลิกขวา` | กลืนอาหาร / กินแพลงก์ตอน |
+| `E` | ใช้สกิลประจำสายพันธุ์ |
+| `F` | โต้ตอบรัง / โพรง |
+| `P` | โหมดถ่ายภาพ (Photo Mode) |
+| `H` / `F3` / `Esc` | คู่มือปุ่ม / แสดง FPS / เมนูพักเกม |
 
-ดู [ผลวัด Nursery และวิธีรันชุดทดสอบ](docs/NURSERY_BASELINE_TH.md) ก่อนเทียบกับบิลด์หลังแก้ระบบ
+---
 
-- เลือกแต่ละสายพันธุ์ แล้วเช็กว่ากินอาหารตามสายพันธุ์ได้ กระเพาะเพิ่ม และย่อยเป็นความก้าวหน้า
-- เริ่มเป็นปลากะรัง ล่าโครมิสวัยเล็กที่ปากทางแล้วกลืนทั้งตัว จากนั้นลองกัดโครมิสขนาดปกติจนตาย กัดซากซ้ำเพื่อแยกเนื้อ กินสองชิ้นและรอให้ตัวโต ลองกัดในน้ำโล่งขณะที่ยังมีฝูงอยู่นอกระยะและตรวจว่าดาเมจหรือชิ้นเนื้อไม่โผล่ไกลจากปาก
-- ลองอยู่แย่งซากจนหมด แล้วเริ่มใหม่เพื่อทดลองถอยอ้อมหินให้คู่แข่งหลุดสายตา ตรวจ HP สแตมิน่า การตาย และการรีเซ็ต
-- ว่ายชนและเฉียดปะการัง ตรวจว่าตัวปลาไถลไปตามขอบและกล้องถูกดันเข้ามาเมื่อมีหินบัง
-- เล่นปลาการ์ตูนให้ครบตั้งแต่หาอาหารและหลบผู้ล่า ลองเฝ้าไข่เมื่อถูกคุกคาม แล้วลองปล่อยให้รังเสียเพื่อทดสอบการตั้งรังที่สอง ป้อนลูกปลาที่รังใหม่จนครบสามตัว สำหรับปลากะรังให้ลองขับผู้เฝ้าจากโพรง ค้างในเขตให้เกือบครบเวลาแล้วว่ายออก ตรวจว่าเวลาเริ่มใหม่ก่อนจบรอบ
-- ตรวจภาพน้ำและปลาบน GPU เป้าหมาย เทียบ FPS ขณะเข้าใกล้กลุ่มปะการัง
+## โครงสร้างโฟลเดอร์หลัก
 
-## Codex
-เปิดโฟลเดอร์โปรเจกต์ เป็น local project เพื่อแก้สคริปต์และติดตามเวอร์ชันร่วมกัน
+```text
+Abyssborne/
+├─ Unreal/NurseryPreview/           # โปรเจกต์หลัก Unreal Engine 5.8 (.uproject)
+│  ├─ Source/NurseryPreview/        # ซอร์สโค้ด C++ ทั้งหมด (GameMode, Swimmer, AI, HUD, Audio, Save)
+│  ├─ Tools/                        # สคริปต์ Python สร้างโมเดล Nanite, PBR Textures และนำเข้า UE 5.8
+│  └─ Content/                      # แอสเซ็ตที่นำเข้าแล้วใน Unreal
+├─ ArtSource/                       # ต้นฉบับ Blender (.blend), Skeletal Export และไฟล์ FBX/PNG ต้นทาง (ImportedSources/)
+├─ docs/                            # แผนพัฒนา คู่มือเล่น สเปกสายพันธุ์ และพรอมป์ปั้นโมเดล
+├─ tools/blender/                   # สคริปต์ช่วย Export โมเดลจาก Blender
+├─ .agents/                         # สกิลและสคริปต์อัตโนมัติสำหรับ Build / Smoke / GPU QA
+├─ DESIGN.md                        # มาตรฐาน UI/UX และ Art Direction
+└─ AGENTS.md                        # กฎวิศวกรรมและคุณภาพสำหรับผู้พัฒนาและ AI Agent
+```

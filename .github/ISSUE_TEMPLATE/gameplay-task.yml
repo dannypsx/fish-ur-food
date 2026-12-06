@@ -1,23 +1,23 @@
 name: งานพัฒนาเกม
-description: เสนอระบบ เกมเพลย์ งานภาพ งานเสียง หรือเอกสาร
-title: "[งาน] "
+description: เสนอระบบ เกมเพลย์ งานภาพ งานเสียง หรือเอกสาร (Unreal Engine 5.8)
+title: "[v0.x · Px-y] "
 body:
   - type: textarea
     id: outcome
     attributes:
-      label: ผลที่ต้องการ
-      description: ผู้เล่นหรือทีมจะทำอะไรได้หลังงานนี้เสร็จ
+      label: เป้าหมายและผลที่ผู้เล่นจะได้รับ
+      description: ระบุ Milestone / Phase ที่เกี่ยวข้องและผลลัพธ์ที่ชัดเจน
     validations:
       required: true
   - type: textarea
     id: acceptance
     attributes:
-      label: เกณฑ์ผ่านและวิธีทดสอบ
-      description: ระบุสิ่งที่ต้องลองและผลที่ต้องเห็น
+      label: เกณฑ์ผ่านและวิธีทดสอบ (Definition of Done)
+      description: ระบุ Smoke Suite / ภาพ GPU Capture (EN+TH) และเงื่อนไขที่ต้องผ่าน
     validations:
       required: true
   - type: textarea
     id: dependencies
     attributes:
-      label: งานที่ต้องรอหรือไฟล์ที่ใช้ร่วมกัน
-      description: ใส่เลข Issue ชื่อฉาก Prefab หรือไฟล์ Blender ถ้าเกี่ยวข้อง
+      label: งานที่ต้องรอหรือไฟล์เป้าหมาย
+      description: ใส่เลข Issue ที่ต้องเสร็จก่อน และไฟล์ C++ / Python / ArtSource ที่เกี่ยวข้อง
