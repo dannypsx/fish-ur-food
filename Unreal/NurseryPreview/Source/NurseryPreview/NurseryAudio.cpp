@@ -822,28 +822,37 @@ namespace NurseryAudio
         if (Now - LastHoverSfxTime < 0.045)
             return;
         LastHoverSfxTime = Now;
-        PlayPCM(World, MakeUiHoverSound(), 0.36f);
+        static const TArray<int16> Pcm = MakeUiHoverSound();
+        PlayPCM(World, Pcm, 0.36f);
     }
 
-    void PlayUiClick(UWorld* World)       { PlayPCM(World, MakeUiClickSound(), 0.56f); }
-    void PlayUiSpeciesSwap(UWorld* World) { PlayPCM(World, MakeSpeciesSwapSound(), 0.58f); }
-    void PlayDivePlunge(UWorld* World)    { PlayPCM(World, MakeDivePlungeSound(), 0.72f); }
+    void PlayUiClick(UWorld* World)       { static const TArray<int16> P = MakeUiClickSound(); PlayPCM(World, P, 0.56f); }
+    void PlayUiSpeciesSwap(UWorld* World) { static const TArray<int16> P = MakeSpeciesSwapSound(); PlayPCM(World, P, 0.58f); }
+    void PlayDivePlunge(UWorld* World)    { static const TArray<int16> P = MakeDivePlungeSound(); PlayPCM(World, P, 0.72f); }
 
-    void PlayBiteHit(UWorld* World)  { PlayPCM(World, MakeBiteSound(true), 0.78f); }
-    void PlayBiteMiss(UWorld* World) { PlayPCM(World, MakeBiteSound(false), 0.46f); }
-    void PlaySwallow(UWorld* World)  { PlayPCM(World, MakeSwallowSound(), 0.68f); }
-    void PlayGrowth(UWorld* World)   { PlayPCM(World, MakeGrowthArpeggio(), 0.72f); }
-    void PlayRivalCue(UWorld* World) { PlayPCM(World, MakeTone(145.f, 88.f, 0.34f, 0.44f), 0.72f); }
-    void PlayNestCue(UWorld* World)  { PlayPCM(World, MakeChord(523.2f, 659.2f, 0.28f, 0.26f), 0.58f); }
-    void PlayAbilityCue(UWorld* World, bool bPredatorLunge) { PlayPCM(World, MakeAbilitySound(bPredatorLunge), 0.70f); }
+    void PlayBiteHit(UWorld* World)  { static const TArray<int16> P = MakeBiteSound(true); PlayPCM(World, P, 0.78f); }
+    void PlayBiteMiss(UWorld* World) { static const TArray<int16> P = MakeBiteSound(false); PlayPCM(World, P, 0.46f); }
+    void PlaySwallow(UWorld* World)  { static const TArray<int16> P = MakeSwallowSound(); PlayPCM(World, P, 0.68f); }
+    void PlayGrowth(UWorld* World)   { static const TArray<int16> P = MakeGrowthArpeggio(); PlayPCM(World, P, 0.72f); }
+    void PlayRivalCue(UWorld* World) { static const TArray<int16> P = MakeTone(145.f, 88.f, 0.34f, 0.44f); PlayPCM(World, P, 0.72f); }
+    void PlayNestCue(UWorld* World)  { static const TArray<int16> P = MakeChord(523.2f, 659.2f, 0.28f, 0.26f); PlayPCM(World, P, 0.58f); }
+    void PlayAbilityCue(UWorld* World, bool bPredatorLunge)
+    {
+        static const TArray<int16> PLunge = MakeAbilitySound(true);
+        static const TArray<int16> PDart  = MakeAbilitySound(false);
+        PlayPCM(World, bPredatorLunge ? PLunge : PDart, 0.70f);
+    }
     void PlayCoilStrike(UWorld* World)
     {
-        PlayPCM(World, MakeAbilitySound(true), 0.78f);
-        PlayPCM(World, MakeTone(165.f, 54.f, 0.30f, 0.48f), 0.72f);
+        static const TArray<int16> PLunge = MakeAbilitySound(true);
+        static const TArray<int16> PSub   = MakeTone(165.f, 54.f, 0.30f, 0.48f);
+        PlayPCM(World, PLunge, 0.78f);
+        PlayPCM(World, PSub, 0.72f);
     }
     void PlayKillChime(UWorld* World)
     {
-        PlayPCM(World, MakeChord(440.f, 659.25f, 0.22f, 0.26f), 0.56f);
+        static const TArray<int16> P = MakeChord(440.f, 659.25f, 0.22f, 0.26f);
+        PlayPCM(World, P, 0.56f);
     }
 
     void PlayDangerPulse(UWorld* World)
@@ -854,15 +863,16 @@ namespace NurseryAudio
         if (Now - LastDangerPulseTime < 1.35)
             return;
         LastDangerPulseTime = Now;
-        PlayPCM(World, MakeTone(82.f, 48.f, 0.24f, 0.46f), 0.62f);
+        static const TArray<int16> P = MakeTone(82.f, 48.f, 0.24f, 0.46f);
+        PlayPCM(World, P, 0.62f);
     }
 
-    void PlayFrenzyStart(UWorld* World)      { PlayPCM(World, MakeFrenzyStartSound(), 0.78f); }
-    void PlayContractComplete(UWorld* World) { PlayPCM(World, MakeContractFanfareSound(), 0.70f); }
-    void PlayDiscoveryChime(UWorld* World)   { PlayPCM(World, MakeDiscoveryChimeSound(), 0.72f); }
-    void PlayUpgradeEvolve(UWorld* World)    { PlayPCM(World, MakeUpgradeEvolveSound(), 0.72f); }
-    void PlayPhotoShutter(UWorld* World)     { PlayPCM(World, MakePhotoShutterSound(), 0.65f); }
-    void PlayAchievementChime(UWorld* World) { PlayPCM(World, MakeAchievementChimeSound(), 0.78f); }
+    void PlayFrenzyStart(UWorld* World)      { static const TArray<int16> P = MakeFrenzyStartSound(); PlayPCM(World, P, 0.78f); }
+    void PlayContractComplete(UWorld* World) { static const TArray<int16> P = MakeContractFanfareSound(); PlayPCM(World, P, 0.70f); }
+    void PlayDiscoveryChime(UWorld* World)   { static const TArray<int16> P = MakeDiscoveryChimeSound(); PlayPCM(World, P, 0.72f); }
+    void PlayUpgradeEvolve(UWorld* World)    { static const TArray<int16> P = MakeUpgradeEvolveSound(); PlayPCM(World, P, 0.72f); }
+    void PlayPhotoShutter(UWorld* World)     { static const TArray<int16> P = MakePhotoShutterSound(); PlayPCM(World, P, 0.65f); }
+    void PlayAchievementChime(UWorld* World) { static const TArray<int16> P = MakeAchievementChimeSound(); PlayPCM(World, P, 0.78f); }
 
     void SetBiomeReverb(uint8 ReverbKind)
     {
@@ -876,17 +886,21 @@ namespace NurseryAudio
 
     void PlaySpatialRivalCue(UWorld* World, const FVector& SourceLoc, const FVector& ListenerLoc, const FVector& ListenerRight)
     {
-        PlaySpatialPCM(World, MakeTone(145.f, 88.f, 0.34f, 0.44f), SourceLoc, ListenerLoc, ListenerRight, 1800.f, 0.80f);
+        static const TArray<int16> P = MakeTone(145.f, 88.f, 0.34f, 0.44f);
+        PlaySpatialPCM(World, P, SourceLoc, ListenerLoc, ListenerRight, 1800.f, 0.80f);
     }
 
     void PlaySpatialBossRoar(UWorld* World, const FVector& SourceLoc, const FVector& ListenerLoc, const FVector& ListenerRight, bool bEnraged)
     {
-        PlaySpatialPCM(World, MakeBossRoarSound(bEnraged), SourceLoc, ListenerLoc, ListenerRight, 2600.f, bEnraged ? 0.92f : 0.82f);
+        static const TArray<int16> PNorm = MakeBossRoarSound(false);
+        static const TArray<int16> PRage = MakeBossRoarSound(true);
+        PlaySpatialPCM(World, bEnraged ? PRage : PNorm, SourceLoc, ListenerLoc, ListenerRight, 2600.f, bEnraged ? 0.92f : 0.82f);
     }
 
     void PlaySpatialBiteHit(UWorld* World, const FVector& SourceLoc, const FVector& ListenerLoc, const FVector& ListenerRight)
     {
-        PlaySpatialPCM(World, MakeBiteSound(true), SourceLoc, ListenerLoc, ListenerRight, 1200.f, 0.80f);
+        static const TArray<int16> P = MakeBiteSound(true);
+        PlaySpatialPCM(World, P, SourceLoc, ListenerLoc, ListenerRight, 1200.f, 0.80f);
     }
 
     void UpdateUnderwaterAmbience(UWorld* World, float DepthMeters, bool bPaused, bool bInHub, bool bThreatened, bool bFrenzy)
@@ -917,6 +931,21 @@ namespace NurseryAudio
 
         if (AmbienceWorld.Get() != World || !AmbienceComponent.IsValid() || !AmbienceWave.IsValid())
         {
+            auto StopOld = [](TWeakObjectPtr<UAudioComponent>& CompPtr)
+            {
+                if (UAudioComponent* Old = CompPtr.Get())
+                {
+                    Old->Stop();
+                    Old->DestroyComponent();
+                }
+                CompPtr.Reset();
+            };
+            StopOld(AmbienceComponent);
+            StopOld(HubMusicComponent);
+            StopOld(ExploreMusicComponent);
+            StopOld(DangerMusicComponent);
+            StopOld(FrenzyMusicComponent);
+
             AmbienceWorld = World;
             CurrentHubGain = 0.f;
             CurrentExploreGain = 0.f;
@@ -965,10 +994,11 @@ namespace NurseryAudio
         const float TargetDanger  = (bActivePlay && bThreatened && !bFrenzy) ? 0.27f : 0.0f;
         const float TargetFrenzy  = (bActivePlay && bFrenzy) ? 0.29f : 0.0f;
 
-        CurrentHubGain     = FMath::Lerp(CurrentHubGain,     TargetHub,     0.055f);
-        CurrentExploreGain = FMath::Lerp(CurrentExploreGain, TargetExplore, 0.055f);
-        CurrentDangerGain  = FMath::Lerp(CurrentDangerGain,  TargetDanger,  0.085f);
-        CurrentFrenzyGain  = FMath::Lerp(CurrentFrenzyGain,  TargetFrenzy,  0.095f);
+        const float AudioDt = FMath::Clamp(World->GetDeltaSeconds(), 0.001f, 0.05f);
+        CurrentHubGain     = FMath::FInterpTo(CurrentHubGain,     TargetHub,     AudioDt, 3.4f);
+        CurrentExploreGain = FMath::FInterpTo(CurrentExploreGain, TargetExplore, AudioDt, 3.4f);
+        CurrentDangerGain  = FMath::FInterpTo(CurrentDangerGain,  TargetDanger,  AudioDt, 5.2f);
+        CurrentFrenzyGain  = FMath::FInterpTo(CurrentFrenzyGain,  TargetFrenzy,  AudioDt, 5.8f);
 
         if (UAudioComponent* C = HubMusicComponent.Get())
         {

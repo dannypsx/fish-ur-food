@@ -116,7 +116,7 @@ void ANurserySwimmer::HealPercent(float Frac)
 void ANurserySwimmer::ApplyMutationVisuals()
 {
     const EEvolutionMutation Mut = GetActiveMutation();
-    const float BioVal = Mut == EEvolutionMutation::BioLuminous ? 1.f : 0.f;
+    const float BioVal = Mut == EEvolutionMutation::BioLuminous ? 0.14f : 0.f;
     const float BoneVal = Mut == EEvolutionMutation::ArmoredBone ? 1.f : 0.f;
     const float ShadowVal = Mut == EEvolutionMutation::AbyssShadow ? 1.f : 0.f;
 
@@ -272,11 +272,21 @@ void ANurserySwimmer::UpdateShowcase(float DeltaSeconds, bool bShowcase)
         {
             const bool bWreck = ModeForDof && ModeForDof->GetActiveMap() == ENurseryMap::SunkenShipwreck;
             const FLinearColor DiveCol = bBioMut
-                ? FLinearColor(0.18f, 0.96f, 1.00f)
-                : (bWreck ? FLinearColor(0.55f, 0.95f, 0.86f) : FLinearColor(0.32f, 0.82f, 1.00f));
+                ? FLinearColor(0.24f, 0.94f, 1.00f)
+                : (bWreck ? FLinearColor(0.55f, 0.95f, 0.86f) : FLinearColor(0.36f, 0.84f, 1.00f));
+            // Offset forward of snout with balanced Lumens so dark caves glow without bleaching the player fish or sunlit coral!
+            BioDiveLight->SetRelativeLocation(FVector(105.0, 0.0, 14.0));
+            BioDiveLight->SetSourceRadius(28.f);
             BioDiveLight->SetLightColor(DiveCol);
-            BioDiveLight->SetIntensity(bBioMut ? 3200.f : (bWreck ? 2600.f : 1850.f));
-            BioDiveLight->SetAttenuationRadius(bBioMut ? 1350.f : 1120.f);
+            const float IntensityLm = !bDarkBiome
+                ? 75.f
+                : (bBioMut ? 210.f : (bWreck ? 185.f : 150.f));
+            const float RadiusCm = !bDarkBiome
+                ? 360.f
+                : (bBioMut ? 860.f : 720.f);
+            BioDiveLight->SetIntensity(IntensityLm);
+            BioDiveLight->SetAttenuationRadius(RadiusCm);
+            BioDiveLight->SetVolumetricScatteringIntensity(bDarkBiome ? 0.34f : 0.10f);
         }
     }
 

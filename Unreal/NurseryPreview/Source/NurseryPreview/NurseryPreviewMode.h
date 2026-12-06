@@ -132,10 +132,11 @@ public:
     float GetSfxVolume() const { return SfxVolume; }
     float GetMouseSensitivity() const { return MouseSensitivity; }
     bool IsInvertLookY() const { return bInvertLookY; }
-    void SetMasterVolume(float V);
-    void SetAmbienceVolume(float V);
-    void SetSfxVolume(float V);
-    void SetMouseSensitivity(float V);
+    void SetMasterVolume(float V, bool bSaveNow = true);
+    void SetAmbienceVolume(float V, bool bSaveNow = true);
+    void SetSfxVolume(float V, bool bSaveNow = true);
+    void SetMouseSensitivity(float V, bool bSaveNow = true);
+    void FlushPendingSave();
     void SetInvertLookY(bool bInvert);
     int32 GetWindowModeIndex() const;
     void CycleWindowMode();

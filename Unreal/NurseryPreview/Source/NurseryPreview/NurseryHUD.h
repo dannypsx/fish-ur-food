@@ -85,6 +85,8 @@ private:
     void DrawSoftVecText(const FString& Text, float X, float Y, const FLinearColor& Color,
         int32 PixelSize, UFont* FallbackFont, float ShadowAlpha = 0.56f);
     void DrawSoftPill(float X, float Y, float W, float H, const FLinearColor& Fill, const FLinearColor& Border);
+    void DrawSoftRoundPanel(float X, float Y, float W, float H, float Radius,
+        const FLinearColor& Fill, const FLinearColor& Border, float TopSheenAlpha = 0.06f);
     void DrawFantasyStar(const FVector2D& Centre, float Radius, const FLinearColor& Color);
     void DrawSoftGlowOrb(const FVector2D& Centre, float Radius, const FLinearColor& Color);
     void DrawGlassCard(float X, float Y, float W, float H, float Cut,

@@ -361,13 +361,14 @@ ANurserySwimmer::ANurserySwimmer()
     BioDiveLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("BioDiveLight"));
     BioDiveLight->SetupAttachment(Body);
     BioDiveLight->SetMobility(EComponentMobility::Movable);
-    BioDiveLight->SetRelativeLocation(FVector(55.0, 0.0, 18.0));
+    BioDiveLight->SetRelativeLocation(FVector(105.0, 0.0, 14.0));
     BioDiveLight->SetIntensityUnits(ELightUnits::Lumens);
+    BioDiveLight->SetSourceRadius(28.f);
     BioDiveLight->SetLightColor(FLinearColor(0.35f, 0.94f, 0.92f));
-    BioDiveLight->SetIntensity(2400.f);
-    BioDiveLight->SetAttenuationRadius(1150.f);
+    BioDiveLight->SetIntensity(480.f);
+    BioDiveLight->SetAttenuationRadius(880.f);
     BioDiveLight->SetCastShadows(false);
-    BioDiveLight->SetVolumetricScatteringIntensity(0.85f);
+    BioDiveLight->SetVolumetricScatteringIntensity(0.42f);
     BioDiveLight->SetVisibility(false);
 }
 
@@ -1339,30 +1340,35 @@ void ANurseryPreviewMode::ApplyAudioSettings() const
     NurseryAudio::SetAudioVolumes(MasterVolume, AmbienceVolume, SfxVolume);
 }
 
-void ANurseryPreviewMode::SetMasterVolume(float V)
+void ANurseryPreviewMode::SetMasterVolume(float V, bool bSaveNow)
 {
     MasterVolume = FMath::Clamp(V, 0.f, 1.f);
     ApplyAudioSettings();
-    SaveProgress();
+    if (bSaveNow) SaveProgress();
 }
 
-void ANurseryPreviewMode::SetAmbienceVolume(float V)
+void ANurseryPreviewMode::SetAmbienceVolume(float V, bool bSaveNow)
 {
     AmbienceVolume = FMath::Clamp(V, 0.f, 1.f);
     ApplyAudioSettings();
-    SaveProgress();
+    if (bSaveNow) SaveProgress();
 }
 
-void ANurseryPreviewMode::SetSfxVolume(float V)
+void ANurseryPreviewMode::SetSfxVolume(float V, bool bSaveNow)
 {
     SfxVolume = FMath::Clamp(V, 0.f, 1.f);
     ApplyAudioSettings();
-    SaveProgress();
+    if (bSaveNow) SaveProgress();
 }
 
-void ANurseryPreviewMode::SetMouseSensitivity(float V)
+void ANurseryPreviewMode::SetMouseSensitivity(float V, bool bSaveNow)
 {
     MouseSensitivity = FMath::Clamp(V, 0.25f, 2.5f);
+    if (bSaveNow) SaveProgress();
+}
+
+void ANurseryPreviewMode::FlushPendingSave()
+{
     SaveProgress();
 }
 
@@ -1876,11 +1882,11 @@ FString ANurseryPreviewMode::GetBossName(EApexBossId Id, bool bThai)
 {
     switch (Id)
     {
-    case EApexBossId::OldScar:      return bThai ? TEXT("ไอ้แผลเป็น (OLD SCAR)") : TEXT("OLD SCAR");
-    case EApexBossId::Phantom:      return bThai ? TEXT("อสุรกายเงามรณะ (PHANTOM)") : TEXT("PHANTOM");
-    case EApexBossId::Ironjaw:      return bThai ? TEXT("จอมเขี้ยวเหล็ก (IRONJAW)") : TEXT("IRONJAW");
-    case EApexBossId::MangroveKing: return bThai ? TEXT("ราชันย์ป่าชายเลน (MANGROVE KING)") : TEXT("MANGROVE KING");
-    default:                        return TEXT("APEX BOUNTY");
+    case EApexBossId::OldScar:      return bThai ? TEXT("ไอ้แผลเป็น") : TEXT("OLD SCAR");
+    case EApexBossId::Phantom:      return bThai ? TEXT("อสุรกายเงามรณะ") : TEXT("PHANTOM");
+    case EApexBossId::Ironjaw:      return bThai ? TEXT("จอมเขี้ยวเหล็ก") : TEXT("IRONJAW");
+    case EApexBossId::MangroveKing: return bThai ? TEXT("ราชันย์ป่าชายเลน") : TEXT("MANGROVE KING");
+    default:                        return bThai ? TEXT("บอสค่าหัว") : TEXT("APEX BOUNTY");
     }
 }
 
@@ -4033,6 +4039,7 @@ bool ANurseryPreviewMode::TryGetGuideWaypoint(const ANurserySwimmer* Player,
         return false;
 
     const FVector PlayerPos = Player->GetActorLocation();
+    const bool bThai = IsThai();
     const FLinearColor Mint(0.47f, 0.95f, 0.83f, 0.95f);
     const FLinearColor Amber(1.f, 0.78f, 0.42f, 0.95f);
 
@@ -4042,9 +4049,9 @@ bool ANurseryPreviewMode::TryGetGuideWaypoint(const ANurserySwimmer* Player,
             && (NestState == ENestState::Empty || (NestState == ENestState::Fry && Provisions > 0) || bNestUnderThreat))
         {
             OutLocation = ActiveNestLocation;
-            OutLabel = bNestUnderThreat ? TEXT("DEFEND NEST")
-                : NestState == ENestState::Empty ? TEXT("NEST [F]")
-                : TEXT("FEED FRY [F]");
+            OutLabel = bNestUnderThreat ? (bThai ? TEXT("ปกป้องรังไข่") : TEXT("DEFEND NEST"))
+                : NestState == ENestState::Empty ? (bThai ? TEXT("ทำรัง [F]") : TEXT("NEST [F]"))
+                : (bThai ? TEXT("ป้อนลูกปลา [F]") : TEXT("FEED FRY [F]"));
             OutColor = bNestUnderThreat ? FLinearColor(1.f, 0.45f, 0.35f, 1.f) : Mint;
             return true;
         }
@@ -4067,7 +4074,7 @@ bool ANurseryPreviewMode::TryGetGuideWaypoint(const ANurserySwimmer* Player,
         }
         if (bFound)
         {
-            OutLabel = TEXT("PLANKTON");
+            OutLabel = bThai ? TEXT("แพลงก์ตอน") : TEXT("PLANKTON");
             OutColor = Mint;
             return true;
         }
@@ -4082,7 +4089,7 @@ bool ANurseryPreviewMode::TryGetGuideWaypoint(const ANurserySwimmer* Player,
             if (Morsel.Kind == EFoodKind::Flesh && Morsel.Actor.IsValid())
             {
                 OutLocation = Morsel.Actor->GetActorLocation();
-                OutLabel = TEXT("FLESH [RMB]");
+                OutLabel = bThai ? TEXT("ชิ้นเนื้อ [คลิกขวา]") : TEXT("FLESH [RMB]");
                 OutColor = Amber;
                 return true;
             }
@@ -4091,7 +4098,7 @@ bool ANurseryPreviewMode::TryGetGuideWaypoint(const ANurserySwimmer* Player,
             && ReefFish[FirstCatchIndex].Actor.IsValid() && ReefFish[FirstCatchIndex].Portions > 0)
         {
             OutLocation = ReefFish[FirstCatchIndex].Actor->GetActorLocation();
-            OutLabel = TEXT("CARCASS [LMB]");
+            OutLabel = bThai ? TEXT("ซากเหยื่อ [คลิกซ้าย]") : TEXT("CARCASS [LMB]");
             OutColor = Amber;
             return true;
         }
@@ -4107,7 +4114,9 @@ bool ANurseryPreviewMode::TryGetGuideWaypoint(const ANurserySwimmer* Player,
             {
                 BestSq = DistSq;
                 OutLocation = Pos;
-                OutLabel = Fish.bDead ? TEXT("SWALLOW [RMB]") : TEXT("FIRST MEAL");
+                OutLabel = Fish.bDead
+                    ? (bThai ? TEXT("กลืนเหยื่อ [คลิกขวา]") : TEXT("SWALLOW [RMB]"))
+                    : (bThai ? TEXT("เหยื่อแรก") : TEXT("FIRST MEAL"));
                 OutColor = Mint;
                 bFound = true;
             }
@@ -5079,6 +5088,7 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
                 LastDiveReport.TutorialPearls = 40;
                 LastDiveReport.NightBonusPearls = 152;
                 LastDiveReport.TotalPearls = 761;
+                TotalDivesCompleted = FMath::Max(1, TotalDivesCompleted);
                 Pearls = FMath::Max(Pearls, 761);
                 HubView = ENurseryHubView::DiveReport;
             }
@@ -5129,10 +5139,10 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
                 SetTimeOfDayPreset(ETimeOfDayPreset::SunlitDay);
                 SetActiveMap(Player, ENurseryMap::MangroveNursery);
                 StartDive(Player);
-                // Frame overarching Rhizophora mangrove prop-root cathedrals, golden sunbeams & juvenile nursery swarms!
-                Player->SetActorLocation(FVector(-320.0, -340.0, -295.0));
+                // Frame overarching Rhizophora mangrove prop-root cathedrals down an open sunlit corridor!
+                Player->SetActorLocation(FVector(-180.0, -420.0, -285.0));
                 if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
-                    PC->SetControlRotation(FRotator(-2.f, 38.f, 0.f));
+                    PC->SetControlRotation(FRotator(-4.f, 42.f, 0.f));
             }
             else
             {
@@ -5140,6 +5150,7 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
                     SetTimeOfDayPreset(ETimeOfDayPreset::BiolumNight);
                 else
                     SetTimeOfDayPreset(ETimeOfDayPreset::SunlitDay);
+                SetActiveMap(Player, ENurseryMap::AndamanLagoon);
                 StartDive(Player);
                 // Frame open reef garden: emerald seagrass, living anemones, hollow Karst Arch, 800-fish Boids ribbon & Snell's Window water!
                 Player->SetActorLocation(FVector(-660.0, 290.0, -335.0));
@@ -5865,8 +5876,9 @@ void ANurseryPreviewMode::BuildMapLandmarkProps()
         UStaticMesh* BeamMesh = LoadObject<UStaticMesh>(nullptr, SunbeamMeshPath);
         const TCHAR* KelpMat = TEXT("/Game/Imported/Materials/M_NurseryKelp.M_NurseryKelp");
 
+        // Keep a wide sunlit swim corridor clear around player start & camera approach!
         const FVector2D MangroveSites[] = {
-            {140, 20}, {480, 210}, {-420, -240}, {220, -340}, {-220, 460}, {880, -180},
+            {340, 140}, {560, 280}, {-660, -180}, {320, -460}, {-240, 480}, {880, -180},
             {240, 740}, {-920, 380}, {1280, 440}, {1120, -820}, {-760, -760}, {420, -960}
         };
         for (int32 i = 0; i < UE_ARRAY_COUNT(MangroveSites); ++i)
