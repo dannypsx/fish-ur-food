@@ -242,6 +242,11 @@ def create_environment_mpc():
         ("BiomeId", 0.0),
         ("DuskFactor", 0.0),
         ("StormFactor", 0.0),
+        # Phase 5 (#174-#175): Niagara GPU Fluid VFX & 2,048+ GPU Plankton Field
+        ("PlayerScaleFactor", 1.0),
+        ("PlayerPosX", 0.0),
+        ("PlayerPosY", 0.0),
+        ("PlayerPosZ", -300.0),
     ]
     params = []
     for pname, default_val in specs:
@@ -1127,31 +1132,543 @@ def build_translucent_vfx_materials(env_mpc=None):
     EDITOR.connect_material_property(p_col, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     finish(plankton)
 
-    # 4. Ocean Marine Snow Motes -> Glowing Electric Cyan Bioluminescent Spores at Night!
+    # 4. Ocean Marine Snow & Bioluminescent Plankton — 2,048+ GPU Camera-Facing Soft Bokeh Sprite Cards (ZERO spheres!)
     snow = new_material("M_NurseryMarineSnow")
     EDITOR.delete_all_material_expressions(snow)
     snow.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
     snow.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    snow.set_editor_property("two_sided", True)
     snow.set_editor_property("used_with_nanite", False)
     snow.set_editor_property("used_with_instanced_static_meshes", True)
     swp = EDITOR.create_material_expression(snow, unreal.MaterialExpressionWorldPosition)
+    sop = EDITOR.create_material_expression(snow, unreal.MaterialExpressionObjectPositionWS)
+    spr = EDITOR.create_material_expression(snow, unreal.MaterialExpressionPerInstanceRandom)
+    suv = EDITOR.create_material_expression(snow, unreal.MaterialExpressionTextureCoordinate)
     stm = EDITOR.create_material_expression(snow, unreal.MaterialExpressionTime)
-    s_conns = [("WorldPos", swp, ""), ("PhaseTime", stm, "")]
+    scam = EDITOR.create_material_expression(snow, unreal.MaterialExpressionCameraPositionWS)
+
+    def make_view_axis_ws(mat, vec_rgb):
+        c = EDITOR.create_material_expression(mat, unreal.MaterialExpressionConstant3Vector)
+        c.set_editor_property("constant", unreal.LinearColor(vec_rgb[0], vec_rgb[1], vec_rgb[2], 1.0))
+        tr = EDITOR.create_material_expression(mat, unreal.MaterialExpressionTransform)
+        tr.set_editor_property("transform_source_type", unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_VIEW)
+        tr.set_editor_property("transform_type", unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD)
+        EDITOR.connect_material_expressions(c, "", tr, "")
+        return tr
+
+    s_right = make_view_axis_ws(snow, (1.0, 0.0, 0.0))
+    s_up = make_view_axis_ws(snow, (0.0, 1.0, 0.0))
+
+    if env_mpc is not None:
+        s_px = mpc_scalar(snow, env_mpc, "PlayerPosX")
+        s_py = mpc_scalar(snow, env_mpc, "PlayerPosY")
+        s_pz = mpc_scalar(snow, env_mpc, "PlayerPosZ")
+        s_wpo = make_custom(
+            snow,
+            """
+                float3 playerPos = float3(PX, PY, PZ);
+                float3 boxSize = float3(1100.0, 1100.0, 520.0);
+                // Reconstruct true per-instance world center (ObjectPositionWS is component-wide on ISM, while WorldPos includes each instance offset!)
+                float3 localVert = float3(UV.x - 0.5, 0.5 - UV.y, 0.0);
+                float3 instCenter = WorldPos - localVert;
+                float3 localOff = instCenter - playerPos;
+                float phase = Rnd * 62.8318;
+                float3 drift = float3(
+                    PhaseTime * (10.0 + Rnd * 12.0) + sin(PhaseTime * 0.65 + phase) * 26.0,
+                    cos(PhaseTime * 0.58 + phase * 1.3) * 28.0 + PhaseTime * 3.5,
+                    -PhaseTime * (3.0 + Rnd * 4.0) + sin(PhaseTime * 0.85 + phase * 0.7) * 14.0
+                );
+                float3 wrapOff = (frac((localOff + drift - playerPos) / boxSize + 0.5) - 0.5) * boxSize;
+                float3 targetCenter = playerPos + wrapOff;
+                float cardSize = lerp(4.6, 10.8, Rnd);
+                float3 rightW = normalize(CamRight);
+                float3 upW = normalize(CamUp);
+                float3 bill = rightW * ((UV.x - 0.5) * cardSize) + upW * ((0.5 - UV.y) * cardSize);
+                return (targetCenter - WorldPos) + bill;
+            """,
+            unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+            [
+                ("WorldPos", swp, ""), ("Rnd", spr, ""),
+                ("UV", suv, ""), ("PhaseTime", stm, ""),
+                ("CamRight", s_right, ""), ("CamUp", s_up, ""),
+                ("PX", s_px, ""), ("PY", s_py, ""), ("PZ", s_pz, ""),
+            ],
+        )
+        EDITOR.connect_material_property(s_wpo, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
+
+    s_conns = [("WorldPos", swp, ""), ("PhaseTime", stm, ""), ("Rnd", spr, "")]
     if env_mpc is not None:
         s_conns.append(("NightF", mpc_scalar(snow, env_mpc, "NightFactor"), ""))
+        s_conns.append(("DuskF", mpc_scalar(snow, env_mpc, "DuskFactor"), ""))
         s_conns.append(("BioB", mpc_scalar(snow, env_mpc, "BiolumBoost"), ""))
         s_code = """
-            float tw = 0.62 + 0.38 * sin(PhaseTime * 2.9 + WorldPos.x * 0.04 + WorldPos.y * 0.05);
-            float3 dayMote = float3(0.56, 0.86, 0.94);
-            float3 nightBio = lerp(float3(0.12, 0.98, 1.00), float3(0.42, 0.58, 1.00), 0.5 + 0.5 * sin(WorldPos.z * 0.08));
-            return lerp(dayMote, nightBio * (1.15 + BioB * 0.65), saturate(NightF)) * tw;
+            float tw = 0.65 + 0.35 * sin(PhaseTime * (2.2 + Rnd * 2.4) + Rnd * 41.0 + WorldPos.x * 0.015);
+            float3 dayMote = lerp(float3(0.76, 0.98, 1.04), float3(1.15, 1.04, 0.82), smoothstep(0.55, 0.96, Rnd));
+            float3 duskMote = lerp(float3(1.00, 0.88, 0.72), float3(1.25, 0.98, 0.64), Rnd);
+            float3 nightBio = lerp(float3(0.16, 1.12, 1.25), float3(0.48, 0.88, 1.35), frac(Rnd * 3.7));
+            float3 nightGold = float3(1.15, 0.96, 0.45);
+            nightBio = lerp(nightBio, nightGold, smoothstep(0.84, 0.98, Rnd));
+            float3 baseCol = lerp(dayMote, duskMote, saturate(DuskF));
+            return lerp(baseCol * 1.15, nightBio * (2.25 + BioB * 0.65), saturate(NightF)) * tw;
         """
     else:
-        s_code = "return float3(0.52, 0.84, 0.92);"
+        s_code = "return float3(0.62, 0.90, 0.96);"
     s_col = make_custom(snow, s_code, unreal.CustomMaterialOutputType.CMOT_FLOAT3, s_conns)
+    s_op = make_custom(
+        snow,
+        """
+            float r = length(UV - 0.5) * 2.0;
+            float bokeh = pow(saturate(1.0 - r), 1.45) * (0.72 + 0.45 * smoothstep(0.45, 0.08, r));
+            float underWater = smoothstep(96.0, 68.0, WorldPos.z);
+            float distCam = length(WorldPos - CamPos);
+            float nearFade = smoothstep(32.0, 95.0, distCam);
+            float farFade = 1.0 - smoothstep(460.0, 680.0, distCam);
+            float tw = 0.72 + 0.28 * sin(PhaseTime * 2.5 + Rnd * 37.0);
+            return saturate(bokeh * underWater * nearFade * farFade * tw * 0.88);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+        [("UV", suv, ""), ("WorldPos", swp, ""), ("CamPos", scam, ""), ("PhaseTime", stm, ""), ("Rnd", spr, "")],
+    )
     EDITOR.connect_material_property(s_col, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
-    wire(snow, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_OPACITY, r=0.48)
+    EDITOR.connect_material_property(s_op, "", unreal.MaterialProperty.MP_OPACITY)
     finish(snow)
+
+
+def build_phase5_niagara_vfx_suite(env_mpc=None):
+    """Phase 5 (#174-#175): 6 Custom GPU Fluid Sprite Shaders + 6 Stateless Lightweight UE 5.8 UNiagaraSystem assets in /Game/Imported/VFX/."""
+    vfx_dir = "/Game/Imported/VFX"
+
+    def make_niagara_mat(name):
+        m = new_material(name)
+        EDITOR.delete_all_material_expressions(m)
+        m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
+        m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+        m.set_editor_property("two_sided", True)
+        m.set_editor_property("used_with_nanite", False)
+        m.set_editor_property("used_with_niagara_sprites", True)
+        return m
+
+    def view_axis_ws(mat, vec_rgb):
+        c = EDITOR.create_material_expression(mat, unreal.MaterialExpressionConstant3Vector)
+        c.set_editor_property("constant", unreal.LinearColor(vec_rgb[0], vec_rgb[1], vec_rgb[2], 1.0))
+        tr = EDITOR.create_material_expression(mat, unreal.MaterialExpressionTransform)
+        tr.set_editor_property("transform_source_type", unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_VIEW)
+        tr.set_editor_property("transform_type", unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD)
+        EDITOR.connect_material_expressions(c, "", tr, "")
+        return tr
+
+    # 1. M_VfxBreachSpray — Sunlit White-Turquoise Water Spray & Foaming Breach Cone
+    m_breach = make_niagara_mat("M_VfxBreachSpray")
+    uv = EDITOR.create_material_expression(m_breach, unreal.MaterialExpressionTextureCoordinate)
+    pc = EDITOR.create_material_expression(m_breach, unreal.MaterialExpressionParticleColor)
+    pr = EDITOR.create_material_expression(m_breach, unreal.MaterialExpressionParticleRandom)
+    wp = EDITOR.create_material_expression(m_breach, unreal.MaterialExpressionWorldPosition)
+    tm = EDITOR.create_material_expression(m_breach, unreal.MaterialExpressionTime)
+    cr = view_axis_ws(m_breach, (1.0, 0.0, 0.0))
+    cu = view_axis_ws(m_breach, (0.0, 1.0, 0.0))
+    sc = mpc_scalar(m_breach, env_mpc, "PlayerScaleFactor")
+    nf = mpc_scalar(m_breach, env_mpc, "NightFactor")
+    df = mpc_scalar(m_breach, env_mpc, "DuskFactor")
+    b_wpo = make_custom(
+        m_breach,
+        """
+            float lifeT = saturate(1.0 - AlphaIn);
+            float scaleF = clamp(ScaleF, 0.75, 4.5);
+            float expand = lerp(22.0, 58.0, lifeT) * scaleF * lerp(0.75, 1.35, Rnd);
+            float stretch = lerp(1.35, 2.0, 1.0 - lifeT);
+            // Match UE sprite top-down UV (UV.y=0 is +CamUp!) and hold plume lushly near waterline!
+            float ang = Rnd * 6.28318;
+            float radFlare = lerp(12.0, 82.0, sqrt(lifeT)) * scaleF;
+            float3 plumeHold = float3(cos(ang) * radFlare, sin(ang) * radFlare, -lifeT * 185.0);
+            float3 bill = normalize(CamRight) * ((UV.x - 0.5) * expand)
+                        + normalize(CamUp)    * ((0.5 - UV.y) * expand * stretch);
+            return plumeHold + bill;
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("UV", uv, ""), ("AlphaIn", pc, "A"), ("Rnd", pr, ""), ("ScaleF", sc, ""), ("CamRight", cr, ""), ("CamUp", cu, "")],
+    )
+    b_col = make_custom(
+        m_breach,
+        """
+            float r = length((UV - 0.5) * float2(1.4, 1.0)) * 2.0;
+            float core = smoothstep(0.95, 0.12, r);
+            float3 dayFoam = lerp(float3(0.68, 0.94, 0.98), float3(1.05, 1.08, 1.12), core);
+            float3 duskFoam = lerp(float3(0.88, 0.80, 0.72), float3(1.15, 0.96, 0.76), core);
+            float3 nightFoam = lerp(float3(0.18, 0.72, 0.92), float3(0.58, 0.96, 1.08), core);
+            return lerp(lerp(dayFoam, duskFoam, saturate(DuskF)), nightFoam, saturate(NightF));
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("UV", uv, ""), ("NightF", nf, ""), ("DuskF", df, "")],
+    )
+    b_op = make_custom(
+        m_breach,
+        """
+            float2 d = (UV - 0.5) * float2(1.45, 1.0);
+            float r = length(d) * 2.0;
+            float wisp = 0.72 + 0.28 * sin(UV.x * 16.0 + Rnd * 22.0 + PhaseTime * 4.0) * cos(UV.y * 14.0 - Rnd * 17.0);
+            float mask = pow(saturate(1.0 - r), 1.85) * wisp;
+            float lifeFade = smoothstep(0.0, 0.18, AlphaIn) * saturate(AlphaIn * 1.15);
+            return saturate(mask * lifeFade * 0.86);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+        [("UV", uv, ""), ("AlphaIn", pc, "A"), ("Rnd", pr, ""), ("PhaseTime", tm, "")],
+    )
+    EDITOR.connect_material_property(b_wpo, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
+    EDITOR.connect_material_property(b_col, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    EDITOR.connect_material_property(b_op, "", unreal.MaterialProperty.MP_OPACITY)
+    finish(m_breach)
+
+    # 2. M_VfxAirDroplet — Sparkling Silver-White Airborne Droplet Trail shed off breaching fish
+    m_drop = make_niagara_mat("M_VfxAirDroplet")
+    uv = EDITOR.create_material_expression(m_drop, unreal.MaterialExpressionTextureCoordinate)
+    pc = EDITOR.create_material_expression(m_drop, unreal.MaterialExpressionParticleColor)
+    pr = EDITOR.create_material_expression(m_drop, unreal.MaterialExpressionParticleRandom)
+    cr = view_axis_ws(m_drop, (1.0, 0.0, 0.0))
+    cu = view_axis_ws(m_drop, (0.0, 1.0, 0.0))
+    sc = mpc_scalar(m_drop, env_mpc, "PlayerScaleFactor")
+    nf = mpc_scalar(m_drop, env_mpc, "NightFactor")
+    df = mpc_scalar(m_drop, env_mpc, "DuskFactor")
+    d_wpo = make_custom(
+        m_drop,
+        """
+            float lifeT = saturate(1.0 - AlphaIn);
+            float scaleF = clamp(ScaleF, 0.75, 4.5);
+            float sz = lerp(4.0, 9.5, Rnd) * scaleF * lerp(1.0, 0.55, lifeT);
+            float3 bill = normalize(CamRight) * ((UV.x - 0.5) * sz)
+                        + normalize(CamUp)    * ((0.5 - UV.y) * sz * 1.45);
+            float ang = Rnd * 6.28318;
+            float spread = (16.0 + 46.0 * lifeT) * scaleF;
+            float3 shed = float3(cos(ang) * spread, sin(ang) * spread, -lifeT * 260.0 - lifeT * lifeT * 220.0);
+            return bill + shed;
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("UV", uv, ""), ("AlphaIn", pc, "A"), ("Rnd", pr, ""), ("ScaleF", sc, ""), ("CamRight", cr, ""), ("CamUp", cu, "")],
+    )
+    d_col = make_custom(
+        m_drop,
+        """
+            float2 p = (UV - 0.5) * float2(1.5, 1.0);
+            float spec = smoothstep(0.42, 0.06, length(p - float2(-0.14, -0.18)));
+            float3 dayDrop = lerp(float3(0.76, 0.96, 1.02), float3(1.35, 1.40, 1.45), spec);
+            float3 duskDrop = lerp(float3(0.95, 0.84, 0.72), float3(1.40, 1.16, 0.86), spec);
+            float3 nightDrop = lerp(float3(0.24, 0.82, 1.02), float3(0.78, 1.18, 1.32), spec);
+            return lerp(lerp(dayDrop, duskDrop, saturate(DuskF)), nightDrop, saturate(NightF));
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("UV", uv, ""), ("NightF", nf, ""), ("DuskF", df, "")],
+    )
+    d_op = make_custom(
+        m_drop,
+        """
+            float2 p = (UV - 0.5) * float2(1.65, 1.0);
+            float r = length(p) * 2.0;
+            float bead = smoothstep(1.0, 0.25, r);
+            float lifeFade = smoothstep(0.0, 0.22, AlphaIn) * saturate(AlphaIn * 1.25);
+            return saturate(bead * lifeFade * 0.92);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+        [("UV", uv, ""), ("AlphaIn", pc, "A")],
+    )
+    EDITOR.connect_material_property(d_wpo, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
+    EDITOR.connect_material_property(d_col, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    EDITOR.connect_material_property(d_op, "", unreal.MaterialProperty.MP_OPACITY)
+    finish(m_drop)
+
+    # 3. M_VfxSplashCrown — Surface Impact Splash Crown Ring + Swirling Underwater Bubble Vortex!
+    m_crown = make_niagara_mat("M_VfxSplashCrown")
+    uv = EDITOR.create_material_expression(m_crown, unreal.MaterialExpressionTextureCoordinate)
+    pc = EDITOR.create_material_expression(m_crown, unreal.MaterialExpressionParticleColor)
+    pr = EDITOR.create_material_expression(m_crown, unreal.MaterialExpressionParticleRandom)
+    wp = EDITOR.create_material_expression(m_crown, unreal.MaterialExpressionWorldPosition)
+    tm = EDITOR.create_material_expression(m_crown, unreal.MaterialExpressionTime)
+    cr = view_axis_ws(m_crown, (1.0, 0.0, 0.0))
+    cu = view_axis_ws(m_crown, (0.0, 1.0, 0.0))
+    sc = mpc_scalar(m_crown, env_mpc, "PlayerScaleFactor")
+    nf = mpc_scalar(m_crown, env_mpc, "NightFactor")
+    df = mpc_scalar(m_crown, env_mpc, "DuskFactor")
+    c_wpo = make_custom(
+        m_crown,
+        """
+            float lifeT = saturate(1.0 - AlphaIn);
+            float scaleF = clamp(ScaleF, 0.75, 4.5);
+            float isCrown = step(92.0, WorldPos.z);
+            float ang = Rnd * 6.28318 + lifeT * (1.0 - isCrown) * 5.2;
+            float ringRad = lerp(26.0, isCrown > 0.5 ? 128.0 : 58.0, sqrt(lifeT)) * scaleF;
+            // Hold sunlit foaming splash crown visibly near Z=100..220 while underwater vortex bubbles spiral upward!
+            float crownZ = sin(lifeT * 3.14159) * 58.0 * scaleF - lifeT * 195.0;
+            float3 radial = float3(cos(ang) * ringRad, sin(ang) * ringRad,
+                                   isCrown > 0.5 ? crownZ : (lifeT * 125.0));
+            float sz = isCrown > 0.5 ? lerp(32.0, 74.0, lifeT) * scaleF : lerp(7.0, 14.5, Rnd) * scaleF;
+            // Match UE sprite top-down UV (0.5 - UV.y along +CamUp) so bubbles stay 100% round spheres!
+            float3 bill = normalize(CamRight) * ((UV.x - 0.5) * sz)
+                        + normalize(CamUp)    * ((0.5 - UV.y) * sz * (isCrown > 0.5 ? 1.25 : 1.0));
+            return radial + bill;
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("UV", uv, ""), ("AlphaIn", pc, "A"), ("Rnd", pr, ""), ("WorldPos", wp, ""), ("ScaleF", sc, ""), ("CamRight", cr, ""), ("CamUp", cu, "")],
+    )
+    c_col = make_custom(
+        m_crown,
+        """
+            float r = length(UV - 0.5) * 2.0;
+            float isCrown = smoothstep(84.0, 106.0, WorldPos.z);
+            float bubbleRim = pow(saturate(r), 1.8) * smoothstep(1.0, 0.78, r);
+            float bubbleSpec = smoothstep(0.32, 0.06, length((UV - 0.5) - float2(-0.18, -0.18)));
+            float3 foamCol = lerp(float3(0.62, 0.94, 0.98), float3(1.08, 1.10, 1.14), smoothstep(0.9, 0.15, r));
+            float3 vortexCol = float3(0.55, 0.95, 1.02) * (0.45 + 0.95 * bubbleRim) + float3(1.15, 1.25, 1.30) * bubbleSpec;
+            float3 dayCol = lerp(vortexCol, foamCol, isCrown);
+            float3 duskTint = lerp(dayCol, dayCol * float3(1.14, 0.92, 0.74), saturate(DuskF) * 0.75);
+            return lerp(duskTint, dayCol * float3(0.38, 0.88, 1.12), saturate(NightF));
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("UV", uv, ""), ("WorldPos", wp, ""), ("NightF", nf, ""), ("DuskF", df, "")],
+    )
+    c_op = make_custom(
+        m_crown,
+        """
+            float r = length(UV - 0.5) * 2.0;
+            float isCrown = smoothstep(84.0, 106.0, WorldPos.z);
+            float wisp = 0.72 + 0.28 * sin(UV.x * 14.0 + Rnd * 19.0 + PhaseTime * 3.0) * cos(UV.y * 12.0 - Rnd * 11.0);
+            float crownMask = pow(saturate(1.0 - r), 1.6) * wisp * 0.84;
+            float bubbleMask = (0.18 + 0.78 * pow(saturate(r), 2.0)) * smoothstep(1.0, 0.80, r);
+            float lifeFade = smoothstep(0.0, 0.16, AlphaIn) * saturate(AlphaIn * 1.15);
+            return saturate(lerp(bubbleMask, crownMask, isCrown) * lifeFade);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+        [("UV", uv, ""), ("AlphaIn", pc, "A"), ("Rnd", pr, ""), ("WorldPos", wp, ""), ("PhaseTime", tm, "")],
+    )
+    EDITOR.connect_material_property(c_wpo, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
+    EDITOR.connect_material_property(c_col, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    EDITOR.connect_material_property(c_op, "", unreal.MaterialProperty.MP_OPACITY)
+    finish(m_crown)
+
+    # 4. M_VfxTailBubble — Delicate Glassy Fresnel Underwater Tail Bubbles (replaces static Sphere bubbles!)
+    m_bub = make_niagara_mat("M_VfxTailBubble")
+    uv = EDITOR.create_material_expression(m_bub, unreal.MaterialExpressionTextureCoordinate)
+    pc = EDITOR.create_material_expression(m_bub, unreal.MaterialExpressionParticleColor)
+    pr = EDITOR.create_material_expression(m_bub, unreal.MaterialExpressionParticleRandom)
+    wp = EDITOR.create_material_expression(m_bub, unreal.MaterialExpressionWorldPosition)
+    tm = EDITOR.create_material_expression(m_bub, unreal.MaterialExpressionTime)
+    cr = view_axis_ws(m_bub, (1.0, 0.0, 0.0))
+    cu = view_axis_ws(m_bub, (0.0, 1.0, 0.0))
+    sc = mpc_scalar(m_bub, env_mpc, "PlayerScaleFactor")
+    nf = mpc_scalar(m_bub, env_mpc, "NightFactor")
+    tb_wpo = make_custom(
+        m_bub,
+        """
+            float lifeT = saturate(1.0 - AlphaIn);
+            float scaleF = clamp(ScaleF, 0.75, 3.5);
+            float sz = lerp(3.6, 9.6, Rnd) * scaleF * lerp(0.85, 1.20, lifeT);
+            float wobX = sin(PhaseTime * 6.5 + Rnd * 31.0) * 14.0 * lifeT;
+            float wobY = cos(PhaseTime * 5.8 + Rnd * 23.0) * 14.0 * lifeT;
+            // Cancel fountain air gravity so underwater tail bubbles buoyantly rise toward Snell's Window!
+            float riseZ = lifeT * lifeT * 520.0 + lifeT * 110.0;
+            float3 bill = normalize(CamRight) * ((UV.x - 0.5) * sz)
+                        + normalize(CamUp)    * ((0.5 - UV.y) * sz);
+            return float3(wobX, wobY, riseZ) + bill;
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("UV", uv, ""), ("AlphaIn", pc, "A"), ("Rnd", pr, ""), ("PhaseTime", tm, ""), ("ScaleF", sc, ""), ("CamRight", cr, ""), ("CamUp", cu, "")],
+    )
+    tb_col = make_custom(
+        m_bub,
+        """
+            float2 p = UV - 0.5;
+            float r = length(p) * 2.0;
+            float rim = pow(saturate(r), 2.1);
+            float spec = smoothstep(0.28, 0.04, length(p - float2(-0.18, -0.18)));
+            float3 dayB = float3(0.66, 0.95, 1.00) * (0.32 + 0.92 * rim) + float3(1.25, 1.32, 1.36) * spec;
+            float3 nightB = float3(0.24, 0.88, 1.05) * (0.35 + 0.90 * rim) + float3(0.85, 1.15, 1.28) * spec;
+            return lerp(dayB, nightB, saturate(NightF));
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("UV", uv, ""), ("NightF", nf, "")],
+    )
+    tb_op = make_custom(
+        m_bub,
+        """
+            float r = length(UV - 0.5) * 2.0;
+            float circle = smoothstep(1.0, 0.82, r);
+            float glass = 0.14 + 0.78 * pow(saturate(r), 2.0);
+            float underWater = smoothstep(102.0, 86.0, WorldPos.z);
+            float lifeFade = smoothstep(0.0, 0.20, AlphaIn) * saturate(AlphaIn * 1.2);
+            return saturate(circle * glass * underWater * lifeFade * 0.88);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+        [("UV", uv, ""), ("AlphaIn", pc, "A"), ("WorldPos", wp, "")],
+    )
+    EDITOR.connect_material_property(tb_wpo, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
+    EDITOR.connect_material_property(tb_col, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    EDITOR.connect_material_property(tb_op, "", unreal.MaterialProperty.MP_OPACITY)
+    finish(m_bub)
+
+    # 5. M_VfxPlankton — Near-Camera Niagara Bioluminescent Plankton & Micro-Current Spores
+    m_plk = make_niagara_mat("M_VfxPlankton")
+    uv = EDITOR.create_material_expression(m_plk, unreal.MaterialExpressionTextureCoordinate)
+    pc = EDITOR.create_material_expression(m_plk, unreal.MaterialExpressionParticleColor)
+    pr = EDITOR.create_material_expression(m_plk, unreal.MaterialExpressionParticleRandom)
+    wp = EDITOR.create_material_expression(m_plk, unreal.MaterialExpressionWorldPosition)
+    tm = EDITOR.create_material_expression(m_plk, unreal.MaterialExpressionTime)
+    cr = view_axis_ws(m_plk, (1.0, 0.0, 0.0))
+    cu = view_axis_ws(m_plk, (0.0, 1.0, 0.0))
+    nf = mpc_scalar(m_plk, env_mpc, "NightFactor")
+    bb = mpc_scalar(m_plk, env_mpc, "BiolumBoost")
+    pk_wpo = make_custom(
+        m_plk,
+        """
+            float lifeT = saturate(1.0 - AlphaIn);
+            float ang = Rnd * 6.28318;
+            float rad = 110.0 + frac(Rnd * 7.13) * 340.0;
+            // Cancel FountainLightweight upward ballistic launch so bioluminescent plankton hover weightlessly underwater!
+            float zCancel = -lifeT * 380.0;
+            float3 drift = float3(
+                cos(ang) * rad + sin(PhaseTime * 0.9 + Rnd * 29.0) * 28.0,
+                sin(ang) * rad + cos(PhaseTime * 0.8 + Rnd * 19.0) * 28.0,
+                (frac(Rnd * 13.7) - 0.5) * 220.0 + zCancel
+            );
+            float sz = lerp(3.4, 7.6, Rnd);
+            float3 bill = normalize(CamRight) * ((UV.x - 0.5) * sz)
+                        + normalize(CamUp)    * ((0.5 - UV.y) * sz);
+            return drift + bill;
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("UV", uv, ""), ("AlphaIn", pc, "A"), ("Rnd", pr, ""), ("PhaseTime", tm, ""), ("CamRight", cr, ""), ("CamUp", cu, "")],
+    )
+    pk_col = make_custom(
+        m_plk,
+        """
+            float tw = 0.68 + 0.32 * sin(PhaseTime * 3.4 + Rnd * 45.0);
+            float3 dayP = lerp(float3(0.72, 0.98, 1.02), float3(1.10, 1.00, 0.76), smoothstep(0.62, 0.98, Rnd));
+            float3 nightP = lerp(float3(0.18, 1.15, 1.25), float3(0.55, 0.88, 1.35), frac(Rnd * 4.3)) * (2.10 + BioB * 0.65);
+            return lerp(dayP, nightP, saturate(NightF)) * tw;
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("PhaseTime", tm, ""), ("Rnd", pr, ""), ("NightF", nf, ""), ("BioB", bb, "")],
+    )
+    pk_op = make_custom(
+        m_plk,
+        """
+            float r = length(UV - 0.5) * 2.0;
+            float bokeh = pow(saturate(1.0 - r), 1.6);
+            float underWater = smoothstep(96.0, 68.0, WorldPos.z);
+            float lifeFade = sin(saturate(AlphaIn) * 3.14159);
+            return saturate(bokeh * underWater * lifeFade * 0.85);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+        [("UV", uv, ""), ("AlphaIn", pc, "A"), ("WorldPos", wp, "")],
+    )
+    EDITOR.connect_material_property(pk_wpo, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
+    EDITOR.connect_material_property(pk_col, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    EDITOR.connect_material_property(pk_op, "", unreal.MaterialProperty.MP_OPACITY)
+    finish(m_plk)
+
+    # 6. M_VfxBloodScale — Volumetric Soft Crimson Blood Mist (58%) + Spinning Iridescent Fish Scales (42%)!
+    m_bld = make_niagara_mat("M_VfxBloodScale")
+    uv = EDITOR.create_material_expression(m_bld, unreal.MaterialExpressionTextureCoordinate)
+    pc = EDITOR.create_material_expression(m_bld, unreal.MaterialExpressionParticleColor)
+    pr = EDITOR.create_material_expression(m_bld, unreal.MaterialExpressionParticleRandom)
+    tm = EDITOR.create_material_expression(m_bld, unreal.MaterialExpressionTime)
+    cr = view_axis_ws(m_bld, (1.0, 0.0, 0.0))
+    cu = view_axis_ws(m_bld, (0.0, 1.0, 0.0))
+    sc = mpc_scalar(m_bld, env_mpc, "PlayerScaleFactor")
+    nf = mpc_scalar(m_bld, env_mpc, "NightFactor")
+    bs_wpo = make_custom(
+        m_bld,
+        """
+            float lifeT = saturate(1.0 - AlphaIn);
+            float scaleF = clamp(ScaleF, 0.75, 4.0);
+            float isScale = step(0.58, Rnd);
+            float angA = Rnd * 6.28318;
+            float angB = frac(Rnd * 11.37) * 6.28318;
+            // Damped 3D underwater bloom: blood clouds expand smoothly in water, scales flutter & drift outward!
+            float spread = (isScale > 0.5 ? lerp(12.0, 68.0, sqrt(lifeT)) : lerp(8.0, 42.0, sqrt(lifeT))) * scaleF;
+            float3 bloom = float3(
+                cos(angA) * sin(angB) * spread,
+                sin(angA) * sin(angB) * spread,
+                cos(angB) * spread * 0.65 + lifeT * lifeT * (isScale > 0.5 ? 210.0 : 340.0)
+            );
+            float sz = isScale > 0.5
+                ? (lerp(5.5, 10.5, frac(Rnd * 5.7)) * scaleF)
+                : (lerp(20.0, 50.0, lifeT) * scaleF * lerp(0.8, 1.3, Rnd));
+            float3 bill = normalize(CamRight) * ((UV.x - 0.5) * sz)
+                        + normalize(CamUp)    * ((0.5 - UV.y) * sz);
+            return bloom + bill;
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("UV", uv, ""), ("AlphaIn", pc, "A"), ("Rnd", pr, ""), ("ScaleF", sc, ""), ("CamRight", cr, ""), ("CamUp", cu, "")],
+    )
+    bs_col = make_custom(
+        m_bld,
+        """
+            float isScale = step(0.58, Rnd);
+            float r = length(UV - 0.5) * 2.0;
+            // Volumetric soft crimson underwater blood cloud (deep oceanic ruby fading into dark wine)
+            float3 bloodCol = lerp(float3(0.58, 0.045, 0.058), float3(0.24, 0.015, 0.028), saturate(r * 0.85));
+            // Sparkling spinning iridescent reef fish scales (flashing pearl silver + turquoise + warm coral gold)
+            float flash = pow(0.5 + 0.5 * sin(PhaseTime * 11.5 + Rnd * 53.0), 3.0);
+            float3 scaleTint = lerp(float3(0.72, 0.92, 0.98), float3(1.00, 0.82, 0.54), frac(Rnd * 7.3));
+            float3 scaleCol = scaleTint * (0.65 + 1.45 * flash);
+            float3 finalCol = lerp(bloodCol, scaleCol, isScale);
+            return lerp(finalCol, finalCol * float3(0.55, 0.72, 0.90), saturate(NightF) * 0.65);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("UV", uv, ""), ("Rnd", pr, ""), ("PhaseTime", tm, ""), ("NightF", nf, "")],
+    )
+    bs_op = make_custom(
+        m_bld,
+        """
+            float isScale = step(0.58, Rnd);
+            float2 p = UV - 0.5;
+            // Organic billowing blood cloud alpha (multi-lobe soft puff — zero hard sphere edges!)
+            float r = length(p) * 2.0;
+            float puff = 0.74 + 0.26 * sin(p.x * 16.0 + Rnd * 27.0) * cos(p.y * 16.0 - Rnd * 19.0);
+            float bloodMask = pow(saturate(1.0 - r), 2.15) * puff * 0.56;
+            // Crisp tumbling diamond-oval fish scale silhouette
+            float spin = PhaseTime * 7.5 + Rnd * 33.0;
+            float cs = cos(spin), sn = sin(spin);
+            float2 rp = float2(p.x * cs - p.y * sn, p.x * sn + p.y * cs);
+            float flipW = max(0.24, abs(cos(spin * 1.4)));
+            float scaleDist = (abs(rp.x) / flipW + abs(rp.y) * 1.35) * 2.4;
+            float scaleMask = smoothstep(1.0, 0.58, scaleDist) * 0.92;
+            float lifeFade = smoothstep(0.0, 0.20, AlphaIn) * saturate(AlphaIn * 1.15);
+            return saturate(lerp(bloodMask, scaleMask, isScale) * lifeFade);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+        [("UV", uv, ""), ("AlphaIn", pc, "A"), ("Rnd", pr, ""), ("PhaseTime", tm, "")],
+    )
+    EDITOR.connect_material_property(bs_wpo, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
+    EDITOR.connect_material_property(bs_col, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    EDITOR.connect_material_property(bs_op, "", unreal.MaterialProperty.MP_OPACITY)
+    finish(m_bld)
+
+    # 7. Duplicate & Configure all 6 Real UE 5.8 GPU Stateless Lightweight Niagara Systems in /Game/Imported/VFX/!
+    niagara_specs = [
+        ("NS_SurfaceBreachBurst",   "/Niagara/DefaultAssets/Templates/Systems/DirectionalBurstLightweight", "DirectionalBurst_1", m_breach, unreal.NiagaraSpriteAlignment.VELOCITY_ALIGNED, 650.0),
+        ("NS_AirborneDropletTrail", "/Niagara/DefaultAssets/Templates/Systems/FountainLightweight",         "Fountain_1",         m_drop,   unreal.NiagaraSpriteAlignment.VELOCITY_ALIGNED, 550.0),
+        ("NS_SplashReentryCrown",   "/Niagara/DefaultAssets/Templates/Systems/DirectionalBurstLightweight", "DirectionalBurst_1", m_crown,  unreal.NiagaraSpriteAlignment.UNALIGNED,        800.0),
+        ("NS_TailBubbleRibbon",     "/Niagara/DefaultAssets/Templates/Systems/FountainLightweight",         "Fountain_1",         m_bub,    unreal.NiagaraSpriteAlignment.UNALIGNED,        500.0),
+        ("NS_MarineSnowPlankton",   "/Niagara/DefaultAssets/Templates/Systems/FountainLightweight",         "Fountain_1",         m_plk,    unreal.NiagaraSpriteAlignment.UNALIGNED,       1200.0),
+        ("NS_CombatBloodScaleBurst","/Niagara/DefaultAssets/Templates/Systems/DirectionalBurstLightweight", "DirectionalBurst_1", m_bld,    unreal.NiagaraSpriteAlignment.UNALIGNED,        550.0),
+    ]
+    for ns_name, tpl_path, em_subname, mat_asset, align_mode, bound_ext in niagara_specs:
+        dst_pkg = f"{vfx_dir}/{ns_name}"
+        if ASSETS.does_asset_exist(dst_pkg):
+            ASSETS.delete_asset(dst_pkg)
+        ns_sys = ASSETS.duplicate_asset(tpl_path, dst_pkg)
+        if ns_sys is None:
+            raise RuntimeError(f"Failed to duplicate Niagara template {tpl_path} -> {dst_pkg}")
+        em = unreal.find_object(ns_sys, em_subname)
+        rend = unreal.find_object(em, "Renderer") if em else None
+        if rend is None:
+            raise RuntimeError(f"Missing Stateless Renderer subobject on {dst_pkg}")
+        rend.set_editor_property("material", mat_asset)
+        rend.set_editor_property("alignment", align_mode)
+        ns_sys.set_editor_property(
+            "fixed_bounds",
+            unreal.Box(unreal.Vector(-bound_ext, -bound_ext, -bound_ext), unreal.Vector(bound_ext, bound_ext, bound_ext)),
+        )
+        ASSETS.save_loaded_asset(ns_sys)
+    unreal.log("PHASE5_NIAGARA_VFX_READY (6 GPU Stateless Systems + 6 Custom Shaders)")
 
 
 # ============================================================================
@@ -3202,7 +3719,7 @@ def main():
         ASSETS.save_loaded_asset(ocean_mesh)
 
     # Phase 4 (#170): Import 11 Above-Water Andaman Archipelago & 4-Biome Skyline Meshes into /Game/Imported/Surface/!
-    reimport_surface_stems = {"SM_KarstIslandStack_A", "SM_KarstIslandStack_B", "SM_KarstIslandStack_C", "SM_MangroveCanopy"}
+    reimport_surface_stems = set()
     surface_nanite_objs = (
         "SM_KarstIslandStack_A.obj",
         "SM_KarstIslandStack_B.obj",
@@ -3238,7 +3755,18 @@ def main():
                 sm_sub.remove_collisions(wpo_mesh)
             ASSETS.save_loaded_asset(wpo_mesh)
 
-    # 5. Build Global Day/Night/Dual-Domain MPC + Subnautica-2 Phase 3 & 4 Photoreal Environment Shaders, Bosses & Mass Boids!
+    # Phase 5 (#174-#175): Import 2-tri SM_PlanktonCard.obj into /Game/Imported/VFX/ (no collision, non-Nanite)
+    if (MESH_DIR / "SM_PlanktonCard.obj").is_file():
+        pcard_pkg = "/Game/Imported/VFX/SM_PlanktonCard"
+        if ASSETS.does_asset_exist(pcard_pkg):
+            ASSETS.delete_asset(pcard_pkg)
+        pcard_mesh = import_static(MESH_DIR / "SM_PlanktonCard.obj", "/Game/Imported/VFX", nanite=False, replace=False)
+        sm_sub = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
+        if sm_sub is not None:
+            sm_sub.remove_collisions(pcard_mesh)
+        ASSETS.save_loaded_asset(pcard_mesh)
+
+    # 5. Build Global Day/Night/Dual-Domain MPC + Subnautica-2 Phase 3, 4 & 5 Photoreal Environment Shaders, Niagara VFX, Bosses & Mass Boids!
     env_mpc = create_environment_mpc()
     build_surface_archipelago_materials(rock_alb, rock_nrm, rock_orm, sand_alb, sand_nrm, sand_orm, kelp_alb, kelp_nrm, env_mpc=env_mpc)
     build_seabed_sand_material(sand_alb, sand_nrm, sand_orm, rock_alb, rock_nrm, coral_alb, caustics_tex, env_mpc=env_mpc)
@@ -3260,6 +3788,7 @@ def main():
     build_volumetric_cloud_material(env_mpc=env_mpc)
     build_god_ray_material(env_mpc=env_mpc)
     build_translucent_vfx_materials(env_mpc=env_mpc)
+    build_phase5_niagara_vfx_suite(env_mpc=env_mpc)
 
     # 6. Iridescent Wet-Scaled Reef AI Fish (Coral Hind fallback, Rival).
     build_wet_reef_fish_material(

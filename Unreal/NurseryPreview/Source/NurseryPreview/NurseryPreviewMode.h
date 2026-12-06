@@ -15,6 +15,7 @@ class USkyAtmosphereComponent;
 class UExponentialHeightFogComponent;
 class UVolumetricCloudComponent;
 class UMaterialParameterCollection;
+class UNiagaraSystem;
 
 UCLASS()
 class NURSERYPREVIEW_API ANurseryPreviewMode : public AGameModeBase
@@ -326,6 +327,13 @@ public:
     int32 GetAboveWaterVistaActorCount() const { return AboveWaterVistaActors.Num(); }
     int32 GetActiveSeabirdCount() const { return SeabirdOrbits.Num(); }
     int32 GetCoastalExclusionZoneCount() const { return CoastalExclusionZones.Num(); }
+    // Phase 5 (#174-#177): Niagara GPU Fluid VFX & 2,048+ GPU Plankton Field
+    void SpawnSurfaceBreachVFX(const FVector& SurfaceLoc, const FVector& LaunchVel, float ScaleFactor);
+    void SpawnSplashReentryVFX(const FVector& SurfaceLoc, float ImpactSpeed, float ScaleFactor, bool bSpearDive);
+    void SpawnCoastalDeflectVFX(const FVector& SurfaceLoc, const FVector& PushNormal, float ScaleFactor);
+    int32 GetActivePlanktonCardCount() const;
+    bool HasAllPhase5NiagaraAssets() const;
+    int32 GetLegacySphereVfxCount() const { return BloodPlumes.Num(); }
 
 protected:
     virtual void BeginPlay() override;
@@ -556,6 +564,13 @@ private:
 
     // AAA Phase B Visual Overhaul state (#140-#145)
     UPROPERTY(Transient) TObjectPtr<UMaterialParameterCollection> EnvMpc = nullptr;
+    // Phase 5 (#174-#175): Cached GPU Stateless Niagara Fluid Systems
+    UPROPERTY(Transient) TObjectPtr<UNiagaraSystem> NsSurfaceBreachBurst = nullptr;
+    UPROPERTY(Transient) TObjectPtr<UNiagaraSystem> NsAirborneDropletTrail = nullptr;
+    UPROPERTY(Transient) TObjectPtr<UNiagaraSystem> NsSplashReentryCrown = nullptr;
+    UPROPERTY(Transient) TObjectPtr<UNiagaraSystem> NsTailBubbleRibbon = nullptr;
+    UPROPERTY(Transient) TObjectPtr<UNiagaraSystem> NsMarineSnowPlankton = nullptr;
+    UPROPERTY(Transient) TObjectPtr<UNiagaraSystem> NsCombatBloodScaleBurst = nullptr;
     TWeakObjectPtr<UInstancedStaticMeshComponent> MassBoidsMesh;
     TArray<FMassBoid> MassBoids;
     TArray<FTransform> MassBoidTransforms;

@@ -36,6 +36,17 @@ namespace NurseryAudio
     void PlaySpatialRivalCue(UWorld* World, const FVector& SourceLoc, const FVector& ListenerLoc, const FVector& ListenerRight);
     void PlaySpatialBossRoar(UWorld* World, const FVector& SourceLoc, const FVector& ListenerLoc, const FVector& ListenerRight, bool bEnraged = false);
     void PlaySpatialBiteHit(UWorld* World, const FVector& SourceLoc, const FVector& ListenerLoc, const FVector& ListenerRight);
+
+    // Phase 5 (#176): Dramatic Relief Dual-Medium Audio, 5 Surface SFX & Dynamic Kaiju Bass Scaling
+    void SetPlayerScaleRatio(float ScaleRatio);
+    float GetActiveKaijuPitch();
+    float GetSurfaceAmbienceBlend();
+    void PlaySurfaceBreach(UWorld* World, float ScaleRatio = -1.f);
+    void PlayAirWhoosh(UWorld* World, float ScaleRatio = -1.f);
+    void PlayWaterSplashReentry(UWorld* World, bool bSpearDive, float ScaleRatio = -1.f);
+    void PlaySurfaceSkimRipple(UWorld* World, float ScaleRatio = -1.f);
+    void PlayCoastalSplashDeflect(UWorld* World, float ScaleRatio = -1.f);
+
     void UpdateUnderwaterAmbience(UWorld* World, float DepthMeters, bool bPaused, bool bInHub = false,
-        bool bThreatened = false, bool bFrenzy = false);
+        bool bThreatened = false, bool bFrenzy = false, bool bCameraAboveWater = false, float PlayerScaleRatio = 1.0f);
 }

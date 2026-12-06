@@ -39,10 +39,31 @@ namespace
     TArray<int16> FrenzyMusicLoopPcm;
     float CurrentFrenzyGain = 0.f;
 
+    // Phase 5 (#176): Channel 6 Surface Ambience (Surf Waves + Tropical Breeze + Distant Seabirds) & Kaiju Bass Scaling
+    TWeakObjectPtr<UAudioComponent> SurfaceAmbienceComponent;
+    TWeakObjectPtr<USoundWaveProcedural> SurfaceAmbienceWave;
+    TArray<int16> SurfaceAmbienceLoopPcm;
+    float CurrentSurfaceBlend = 0.f;
+    float GPlayerScaleRatio = 1.0f;
+
     double LastDangerPulseTime = -10.0;
     double LastHoverSfxTime = -10.0;
+    double LastSkimRippleTime = -10.0;
+    double LastCoastalSplashTime = -10.0;
 
-    void PlayPCM(UWorld* World, const TArray<int16>& Samples, float Volume = 0.65f)
+    float ComputeKaijuPitch(float ScaleRatio)
+    {
+        const float Effective = ScaleRatio > 0.f ? ScaleRatio : GPlayerScaleRatio;
+        return FMath::Clamp(1.0f / FMath::Pow(FMath::Max(0.75f, Effective), 0.42f), 0.44f, 1.12f);
+    }
+
+    float ComputeKaijuVolumeBoost(float ScaleRatio)
+    {
+        const float Effective = ScaleRatio > 0.f ? ScaleRatio : GPlayerScaleRatio;
+        return FMath::Clamp(1.0f + FMath::Max(0.f, Effective - 1.0f) * 0.08f, 1.0f, 1.28f);
+    }
+
+    void PlayPCM(UWorld* World, const TArray<int16>& Samples, float Volume = 0.65f, float Pitch = 1.0f)
     {
         if (!World || Samples.Num() == 0 || IsRunningCommandlet())
             return;
@@ -61,12 +82,12 @@ namespace
         Wave->SoundGroup = SOUNDGROUP_Effects;
         Wave->bLooping = false;
         Wave->QueueAudio(reinterpret_cast<const uint8*>(Samples.GetData()), Samples.Num() * sizeof(int16));
-        UGameplayStatics::PlaySound2D(World, Wave, FinalVol);
+        UGameplayStatics::PlaySound2D(World, Wave, FinalVol, FMath::Clamp(Pitch, 0.35f, 1.75f));
     }
 
-    // #149 True 3D Binaural/Stereo Spatialization + Distance Muffle + 4-Biome Acoustic Reverb!
+    // #149 True 3D Binaural/Stereo Spatialization + Distance Muffle + 4-Biome Acoustic Reverb + Kaiju Pitch!
     void PlaySpatialPCM(UWorld* World, const TArray<int16>& MonoSamples, const FVector& SourceLoc,
-        const FVector& ListenerLoc, const FVector& ListenerRight, float MaxRange, float Volume = 0.72f)
+        const FVector& ListenerLoc, const FVector& ListenerRight, float MaxRange, float Volume = 0.72f, float Pitch = 1.0f)
     {
         if (!World || MonoSamples.Num() == 0 || IsRunningCommandlet())
             return;
@@ -170,7 +191,7 @@ namespace
         Wave->SoundGroup = SOUNDGROUP_Effects;
         Wave->bLooping = false;
         Wave->QueueAudio(reinterpret_cast<const uint8*>(Stereo.GetData()), Stereo.Num() * sizeof(int16));
-        UGameplayStatics::PlaySound2D(World, Wave, FinalVol);
+        UGameplayStatics::PlaySound2D(World, Wave, FinalVol, FMath::Clamp(Pitch, 0.35f, 1.75f));
     }
 
     TArray<int16> MakeBossRoarSound(bool bEnraged)
@@ -803,6 +824,197 @@ namespace
         }
         return Out;
     }
+
+    // Phase 5 (#176): Channel 6 — Seamless 6-second Andaman Surface Ambience (Ocean Surf + Tropical Sea Breeze + Distant Seabirds)
+    TArray<int16> MakeSurfaceAmbienceLoop()
+    {
+        constexpr float Duration = 6.0f;
+        const int32 Count = FMath::RoundToInt(SampleRate * Duration);
+        TArray<int16> Out;
+        Out.SetNumUninitialized(Count);
+        FRandomStream Rng(5193);
+
+        float SurfLp = 0.f;
+        float SurfLp2 = 0.f;
+        float BreezeLp = 0.f;
+        float BreezeHpPrev = 0.f;
+        float GullPhase = 0.f;
+
+        for (int32 i = 0; i < Count; ++i)
+        {
+            const float Sec = static_cast<float>(i) / static_cast<float>(SampleRate);
+            const float T = Sec / Duration;
+            const float White = Rng.FRandRange(-1.f, 1.f);
+
+            // Rolling turquoise ocean surf waves (two staggered crests across 6 seconds)
+            SurfLp = FMath::Lerp(SurfLp, White, 0.085f);
+            SurfLp2 = FMath::Lerp(SurfLp2, SurfLp, 0.12f);
+            const float WaveCrest = 0.45f + 0.35f * FMath::Sin(UE_TWO_PI * T * 1.0f) + 0.20f * FMath::Sin(UE_TWO_PI * T * 2.0f + 1.1f);
+            const float Surf = SurfLp2 * 1.55f * WaveCrest;
+
+            // Crisp airy tropical sea breeze (band-pass filtered shimmer)
+            BreezeLp = FMath::Lerp(BreezeLp, White, 0.34f);
+            const float BreezeBand = BreezeLp - BreezeHpPrev * 0.72f;
+            BreezeHpPrev = BreezeLp;
+            const float BreezeSwell = 0.58f + 0.42f * FMath::Sin(UE_TWO_PI * T * 1.0f + 2.2f);
+            const float Breeze = BreezeBand * 0.22f * BreezeSwell;
+
+            // Subtle distant Andaman sea-tern / gull glides at Sec=1.35..1.85 and Sec=4.10..4.55
+            float Gull = 0.f;
+            auto SampleGull = [&](float StartSec, float LenSec, float HighHz, float LowHz, float Gain)
+            {
+                if (Sec >= StartSec && Sec < StartSec + LenSec)
+                {
+                    const float Gt = (Sec - StartSec) / LenSec;
+                    const float Hz = FMath::Lerp(HighHz, LowHz, Gt * Gt) + 45.f * FMath::Sin(UE_TWO_PI * Gt * 3.0f);
+                    GullPhase += UE_TWO_PI * Hz / SampleRate;
+                    const float Env = FMath::Sin(PI * Gt) * FMath::Exp(-1.6f * Gt);
+                    Gull += (FMath::Sin(GullPhase) * 0.75f + FMath::Sin(GullPhase * 2.f) * 0.20f) * Env * Gain;
+                }
+            };
+            SampleGull(1.30f, 0.48f, 1980.f, 1340.f, 0.055f);
+            SampleGull(4.05f, 0.42f, 1820.f, 1280.f, 0.042f);
+
+            const float SeamFade = FMath::Min(1.f, FMath::Min(T * 18.f, (1.f - T) * 18.f));
+            const float Sample = (Surf + Breeze + Gull) * SeamFade;
+            Out[i] = static_cast<int16>(FMath::Clamp(Sample, -1.f, 1.f) * 24000.f);
+        }
+        return Out;
+    }
+
+    // Phase 5 (#176): 5 Cached Procedural Surface SFX
+    TArray<int16> MakeSurfaceBreachSound()
+    {
+        // Explosive refreshing water-surface rupture + foaming upward spray hiss + bright aquatic lift!
+        const int32 Count = FMath::RoundToInt(SampleRate * 0.54f);
+        TArray<int16> Out;
+        Out.SetNumUninitialized(Count);
+        FRandomStream Rng(5401);
+        float LowN = 0.f, HighN = 0.f, HpPrev = 0.f;
+        float SubP = 0.f, LiftP = 0.f;
+        for (int32 i = 0; i < Count; ++i)
+        {
+            const float T = static_cast<float>(i) / static_cast<float>(Count);
+            const float W = Rng.FRandRange(-1.f, 1.f);
+            LowN = FMath::Lerp(LowN, W, 0.12f);
+            HighN = FMath::Lerp(HighN, W, 0.62f);
+            const float Spray = HighN - HpPrev * 0.65f;
+            HpPrev = HighN;
+            SubP += UE_TWO_PI * FMath::Lerp(165.f, 64.f, T) / SampleRate;
+            LiftP += UE_TWO_PI * FMath::Lerp(280.f, 690.f, FMath::Sqrt(T)) / SampleRate;
+            const float BurstEnv = FMath::SmoothStep(0.f, 1.f, T * 34.f) * FMath::Exp(-4.2f * T);
+            const float SprayEnv = FMath::SmoothStep(0.f, 1.f, T * 18.f) * FMath::Exp(-2.6f * T) * (1.f - T);
+            const float Sample = BurstEnv * (FMath::Sin(SubP) * 0.42f + LowN * 0.46f)
+                + SprayEnv * (Spray * 0.58f + FMath::Sin(LiftP) * 0.14f);
+            Out[i] = static_cast<int16>(FMath::Clamp(Sample, -1.f, 1.f) * 29000.f);
+        }
+        return Out;
+    }
+
+    TArray<int16> MakeAirWhooshSound()
+    {
+        // Silky open-air wind rush & weightless aerial glide whoosh near breach apex!
+        const int32 Count = FMath::RoundToInt(SampleRate * 0.42f);
+        TArray<int16> Out;
+        Out.SetNumUninitialized(Count);
+        FRandomStream Rng(5402);
+        float Lp = 0.f, HpPrev = 0.f;
+        for (int32 i = 0; i < Count; ++i)
+        {
+            const float T = static_cast<float>(i) / static_cast<float>(Count);
+            const float W = Rng.FRandRange(-1.f, 1.f);
+            const float Cutoff = FMath::Lerp(0.16f, 0.42f, FMath::Sin(PI * T));
+            Lp = FMath::Lerp(Lp, W, Cutoff);
+            const float Band = Lp - HpPrev * 0.78f;
+            HpPrev = Lp;
+            const float Env = FMath::Sin(PI * T) * FMath::Sin(PI * T);
+            Out[i] = static_cast<int16>(FMath::Clamp(Band * Env * 0.85f, -1.f, 1.f) * 26000.f);
+        }
+        return Out;
+    }
+
+    TArray<int16> MakeWaterSplashReentrySound(bool bSpearDive)
+    {
+        // Spear Dive = sleek slicing entry + rushing bubble vortex + sparkling harmonic reward!
+        // Belly-Flop = huge booming cannonball surface clap + churning sub-bass shockwave!
+        const int32 Count = FMath::RoundToInt(SampleRate * (bSpearDive ? 0.64f : 0.76f));
+        TArray<int16> Out;
+        Out.SetNumUninitialized(Count);
+        FRandomStream Rng(bSpearDive ? 5403 : 5404);
+        float LowN = 0.f, MidN = 0.f, SubP = 0.f, VortexP = 0.f, ChimeP = 0.f;
+        for (int32 i = 0; i < Count; ++i)
+        {
+            const float T = static_cast<float>(i) / static_cast<float>(Count);
+            const float W = Rng.FRandRange(-1.f, 1.f);
+            LowN = FMath::Lerp(LowN, W, bSpearDive ? 0.14f : 0.08f);
+            MidN = FMath::Lerp(MidN, W, bSpearDive ? 0.44f : 0.32f);
+            SubP += UE_TWO_PI * (bSpearDive ? FMath::Lerp(180.f, 68.f, T) : FMath::Lerp(132.f, 38.f, FMath::Sqrt(T))) / SampleRate;
+            VortexP += UE_TWO_PI * FMath::Lerp(240.f, 520.f, T) / SampleRate;
+            ChimeP += UE_TWO_PI * 783.99f / SampleRate;
+
+            const float ImpactEnv = FMath::SmoothStep(0.f, 1.f, T * 50.f) * FMath::Exp((bSpearDive ? -5.8f : -3.2f) * T);
+            const float FoamEnv = FMath::SmoothStep(0.f, 1.f, T * 16.f) * FMath::Exp(-2.8f * T) * (1.f - T);
+            float Sample = 0.f;
+            if (bSpearDive)
+            {
+                const float Vortex = FMath::Sin(VortexP) * FoamEnv * 0.16f;
+                const float Reward = T > 0.10f ? FMath::Sin(ChimeP) * FMath::Exp(-6.5f * (T - 0.10f)) * 0.18f : 0.f;
+                Sample = ImpactEnv * (FMath::Sin(SubP) * 0.36f + MidN * 0.48f) + FoamEnv * LowN * 0.40f + Vortex + Reward;
+            }
+            else
+            {
+                const float Clap = FMath::Exp(-24.f * T) * MidN * 0.72f;
+                Sample = Clap + ImpactEnv * (FMath::Sin(SubP) * 0.62f + LowN * 0.56f) + FoamEnv * MidN * 0.38f;
+            }
+            Out[i] = static_cast<int16>(FMath::Clamp(Sample, -1.f, 1.f) * 29500.f);
+        }
+        return Out;
+    }
+
+    TArray<int16> MakeSurfaceSkimRippleSound()
+    {
+        // Delicate frothy dorsal-fin wave-crest slicing & water lapping!
+        const int32 Count = FMath::RoundToInt(SampleRate * 0.24f);
+        TArray<int16> Out;
+        Out.SetNumUninitialized(Count);
+        FRandomStream Rng(5405);
+        float Lp = 0.f, HpPrev = 0.f, BubP = 0.f;
+        for (int32 i = 0; i < Count; ++i)
+        {
+            const float T = static_cast<float>(i) / static_cast<float>(Count);
+            const float W = Rng.FRandRange(-1.f, 1.f);
+            Lp = FMath::Lerp(Lp, W, 0.38f);
+            const float Crisp = Lp - HpPrev * 0.62f;
+            HpPrev = Lp;
+            BubP += UE_TWO_PI * FMath::Lerp(480.f, 820.f, T) / SampleRate;
+            const float Env = FMath::Sin(PI * T) * FMath::Exp(-1.8f * T);
+            const float Sample = (Crisp * 0.42f + FMath::Sin(BubP) * 0.10f) * Env;
+            Out[i] = static_cast<int16>(FMath::Clamp(Sample, -1.f, 1.f) * 24000.f);
+        }
+        return Out;
+    }
+
+    TArray<int16> MakeCoastalSplashDeflectSound()
+    {
+        // Foaming karst-cliff surf rebound & gentle watery current deflection!
+        const int32 Count = FMath::RoundToInt(SampleRate * 0.36f);
+        TArray<int16> Out;
+        Out.SetNumUninitialized(Count);
+        FRandomStream Rng(5406);
+        float LowN = 0.f, HighN = 0.f, SubP = 0.f;
+        for (int32 i = 0; i < Count; ++i)
+        {
+            const float T = static_cast<float>(i) / static_cast<float>(Count);
+            const float W = Rng.FRandRange(-1.f, 1.f);
+            LowN = FMath::Lerp(LowN, W, 0.12f);
+            HighN = FMath::Lerp(HighN, W, 0.48f);
+            SubP += UE_TWO_PI * FMath::Lerp(110.f, 58.f, T) / SampleRate;
+            const float Env = FMath::SmoothStep(0.f, 1.f, T * 26.f) * FMath::Exp(-3.6f * T) * (1.f - T);
+            const float Sample = Env * (LowN * 0.46f + HighN * 0.32f + FMath::Sin(SubP) * 0.28f);
+            Out[i] = static_cast<int16>(FMath::Clamp(Sample, -1.f, 1.f) * 27500.f);
+        }
+        return Out;
+    }
 }
 
 namespace NurseryAudio
@@ -830,9 +1042,21 @@ namespace NurseryAudio
     void PlayUiSpeciesSwap(UWorld* World) { static const TArray<int16> P = MakeSpeciesSwapSound(); PlayPCM(World, P, 0.58f); }
     void PlayDivePlunge(UWorld* World)    { static const TArray<int16> P = MakeDivePlungeSound(); PlayPCM(World, P, 0.72f); }
 
-    void PlayBiteHit(UWorld* World)  { static const TArray<int16> P = MakeBiteSound(true); PlayPCM(World, P, 0.78f); }
-    void PlayBiteMiss(UWorld* World) { static const TArray<int16> P = MakeBiteSound(false); PlayPCM(World, P, 0.46f); }
-    void PlaySwallow(UWorld* World)  { static const TArray<int16> P = MakeSwallowSound(); PlayPCM(World, P, 0.68f); }
+    void PlayBiteHit(UWorld* World)
+    {
+        static const TArray<int16> P = MakeBiteSound(true);
+        PlayPCM(World, P, 0.78f * ComputeKaijuVolumeBoost(-1.f), ComputeKaijuPitch(-1.f));
+    }
+    void PlayBiteMiss(UWorld* World)
+    {
+        static const TArray<int16> P = MakeBiteSound(false);
+        PlayPCM(World, P, 0.46f, ComputeKaijuPitch(-1.f));
+    }
+    void PlaySwallow(UWorld* World)
+    {
+        static const TArray<int16> P = MakeSwallowSound();
+        PlayPCM(World, P, 0.68f * ComputeKaijuVolumeBoost(-1.f), FMath::Lerp(1.0f, ComputeKaijuPitch(-1.f), 0.65f));
+    }
     void PlayGrowth(UWorld* World)   { static const TArray<int16> P = MakeGrowthArpeggio(); PlayPCM(World, P, 0.72f); }
     void PlayRivalCue(UWorld* World) { static const TArray<int16> P = MakeTone(145.f, 88.f, 0.34f, 0.44f); PlayPCM(World, P, 0.72f); }
     void PlayNestCue(UWorld* World)  { static const TArray<int16> P = MakeChord(523.2f, 659.2f, 0.28f, 0.26f); PlayPCM(World, P, 0.58f); }
@@ -927,19 +1151,90 @@ namespace NurseryAudio
     void PlaySpatialBiteHit(UWorld* World, const FVector& SourceLoc, const FVector& ListenerLoc, const FVector& ListenerRight)
     {
         static const TArray<int16> P = MakeBiteSound(true);
-        PlaySpatialPCM(World, P, SourceLoc, ListenerLoc, ListenerRight, 1200.f, 0.80f);
+        PlaySpatialPCM(World, P, SourceLoc, ListenerLoc, ListenerRight, 1200.f,
+            0.80f * ComputeKaijuVolumeBoost(-1.f), ComputeKaijuPitch(-1.f));
     }
 
-    void UpdateUnderwaterAmbience(UWorld* World, float DepthMeters, bool bPaused, bool bInHub, bool bThreatened, bool bFrenzy)
+    // Phase 5 (#176): Kaiju Bass Scaling & 5 Cached Surface SFX
+    void SetPlayerScaleRatio(float ScaleRatio)
     {
+        GPlayerScaleRatio = FMath::Clamp(ScaleRatio, 0.5f, 12.0f);
+    }
+
+    float GetActiveKaijuPitch()
+    {
+        return ComputeKaijuPitch(GPlayerScaleRatio);
+    }
+
+    float GetSurfaceAmbienceBlend()
+    {
+        return CurrentSurfaceBlend;
+    }
+
+    void PlaySurfaceBreach(UWorld* World, float ScaleRatio)
+    {
+        static const TArray<int16> P = MakeSurfaceBreachSound();
+        PlayPCM(World, P, 0.84f * ComputeKaijuVolumeBoost(ScaleRatio), ComputeKaijuPitch(ScaleRatio));
+    }
+
+    void PlayAirWhoosh(UWorld* World, float ScaleRatio)
+    {
+        static const TArray<int16> P = MakeAirWhooshSound();
+        PlayPCM(World, P, 0.54f, FMath::Lerp(1.0f, ComputeKaijuPitch(ScaleRatio), 0.45f));
+    }
+
+    void PlayWaterSplashReentry(UWorld* World, bool bSpearDive, float ScaleRatio)
+    {
+        static const TArray<int16> PSpear = MakeWaterSplashReentrySound(true);
+        static const TArray<int16> PBelly = MakeWaterSplashReentrySound(false);
+        const float BaseVol = bSpearDive ? 0.80f : 0.94f;
+        PlayPCM(World, bSpearDive ? PSpear : PBelly,
+            BaseVol * ComputeKaijuVolumeBoost(ScaleRatio), ComputeKaijuPitch(ScaleRatio));
+    }
+
+    void PlaySurfaceSkimRipple(UWorld* World, float ScaleRatio)
+    {
+        if (!World)
+            return;
+        const double Now = World->GetTimeSeconds();
+        if (Now - LastSkimRippleTime < 0.42)
+            return;
+        LastSkimRippleTime = Now;
+        static const TArray<int16> P = MakeSurfaceSkimRippleSound();
+        PlayPCM(World, P, 0.34f, FMath::Lerp(1.0f, ComputeKaijuPitch(ScaleRatio), 0.35f));
+    }
+
+    void PlayCoastalSplashDeflect(UWorld* World, float ScaleRatio)
+    {
+        if (!World)
+            return;
+        const double Now = World->GetTimeSeconds();
+        if (Now - LastCoastalSplashTime < 0.38)
+            return;
+        LastCoastalSplashTime = Now;
+        static const TArray<int16> P = MakeCoastalSplashDeflectSound();
+        PlayPCM(World, P, 0.62f * ComputeKaijuVolumeBoost(ScaleRatio), ComputeKaijuPitch(ScaleRatio));
+    }
+
+    void UpdateUnderwaterAmbience(UWorld* World, float DepthMeters, bool bPaused, bool bInHub, bool bThreatened, bool bFrenzy,
+        bool bCameraAboveWater, float PlayerScaleRatio)
+    {
+        SetPlayerScaleRatio(PlayerScaleRatio);
+
+        // Smooth 0.18s Dramatic Relief crossfade (speed 14.0 -> ~93% blend in 0.18s) even in smoke tests!
+        const float AudioDt = World ? FMath::Clamp(World->GetDeltaSeconds(), 0.016f, 0.06f) : 0.016f;
+        const float TargetSurface = (bCameraAboveWater && !bInHub) ? 1.0f : 0.0f;
+        CurrentSurfaceBlend = FMath::FInterpTo(CurrentSurfaceBlend, TargetSurface, AudioDt, 14.0f);
+
         if (!World || IsRunningCommandlet())
             return;
 
-        if (AmbienceLoopPcm.Num() == 0)     AmbienceLoopPcm = MakeUnderwaterAmbienceLoop();
-        if (HubMusicLoopPcm.Num() == 0)     HubMusicLoopPcm = MakeChillHubMusicLoop();
-        if (ExploreMusicLoopPcm.Num() == 0) ExploreMusicLoopPcm = MakeExploreMusicLoop();
-        if (DangerMusicLoopPcm.Num() == 0)  DangerMusicLoopPcm = MakeDangerMusicLoop();
-        if (FrenzyMusicLoopPcm.Num() == 0)  FrenzyMusicLoopPcm = MakeFrenzyMusicLoop();
+        if (AmbienceLoopPcm.Num() == 0)        AmbienceLoopPcm = MakeUnderwaterAmbienceLoop();
+        if (SurfaceAmbienceLoopPcm.Num() == 0) SurfaceAmbienceLoopPcm = MakeSurfaceAmbienceLoop();
+        if (HubMusicLoopPcm.Num() == 0)        HubMusicLoopPcm = MakeChillHubMusicLoop();
+        if (ExploreMusicLoopPcm.Num() == 0)    ExploreMusicLoopPcm = MakeExploreMusicLoop();
+        if (DangerMusicLoopPcm.Num() == 0)     DangerMusicLoopPcm = MakeDangerMusicLoop();
+        if (FrenzyMusicLoopPcm.Num() == 0)     FrenzyMusicLoopPcm = MakeFrenzyMusicLoop();
 
         auto SpawnLoopStream = [&](const TArray<int16>& Pcm, ESoundGroup Group, float InitVol,
             TWeakObjectPtr<USoundWaveProcedural>& OutWave, TWeakObjectPtr<UAudioComponent>& OutComp)
@@ -968,6 +1263,7 @@ namespace NurseryAudio
                 CompPtr.Reset();
             };
             StopOld(AmbienceComponent);
+            StopOld(SurfaceAmbienceComponent);
             StopOld(HubMusicComponent);
             StopOld(ExploreMusicComponent);
             StopOld(DangerMusicComponent);
@@ -980,6 +1276,7 @@ namespace NurseryAudio
             CurrentFrenzyGain = 0.f;
 
             SpawnLoopStream(AmbienceLoopPcm, SOUNDGROUP_Default, 0.24f, AmbienceWave, AmbienceComponent);
+            SpawnLoopStream(SurfaceAmbienceLoopPcm, SOUNDGROUP_Default, 0.001f, SurfaceAmbienceWave, SurfaceAmbienceComponent);
             SpawnLoopStream(HubMusicLoopPcm, SOUNDGROUP_Music, 0.005f, HubMusicWave, HubMusicComponent);
             SpawnLoopStream(ExploreMusicLoopPcm, SOUNDGROUP_Music, 0.005f, ExploreMusicWave, ExploreMusicComponent);
             SpawnLoopStream(DangerMusicLoopPcm, SOUNDGROUP_Music, 0.005f, DangerMusicWave, DangerMusicComponent);
@@ -996,54 +1293,69 @@ namespace NurseryAudio
             }
         };
         KeepLoopFed(AmbienceWave, AmbienceLoopPcm);
+        KeepLoopFed(SurfaceAmbienceWave, SurfaceAmbienceLoopPcm);
         KeepLoopFed(HubMusicWave, HubMusicLoopPcm);
         KeepLoopFed(ExploreMusicWave, ExploreMusicLoopPcm);
         KeepLoopFed(DangerMusicWave, DangerMusicLoopPcm);
         KeepLoopFed(FrenzyMusicWave, FrenzyMusicLoopPcm);
 
         const float AmbScale = GMasterVolume * GAmbienceVolume;
+        const float DepthFrac = FMath::Clamp(DepthMeters / 22.f, 0.f, 1.f);
+
+        // Channel 1: Underwater Muffled Reef Ambience (ducks smoothly to 12% when CameraEye breaks into air!)
         if (UAudioComponent* Comp = AmbienceComponent.Get())
         {
-            const float DepthFrac = FMath::Clamp(DepthMeters / 22.f, 0.f, 1.f);
             const float ReverbPitch = GActiveBiomeReverb == 1 ? 0.86f
                 : (GActiveBiomeReverb == 2 ? 0.90f : (GActiveBiomeReverb == 3 ? 1.08f : 1.0f));
             const float BaseVol = bInHub ? 0.26f : (bPaused ? 0.11f : FMath::Lerp(0.24f, 0.36f, DepthFrac));
+            const float UnderDuck = FMath::Lerp(1.0f, 0.12f, CurrentSurfaceBlend);
             const float TargetPitch = bPaused ? 0.84f : (FMath::Lerp(1.06f, 0.78f, DepthFrac) * ReverbPitch);
-            Comp->SetVolumeMultiplier(FMath::Max(0.001f, BaseVol * AmbScale));
+            Comp->SetVolumeMultiplier(FMath::Max(0.001f, BaseVol * UnderDuck * AmbScale));
             Comp->SetPitchMultiplier(TargetPitch);
         }
 
-        // Adaptive 4-Track Dynamic Soundtrack (#61 + #92 Danger Ducking + #137 Adaptive Layers)!
+        // Channel 6 (#176): Dramatic Relief Surface Ambience (Ocean Surf + Sea Breeze + Distant Seabirds)
+        if (UAudioComponent* SurfComp = SurfaceAmbienceComponent.Get())
+        {
+            const float SurfVol = (bPaused ? 0.12f : 0.34f) * CurrentSurfaceBlend;
+            SurfComp->SetVolumeMultiplier(FMath::Max(0.0005f, SurfVol * AmbScale));
+            SurfComp->SetPitchMultiplier(GActiveBiomeReverb == 1 ? 0.92f : 1.02f);
+        }
+
+        // Adaptive 4-Track Dynamic Soundtrack (#61 + #92 Danger Ducking + #137 + #176 Dramatic Relief Open-Air Presence!)
         const bool bActivePlay = !bInHub && !bPaused;
+        const float AirPresenceBoost = FMath::Lerp(1.0f, 1.18f, CurrentSurfaceBlend);
         const float TargetHub     = bInHub ? 0.25f : (bPaused ? 0.06f : 0.0f);
         // Explore ducks cleanly to 0.03 (~14% of normal) when Threatened or Frenzy so predator/combat cues cut through!
-        const float TargetExplore = bActivePlay ? (bFrenzy ? 0.02f : (bThreatened ? 0.03f : 0.21f)) : 0.0f;
-        const float TargetDanger  = (bActivePlay && bThreatened && !bFrenzy) ? 0.27f : 0.0f;
-        const float TargetFrenzy  = (bActivePlay && bFrenzy) ? 0.29f : 0.0f;
+        const float TargetExplore = bActivePlay ? ((bFrenzy ? 0.02f : (bThreatened ? 0.03f : 0.21f)) * AirPresenceBoost) : 0.0f;
+        const float TargetDanger  = (bActivePlay && bThreatened && !bFrenzy) ? (0.27f * AirPresenceBoost) : 0.0f;
+        const float TargetFrenzy  = (bActivePlay && bFrenzy) ? (0.29f * AirPresenceBoost) : 0.0f;
 
-        const float AudioDt = FMath::Clamp(World->GetDeltaSeconds(), 0.001f, 0.05f);
         CurrentHubGain     = FMath::FInterpTo(CurrentHubGain,     TargetHub,     AudioDt, 3.4f);
         CurrentExploreGain = FMath::FInterpTo(CurrentExploreGain, TargetExplore, AudioDt, 3.4f);
         CurrentDangerGain  = FMath::FInterpTo(CurrentDangerGain,  TargetDanger,  AudioDt, 5.2f);
         CurrentFrenzyGain  = FMath::FInterpTo(CurrentFrenzyGain,  TargetFrenzy,  AudioDt, 5.8f);
 
-        if (UAudioComponent* C = HubMusicComponent.Get())
+        // Native UE Low-Pass Filter sweeps wide open (950-2400 Hz underwater -> 18,500 Hz open sky!) for crisp Dramatic Relief!
+        const float UnderMusicLpf = FMath::Lerp(2400.f, 950.f, DepthFrac);
+        const float MusicLpfHz = FMath::Lerp(UnderMusicLpf, 18500.f, CurrentSurfaceBlend);
+        const float AirSparklePitch = FMath::Lerp(1.0f, 1.022f, CurrentSurfaceBlend);
+
+        auto ApplyMusicFilter = [&](UAudioComponent* Comp, float Gain, float Pitch)
         {
-            C->SetVolumeMultiplier(FMath::Max(0.0005f, CurrentHubGain * AmbScale));
-            C->SetPitchMultiplier(bPaused ? 0.94f : 1.0f);
-        }
-        if (UAudioComponent* C = ExploreMusicComponent.Get())
-        {
-            C->SetVolumeMultiplier(FMath::Max(0.0005f, CurrentExploreGain * AmbScale));
-            C->SetPitchMultiplier(FMath::Lerp(1.02f, 0.96f, FMath::Clamp(DepthMeters / 22.f, 0.f, 1.f)));
-        }
-        if (UAudioComponent* C = DangerMusicComponent.Get())
-        {
-            C->SetVolumeMultiplier(FMath::Max(0.0005f, CurrentDangerGain * AmbScale));
-        }
-        if (UAudioComponent* C = FrenzyMusicComponent.Get())
-        {
-            C->SetVolumeMultiplier(FMath::Max(0.0005f, CurrentFrenzyGain * AmbScale));
-        }
+            if (!Comp)
+                return;
+            Comp->SetVolumeMultiplier(FMath::Max(0.0005f, Gain * AmbScale));
+            Comp->SetPitchMultiplier(Pitch);
+            Comp->SetLowPassFilterEnabled(!bInHub);
+            if (!bInHub)
+                Comp->SetLowPassFilterFrequency(MusicLpfHz);
+        };
+
+        ApplyMusicFilter(HubMusicComponent.Get(), CurrentHubGain, bPaused ? 0.94f : 1.0f);
+        ApplyMusicFilter(ExploreMusicComponent.Get(), CurrentExploreGain,
+            FMath::Lerp(1.02f, 0.96f, DepthFrac) * AirSparklePitch);
+        ApplyMusicFilter(DangerMusicComponent.Get(), CurrentDangerGain, AirSparklePitch);
+        ApplyMusicFilter(FrenzyMusicComponent.Get(), CurrentFrenzyGain, AirSparklePitch);
     }
 }

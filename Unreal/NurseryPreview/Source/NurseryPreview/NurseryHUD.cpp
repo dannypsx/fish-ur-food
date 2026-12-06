@@ -4425,7 +4425,9 @@ void ANurseryHUD::DrawHUD()
         Session == ENurserySessionState::Paused || Mode->IsPhotoModeActive() || Mode->IsPlayerDead(),
         Session == ENurserySessionState::Title,
         bMusicThreatened,
-        Player->IsFrenzyActive() && !Mode->IsPlayerDead());
+        Player->IsFrenzyActive() && !Mode->IsPlayerDead(),
+        Player->IsCameraAboveWater(),
+        Player->GetCurrentScaleRatio());
 
     // 1. Two-Layer AAA Chill Sanctuary Hub + Aquarium Prep + Evolution Lab + Dive Report + Reef Codex + Tabbed Settings
     if (Session == ENurserySessionState::Title)

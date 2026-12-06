@@ -92,6 +92,7 @@ $CaptureMap = @{
     'HudExp'    = 'NurseryCaptureHudExp'
     'HudTimed'        = '-NurseryCaptureHudTimed'
     'SurfaceBreach'   = '-NurseryCaptureSurfaceBreach'
+    'SplashReentry'   = '-NurseryCaptureSplashReentry'
     'UnderwaterPP'        = '-NurseryCaptureUnderwaterPP'
     'AboveWaterDay'       = '-NurseryCaptureAboveWater'
     'AboveWaterLagoon'    = '-NurseryCaptureAboveWater'

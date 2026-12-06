@@ -37,6 +37,9 @@
 #include "Materials/MaterialParameterCollection.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "NiagaraComponent.h"
+#include "NiagaraFunctionLibrary.h"
+#include "NiagaraSystem.h"
 #include "ProceduralMeshComponent.h"
 
 namespace
@@ -68,6 +71,14 @@ namespace
     constexpr TCHAR SurfaceMangroveMatPath[] = TEXT("/Game/Imported/Materials/M_SurfaceMangroveCanopy.M_SurfaceMangroveCanopy");
     constexpr TCHAR SurfaceBasaltMatPath[] = TEXT("/Game/Imported/Materials/M_SurfaceBasaltPillar.M_SurfaceBasaltPillar");
     constexpr TCHAR SurfaceSeabirdMatPath[] = TEXT("/Game/Imported/Materials/M_SurfaceSeabird.M_SurfaceSeabird");
+    // Phase 5 (#174-#175): 6 GPU Stateless Niagara Fluid Systems + 2-Tri Soft Plankton Card Mesh
+    constexpr TCHAR NsSurfaceBreachPath[] = TEXT("/Game/Imported/VFX/NS_SurfaceBreachBurst.NS_SurfaceBreachBurst");
+    constexpr TCHAR NsAirborneDropletPath[] = TEXT("/Game/Imported/VFX/NS_AirborneDropletTrail.NS_AirborneDropletTrail");
+    constexpr TCHAR NsSplashCrownPath[] = TEXT("/Game/Imported/VFX/NS_SplashReentryCrown.NS_SplashReentryCrown");
+    constexpr TCHAR NsTailBubblePath[] = TEXT("/Game/Imported/VFX/NS_TailBubbleRibbon.NS_TailBubbleRibbon");
+    constexpr TCHAR NsMarineSnowPath[] = TEXT("/Game/Imported/VFX/NS_MarineSnowPlankton.NS_MarineSnowPlankton");
+    constexpr TCHAR NsBloodScalePath[] = TEXT("/Game/Imported/VFX/NS_CombatBloodScaleBurst.NS_CombatBloodScaleBurst");
+    constexpr TCHAR PlanktonCardMeshPath[] = TEXT("/Game/Imported/VFX/SM_PlanktonCard.SM_PlanktonCard");
     constexpr TCHAR ClownfishPath[] = TEXT("/Game/Imported/Fish/amphiprion_ocellaris.amphiprion_ocellaris");
     constexpr TCHAR ChromisMeshPath[] = TEXT("/Game/Imported/Fish/chromis_reef.chromis_reef");
     constexpr TCHAR CoralHindPath[] = TEXT("/Game/Imported/Fish/cephalopholis_miniata.cephalopholis_miniata");
@@ -404,6 +415,20 @@ ANurserySwimmer::ANurserySwimmer()
     BioDiveLight->SetCastShadows(false);
     BioDiveLight->SetVolumetricScatteringIntensity(0.22f);
     BioDiveLight->SetVisibility(false);
+
+    // Phase 5 (#174-#175): Owned GPU Stateless Niagara Fluid Components (replaces legacy static-sphere trail!)
+    AirborneDropletVFX = CreateDefaultSubobject<UNiagaraComponent>(TEXT("AirborneDropletVFX"));
+    AirborneDropletVFX->SetupAttachment(Body);
+    AirborneDropletVFX->SetAutoActivate(false);
+
+    TailBubbleVFX = CreateDefaultSubobject<UNiagaraComponent>(TEXT("TailBubbleVFX"));
+    TailBubbleVFX->SetupAttachment(Body);
+    TailBubbleVFX->SetRelativeLocation(FVector(-44.0, 0.0, 0.0));
+    TailBubbleVFX->SetAutoActivate(false);
+
+    PlanktonVFX = CreateDefaultSubobject<UNiagaraComponent>(TEXT("PlanktonVFX"));
+    PlanktonVFX->SetupAttachment(Body);
+    PlanktonVFX->SetAutoActivate(false);
 }
 
 void ANurserySwimmer::BeginPlay()
@@ -421,6 +446,16 @@ void ANurserySwimmer::BeginPlay()
     UnderwaterPostProcessMat = LoadObject<UMaterialInterface>(nullptr, UnderwaterPostProcessPath);
     if (UnderwaterPostProcessMat && Camera)
         Camera->AddOrUpdateBlendable(UnderwaterPostProcessMat, 1.0f);
+    // Phase 5 (#174-#175): Bind owned GPU Stateless Niagara Systems cleanly once at BeginPlay
+    if (!IsRunningCommandlet())
+    {
+        if (UNiagaraSystem* DropSys = LoadObject<UNiagaraSystem>(nullptr, NsAirborneDropletPath); DropSys && AirborneDropletVFX)
+            AirborneDropletVFX->SetAsset(DropSys, false);
+        if (UNiagaraSystem* TailSys = LoadObject<UNiagaraSystem>(nullptr, NsTailBubblePath); TailSys && TailBubbleVFX)
+            TailBubbleVFX->SetAsset(TailSys, false);
+        if (UNiagaraSystem* PlkSys = LoadObject<UNiagaraSystem>(nullptr, NsMarineSnowPath); PlkSys && PlanktonVFX)
+            PlanktonVFX->SetAsset(PlkSys, false);
+    }
     UpdateUnderwaterGrade();
 }
 
@@ -961,14 +996,24 @@ void ANurserySwimmer::TriggerBreachLaunch(const FVector& RawVelocity, bool bCarr
     SwimMedium = ESwimMedium::Airborne;
     AirElapsed = 0.f;
     AirRollAngle = 0.f;
+    bAirApexWhooshPlayed = false;
     BreachPeakZ = GetActorLocation().Z;
     ReentryPlungeTimer = 0.f;
 
+    const float ScaleRatio = GetCurrentScaleRatio();
+    const FVector LocNow = GetActorLocation();
+    const double WorldNow = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+    const FVector SurfacePt(LocNow.X, LocNow.Y, NurseryOcean::SampleWaterSurfaceZ(LocNow.X, LocNow.Y, WorldNow));
     if (ANurseryPreviewMode* Mode = GetWorld() ? Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()) : nullptr)
     {
-        Mode->TriggerGamepadHaptics(0.46f, 0.11f, false);
+        Mode->SpawnSurfaceBreachVFX(SurfacePt, AirVelocity, ScaleRatio);
+        Mode->TriggerGamepadHaptics(FMath::Clamp(0.48f * FMath::Sqrt(ScaleRatio), 0.38f, 0.88f), 0.13f, false);
+        Mode->PushDirectionalSubtitle(
+            bCarryingPrey ? TEXT("Surface Breach — Prey in Jaws!") : TEXT("Surface Breach — Water Rupture"),
+            bCarryingPrey ? TEXT("พุ่งทะลุผิวน้ำพร้อมคาบเหยื่อ!") : TEXT("พุ่งทะลุผิวน้ำ — ละอองน้ำแตกกระจาย"),
+            SurfacePt, this, FLinearColor(0.62f, 0.94f, 1.0f, 1.0f));
     }
-    NurseryAudio::PlayAbilityCue(GetWorld(), !IsClownfish());
+    NurseryAudio::PlaySurfaceBreach(GetWorld(), ScaleRatio);
 }
 
 void ANurserySwimmer::Tick(float DeltaSeconds)
@@ -1361,16 +1406,28 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
         Move = NextPos - Position;
         SetActorLocation(NextPos, false);
 
+        // Phase 5 (#176): Weightless mid-air apex wind whoosh + feather-light haptic whisper!
+        if (!bAirApexWhooshPlayed && AirElapsed > 0.14f && AirVelocity.Z <= 65.0)
+        {
+            bAirApexWhooshPlayed = true;
+            NurseryAudio::PlayAirWhoosh(GetWorld(), GetCurrentScaleRatio());
+            if (Mode)
+                Mode->TriggerGamepadHaptics(0.14f, 0.08f, false);
+        }
+
         // Splashdown Re-Entry Plunge check!
         if (NextPos.Z <= NextSurfaceZ && AirElapsed > 0.12f && AirVelocity.Z < 0.0)
         {
             const float PeakMeters = FMath::Max(0.f, static_cast<float>((BreachPeakZ - NextSurfaceZ) * 0.01));
+            const float ScaleRatio = GetCurrentScaleRatio();
+            const float ImpactSpeed = static_cast<float>(AirVelocity.Size());
             LastBreachPeakMeters = PeakMeters;
             if (PeakMeters >= 1.2f)
                 BreachBannerTimer = 2.1f;
 
             const float EntryPitchDeg = static_cast<float>(AirVelocity.Rotation().Pitch);
             const bool bCleanSpearDive = (EntryPitchDeg < -25.f) && (PeakMeters >= 0.80f);
+            const FVector SplashPt(NextPos.X, NextPos.Y, NextSurfaceZ);
             if (bCleanSpearDive)
             {
                 PorpoiseChain = FMath::Clamp(PorpoiseChain + 1, 1, 3);
@@ -1380,7 +1437,14 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
                 SwimPace = FMath::Max(SwimPace, 680.f);
                 TriggerImpactShake(0.42f);
                 if (Mode)
-                    Mode->TriggerGamepadHaptics(0.48f, 0.14f, false);
+                {
+                    Mode->SpawnSplashReentryVFX(SplashPt, ImpactSpeed, ScaleRatio, true);
+                    Mode->TriggerGamepadHaptics(FMath::Clamp(0.48f * FMath::Sqrt(ScaleRatio), 0.40f, 0.90f), 0.15f, false);
+                    Mode->PushDirectionalSubtitle(
+                        FString::Printf(TEXT("Spear Re-Entry — Bubble Vortex x%d"), PorpoiseChain),
+                        FString::Printf(TEXT("พุ่งปักหัวลงน้ำ — พลังเกลียวฟอง x%d"), PorpoiseChain),
+                        SplashPt, this, FLinearColor(0.42f, 0.96f, 0.92f, 1.0f));
+                }
             }
             else
             {
@@ -1389,9 +1453,16 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
                 SwimPace = FMath::Max(SwimPace, 340.f);
                 TriggerImpactShake(0.72f);
                 if (Mode)
-                    Mode->TriggerGamepadHaptics(0.74f, 0.20f, true);
+                {
+                    Mode->SpawnSplashReentryVFX(SplashPt, ImpactSpeed, ScaleRatio, false);
+                    Mode->TriggerGamepadHaptics(FMath::Clamp(0.78f * FMath::Sqrt(ScaleRatio), 0.65f, 1.0f), 0.24f, true);
+                    Mode->PushDirectionalSubtitle(
+                        TEXT("Heavy Water Splashdown"),
+                        TEXT("กระแทกผิวน้ำเสียงดังสนั่น"),
+                        SplashPt, this, FLinearColor(0.86f, 0.95f, 1.0f, 1.0f));
+                }
             }
-            NurseryAudio::PlayDivePlunge(GetWorld());
+            NurseryAudio::PlayWaterSplashReentry(GetWorld(), bCleanSpearDive, ScaleRatio);
             SwimMedium = ESwimMedium::ReentryPlunge;
             ReentryPlungeTimer = 0.36f;
             AirRollAngle = 0.f;
@@ -1422,9 +1493,15 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
         {
             if (NextPos.Z >= NextSurfaceZ - 16.0)
             {
-                // Phase 2 (#161): Gentle SurfaceSkim along the Gerstner wave crest (no accidental launch!)
+                // Phase 2 (#161) + Phase 5 (#176): Gentle SurfaceSkim along the Gerstner wave crest + wave-lapping ripple SFX!
                 NextPos.Z = FMath::Clamp(NextPos.Z, FloorZ, NextSurfaceZ + 4.0);
                 SwimMedium = ESwimMedium::SurfaceSkim;
+                SurfaceSkimRippleTimer -= DeltaSeconds;
+                if (FMath::Abs(SwimPace) > 65.f && SurfaceSkimRippleTimer <= 0.f)
+                {
+                    SurfaceSkimRippleTimer = 0.46f;
+                    NurseryAudio::PlaySurfaceSkimRipple(GetWorld(), GetCurrentScaleRatio());
+                }
             }
             else
             {
@@ -1528,6 +1605,40 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     AdvanceSwimPhase(DeltaSeconds, TailRate);
 
     AdvanceDigestion(DeltaSeconds, bActiveSprint);
+
+    // Phase 5 (#174-#175): Drive owned GPU Stateless Niagara VFX (Airborne Droplets, Tail Bubble Ribbon & Near-Camera Plankton)
+    if (!IsRunningCommandlet())
+    {
+        const bool bInDive = !Mode || Mode->GetSessionState() == ENurserySessionState::Playing;
+        const int32 Qual = Mode ? Mode->GetGraphicsQuality() : 2;
+        if (AirborneDropletVFX)
+        {
+            const bool bWantDrops = bInDive && SwimMedium == ESwimMedium::Airborne;
+            if (bWantDrops && !AirborneDropletVFX->IsActive())
+                AirborneDropletVFX->Activate(false);
+            else if (!bWantDrops && AirborneDropletVFX->IsActive())
+                AirborneDropletVFX->Deactivate();
+        }
+        if (TailBubbleVFX)
+        {
+            const float TailBack = -44.f * FMath::Clamp(ScaleRatio, 0.8f, 3.8f);
+            TailBubbleVFX->SetRelativeLocation(FVector(TailBack, 0.0, 0.0));
+            const bool bWantTail = bInDive && SwimMedium != ESwimMedium::Airborne
+                && (bActiveSprint || IsAbilityActive() || IsBiteActive() || SpearBoostTimer > 0.f || ReentryPlungeTimer > 0.f);
+            if (bWantTail && !TailBubbleVFX->IsActive())
+                TailBubbleVFX->Activate(false);
+            else if (!bWantTail && TailBubbleVFX->IsActive())
+                TailBubbleVFX->Deactivate();
+        }
+        if (PlanktonVFX)
+        {
+            const bool bWantPlk = !bCameraAboveWater && Qual >= 1;
+            if (bWantPlk && !PlanktonVFX->IsActive())
+                PlanktonVFX->Activate(false);
+            else if (!bWantPlk && PlanktonVFX->IsActive())
+                PlanktonVFX->Deactivate();
+        }
+    }
 
     UpdateUnderwaterGrade();
 }
@@ -3084,7 +3195,15 @@ bool ANurseryPreviewMode::ApplyCoastalAntiBeaching(FVector& InOutPos, FVector& I
             InOutVel.Z *= 0.45;
 
         ++CoastalDeflectCount;
-        SpawnSprintBubble(FVector(InOutPos.X, InOutPos.Y, FMath::Min(InOutPos.Z, SurfaceZ)));
+        const FVector SurfSplash(InOutPos.X, InOutPos.Y, FMath::Min(InOutPos.Z, SurfaceZ));
+        const ANurserySwimmer* PlayerSwimmer = GetWorld() && GetWorld()->GetFirstPlayerController()
+            ? Cast<ANurserySwimmer>(GetWorld()->GetFirstPlayerController()->GetPawn()) : nullptr;
+        const float ScaleF = PlayerSwimmer ? PlayerSwimmer->GetCurrentScaleRatio() : 1.0f;
+        SpawnCoastalDeflectVFX(SurfSplash, FVector(Outward.X, Outward.Y, 0.72), ScaleF);
+        NurseryAudio::PlayCoastalSplashDeflect(GetWorld(), ScaleF);
+        TriggerGamepadHaptics(0.26f, 0.08f, false);
+        PushDirectionalSubtitle(TEXT("Coastal Surf Current"), TEXT("คลื่นซัดริมเกาะพัดกลับสู่น้ำลึก"),
+            SurfSplash, PlayerSwimmer, FLinearColor(0.72f, 0.94f, 1.0f, 1.0f));
         bDeflected = true;
     }
     return bDeflected;
@@ -3948,33 +4067,105 @@ void ANurseryPreviewMode::ClearBrood()
     BroodActors.Reset();
 }
 
+void ANurseryPreviewMode::SpawnSurfaceBreachVFX(const FVector& SurfaceLoc, const FVector& LaunchVel, float ScaleFactor)
+{
+    if (!GetWorld() || IsRunningCommandlet())
+        return;
+    if (!NsSurfaceBreachBurst)
+        NsSurfaceBreachBurst = LoadObject<UNiagaraSystem>(nullptr, NsSurfaceBreachPath);
+    if (!NsSurfaceBreachBurst)
+        return;
+    const FVector ConeDir = (FVector::UpVector * 1.45 + LaunchVel.GetSafeNormal() * 0.45).GetSafeNormal();
+    const FRotator ConeRot = FRotationMatrix::MakeFromZ(ConeDir).Rotator();
+    const float S = FMath::Clamp(ScaleFactor, 0.8f, 4.5f);
+    UNiagaraFunctionLibrary::SpawnSystemAtLocation(
+        this, NsSurfaceBreachBurst, SurfaceLoc + FVector(0.0, 0.0, 4.0), ConeRot, FVector(S),
+        true, true, ENCPoolMethod::AutoRelease, false);
+}
+
+void ANurseryPreviewMode::SpawnSplashReentryVFX(const FVector& SurfaceLoc, float ImpactSpeed, float ScaleFactor, bool bSpearDive)
+{
+    if (!GetWorld() || IsRunningCommandlet())
+        return;
+    if (!NsSplashReentryCrown)
+        NsSplashReentryCrown = LoadObject<UNiagaraSystem>(nullptr, NsSplashCrownPath);
+    if (!NsSplashReentryCrown)
+        return;
+    const float SpeedScale = FMath::Clamp(ImpactSpeed / 650.f, 0.75f, 1.65f);
+    const float CrownScale = FMath::Clamp(ScaleFactor * SpeedScale * (bSpearDive ? 0.95f : 1.32f), 0.75f, 5.0f);
+    // 1. Upward sunlit splash crown ring right on the ocean surface
+    UNiagaraFunctionLibrary::SpawnSystemAtLocation(
+        this, NsSplashReentryCrown, SurfaceLoc + FVector(0.0, 0.0, 6.0), FRotator::ZeroRotator, FVector(CrownScale),
+        true, true, ENCPoolMethod::AutoRelease, false);
+    // 2. Plunging underwater turquoise bubble vortex trailing the diving body!
+    UNiagaraFunctionLibrary::SpawnSystemAtLocation(
+        this, NsSplashReentryCrown, SurfaceLoc - FVector(0.0, 0.0, 26.0), FRotator(180.f, 0.f, 0.f), FVector(CrownScale * 0.92f),
+        true, true, ENCPoolMethod::AutoRelease, false);
+}
+
+void ANurseryPreviewMode::SpawnCoastalDeflectVFX(const FVector& SurfaceLoc, const FVector& PushNormal, float ScaleFactor)
+{
+    if (!GetWorld() || IsRunningCommandlet())
+        return;
+    if (!NsSurfaceBreachBurst)
+        NsSurfaceBreachBurst = LoadObject<UNiagaraSystem>(nullptr, NsSurfaceBreachPath);
+    if (!NsSurfaceBreachBurst)
+        return;
+    const FRotator SprayRot = FRotationMatrix::MakeFromZ(PushNormal.GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector)).Rotator();
+    UNiagaraFunctionLibrary::SpawnSystemAtLocation(
+        this, NsSurfaceBreachBurst, SurfaceLoc + FVector(0.0, 0.0, 4.0), SprayRot, FVector(FMath::Clamp(ScaleFactor * 0.85f, 0.7f, 3.5f)),
+        true, true, ENCPoolMethod::AutoRelease, false);
+}
+
+int32 ANurseryPreviewMode::GetActivePlanktonCardCount() const
+{
+    if (const UInstancedStaticMeshComponent* ISM = MarineSnowMesh.Get())
+        return ISM->GetInstanceCount();
+    return 0;
+}
+
+bool ANurseryPreviewMode::HasAllPhase5NiagaraAssets() const
+{
+    return LoadObject<UNiagaraSystem>(nullptr, NsSurfaceBreachPath) != nullptr
+        && LoadObject<UNiagaraSystem>(nullptr, NsAirborneDropletPath) != nullptr
+        && LoadObject<UNiagaraSystem>(nullptr, NsSplashCrownPath) != nullptr
+        && LoadObject<UNiagaraSystem>(nullptr, NsTailBubblePath) != nullptr
+        && LoadObject<UNiagaraSystem>(nullptr, NsMarineSnowPath) != nullptr
+        && LoadObject<UNiagaraSystem>(nullptr, NsBloodScalePath) != nullptr
+        && LoadObject<UStaticMesh>(nullptr, PlanktonCardMeshPath) != nullptr;
+}
+
 void ANurseryPreviewMode::SpawnBloodPlume(const FVector& Location)
 {
     BloodScentOrigin = Location;
     BloodScentTime = 4.f;
-    UStaticMesh* Sphere = FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
-    for (int32 Count = 0; Count < 4; ++Count)
+    // Phase 5 (#175): Retired legacy BasicShapes/Sphere actors -> GPU Niagara volumetric crimson mist + shimmering spinning scales!
+    if (!GetWorld() || IsRunningCommandlet())
+        return;
+    if (!NsCombatBloodScaleBurst)
+        NsCombatBloodScaleBurst = LoadObject<UNiagaraSystem>(nullptr, NsBloodScalePath);
+    if (NsCombatBloodScaleBurst)
     {
-        const FVector Offset(FMath::FRandRange(-14.f, 14.f), FMath::FRandRange(-14.f, 14.f), FMath::FRandRange(-10.f, 10.f));
-        const float InitScale = FMath::FRandRange(0.16f, 0.26f);
-        AStaticMeshActor* Drop = PlaceMesh(GetWorld(), Sphere, Location + Offset, FVector(InitScale), FRotator::ZeroRotator, false);
-        Drop->GetStaticMeshComponent()->SetCastShadow(false);
-        ApplyMaterial(Drop, BloodMistMaterialPath);
-        BloodPlumes.Add({Drop, Offset * 1.9f + FVector(0.f, 0.f, 12.f), 0.f, 0.85f, InitScale, false});
+        const FRotator RandRot(FMath::FRandRange(-25.f, 25.f), FMath::FRandRange(0.f, 360.f), 0.f);
+        UNiagaraFunctionLibrary::SpawnSystemAtLocation(
+            this, NsCombatBloodScaleBurst, Location, RandRot, FVector(1.0f),
+            true, true, ENCPoolMethod::AutoRelease, false);
     }
 }
 
 void ANurseryPreviewMode::SpawnSprintBubble(const FVector& Location)
 {
-    if (BloodPlumes.Num() >= 42)
+    // Phase 5 (#175): Retired legacy BasicShapes/Sphere bubble actors -> pooled GPU Niagara underwater bubble vortex!
+    if (!GetWorld() || IsRunningCommandlet())
         return;
-    UStaticMesh* Sphere = FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
-    const FVector Jitter(FMath::FRandRange(-14.f, 14.f), FMath::FRandRange(-14.f, 14.f), FMath::FRandRange(-8.f, 8.f));
-    const float BubbleScale = FMath::FRandRange(0.018f, 0.038f);
-    AStaticMeshActor* Bubble = PlaceMesh(GetWorld(), Sphere, Location + Jitter, FVector(BubbleScale), FRotator::ZeroRotator, false);
-    Bubble->GetStaticMeshComponent()->SetCastShadow(false);
-    ApplyMaterial(Bubble, BubbleMaterialPath);
-    BloodPlumes.Add({Bubble, FVector(Jitter.X * 0.9f, Jitter.Y * 0.9f, FMath::FRandRange(62.f, 92.f)), 0.f, 1.15f, BubbleScale, true});
+    if (!NsSplashReentryCrown)
+        NsSplashReentryCrown = LoadObject<UNiagaraSystem>(nullptr, NsSplashCrownPath);
+    if (NsSplashReentryCrown)
+    {
+        UNiagaraFunctionLibrary::SpawnSystemAtLocation(
+            this, NsSplashReentryCrown, FVector(Location.X, Location.Y, FMath::Min(Location.Z, 82.0)),
+            FRotator::ZeroRotator, FVector(0.55f), true, true, ENCPoolMethod::AutoRelease, false);
+    }
 }
 
 void ANurseryPreviewMode::RemoveFish(int32 Index)
@@ -4145,6 +4336,13 @@ void ANurseryPreviewMode::UpdateUnderwaterAtmosphere(const ANurserySwimmer* Play
         UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("DepthMeters"), DepthMeters);
         UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("BiomeId"), static_cast<float>(ActiveMap));
         UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("StormFactor"), StormF);
+        // Phase 5 (#174-#175): Scale Niagara fluid sprites dynamically with fish size + wrap 2,048 GPU plankton cards around player!
+        const float PlayerScaleF = Player ? Player->GetCurrentScaleRatio() : 1.0f;
+        const FVector PlayerWorldPos = Player ? Player->GetActorLocation() : FVector(0.0, 0.0, -300.0);
+        UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("PlayerScaleFactor"), PlayerScaleF);
+        UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("PlayerPosX"), static_cast<float>(PlayerWorldPos.X));
+        UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("PlayerPosY"), static_cast<float>(PlayerWorldPos.Y));
+        UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("PlayerPosZ"), static_cast<float>(PlayerWorldPos.Z));
     }
 
     if (UExponentialHeightFogComponent* Fog = FogComp.Get())
@@ -5547,27 +5745,32 @@ void ANurseryPreviewMode::AdvanceBubbleVents(float DeltaSeconds)
 
 void ANurseryPreviewMode::BuildMarineSnow()
 {
+    // Phase 5 (#175): 2,048 GPU Camera-Facing Soft Bokeh Plankton Sprite Cards (1 draw call, ZERO spheres, ZERO per-frame CPU loop!)
     AActor* SnowActor = GetWorld()->SpawnActor<AActor>();
     UInstancedStaticMeshComponent* ISM = NewObject<UInstancedStaticMeshComponent>(SnowActor);
     SnowActor->SetRootComponent(ISM);
     ISM->RegisterComponent();
-    ISM->SetStaticMesh(FindMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere")));
+    ISM->SetStaticMesh(FindMesh(PlanktonCardMeshPath, TEXT("/Engine/BasicShapes/Plane.Plane")));
     ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     ISM->SetCastShadow(false);
+    ISM->SetBoundsScale(16.0f);
     ApplyMaterialToComponent(ISM, MarineSnowMaterialPath);
 
+    constexpr int32 PlanktonCount = 2048;
     FRandomStream Random(194);
-    SnowOffsets.Reset(160);
-    for (int32 Index = 0; Index < 160; ++Index)
+    SnowOffsets.Reset(PlanktonCount);
+    TArray<FTransform> CardTransforms;
+    CardTransforms.Reserve(PlanktonCount);
+    for (int32 Index = 0; Index < PlanktonCount; ++Index)
     {
         const FVector Offset(
-            Random.FRandRange(-900.f, 900.f),
-            Random.FRandRange(-900.f, 900.f),
-            Random.FRandRange(-350.f, 350.f));
+            Random.FRandRange(-550.f, 550.f),
+            Random.FRandRange(-550.f, 550.f),
+            Random.FRandRange(-260.f, 260.f));
         SnowOffsets.Add(Offset);
-        const float Size = Random.FRandRange(0.008f, 0.017f);
-        ISM->AddInstance(FTransform(FRotator::ZeroRotator, Offset, FVector(Size)));
+        CardTransforms.Add(FTransform(FRotator::ZeroRotator, Offset, FVector::OneVector));
     }
+    ISM->AddInstances(CardTransforms, false);
     MarineSnowMesh = ISM;
 }
 
@@ -5577,21 +5780,11 @@ void ANurseryPreviewMode::AdvanceMarineSnow(float DeltaSeconds, const ANurserySw
     if (!ISM || !Player || SnowOffsets.Num() == 0)
         return;
 
-    const FVector Center = Player->GetActorLocation();
-    const float Time = GetWorld()->GetTimeSeconds();
-    for (int32 Index = 0; Index < SnowOffsets.Num(); ++Index)
+    // 1 single O(1) root move keeps frustum bounds centered on the player while GPU WPO wraps all 2,048 cards world-locked!
+    if (AActor* OwnerActor = ISM->GetOwner())
     {
-        FVector& Offset = SnowOffsets[Index];
-        Offset.X += (10.f + (Index % 5) * 2.f) * DeltaSeconds;
-        Offset.Z -= (4.f + (Index % 3) * 1.5f) * DeltaSeconds;
-        if (Offset.X > 900.f) Offset.X -= 1800.f;
-        if (Offset.Z < -350.f) Offset.Z += 700.f;
-
-        const FVector WorldPos = Center + Offset + FVector(0.f, FMath::Sin(Time * 0.7f + Index) * 12.f, 0.f);
-        const float Size = 0.009f + (Index % 4) * 0.0025f;
-        ISM->UpdateInstanceTransform(Index, FTransform(FRotator::ZeroRotator, WorldPos, FVector(Size)), true, false, true);
+        OwnerActor->SetActorLocation(Player->GetActorLocation(), false);
     }
-    ISM->MarkRenderStateDirty();
 }
 
 void ANurseryPreviewMode::UpdateBeacons(const ANurserySwimmer* Player)
@@ -6496,6 +6689,7 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudExp"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudTimed"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureSurfaceBreach"))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureSplashReentry"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureUnderwaterPP"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureAboveWater")))
     {
@@ -6504,6 +6698,7 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
         const bool bCapHudExp    = FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudExp"));
         const bool bCapHudTimed  = FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudTimed"));
         const bool bCapBreach    = FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureSurfaceBreach"));
+        const bool bCapSplash    = FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureSplashReentry"));
         const bool bCapUnderPP   = FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureUnderwaterPP"));
         const bool bCapAboveW    = FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureAboveWater"));
         const bool bForceDusk    = FParse::Param(FCommandLine::Get(), TEXT("NurseryDusk"));
@@ -6559,13 +6754,13 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
                 Player->SetActorLocation(FVector(-660.0, 290.0, -335.0));
                 if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
                     PC->SetControlRotation(FRotator(8.f, -14.f, 0.f));
-                if (bCapHudCalm || bCapHudCombat || bCapHudExp || bCapHudTimed || bCapBreach || bCapAboveW || bCapUnderPP)
+                if (bCapHudCalm || bCapHudCombat || bCapHudExp || bCapHudTimed || bCapBreach || bCapSplash || bCapAboveW || bCapUnderPP)
                 {
                     DiveElapsedSeconds = 22.f;
                     WhaleSharkPhase = bCapUnderPP ? 2.55f : 0.f;
                     if (bCapHudTimed)
                         TimedRemaining = 485.f;
-                    if (bCapBreach || bCapAboveW)
+                    if (bCapBreach || bCapSplash || bCapAboveW)
                     {
                         FVector LaunchOrigin(-1600.0, 1100.0, 110.0);
                         FRotator ViewRot(-3.f, -18.f, 0.f);
@@ -6579,10 +6774,10 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
                             LaunchOrigin = FVector(-1280.0, -260.0, 110.0);
                             ViewRot = FRotator(1.f, 16.f, 0.f);
                         }
-                        else if (bCapBreach)
+                        else if (bCapBreach || bCapSplash)
                         {
                             LaunchOrigin = FVector(0.0, 0.0, 110.0);
-                            ViewRot = FRotator(-8.f, 68.f, 0.f);
+                            ViewRot = bCapSplash ? FRotator(-14.f, 52.f, 0.f) : FRotator(-8.f, 68.f, 0.f);
                         }
                         Player->SetActorLocation(LaunchOrigin);
                         Player->SetActorRotation(FRotator(0.f, ViewRot.Yaw, 0.f));
@@ -6596,10 +6791,23 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
                 }
             }
         }
-        if ((bCapBreach || bCapAboveW) && SessionState == ENurserySessionState::Playing && Player)
+        if ((bCapBreach || bCapSplash || bCapAboveW) && SessionState == ENurserySessionState::Playing && Player)
         {
             bPlayerThreatened = false;
-            if (CaptureFrameCount == 44)
+            if (bCapSplash && CaptureFrameCount >= 56)
+                bPlayerThreatened = false;
+            if (bCapSplash && (CaptureFrameCount == 60 || CaptureFrameCount == 68))
+            {
+                // Stage dramatic Splashdown Crown + Underwater Bubble Vortex in open sunlit bay!
+                const FVector SplashSpot(520.0, 980.0, 102.0);
+                Player->SetActorLocation(SplashSpot - FVector(0.0, 0.0, 26.0));
+                if (ReefFish.IsValidIndex(ScavengerIndex) && ReefFish[ScavengerIndex].Actor.IsValid())
+                    ReefFish[ScavengerIndex].Actor->SetActorLocation(FVector(-3200.0, -3200.0, -450.0));
+                SpawnSplashReentryVFX(SplashSpot, 860.f, Player->GetCurrentScaleRatio() * 1.35f, false);
+                if (CaptureFrameCount == 60)
+                    NurseryAudio::PlayWaterSplashReentry(GetWorld(), true, Player->GetCurrentScaleRatio());
+            }
+            if ((bCapBreach || bCapAboveW) && CaptureFrameCount == 44)
             {
                 // Trigger clean sunlit mid-air breach so the Coral Hind soars gracefully near apex over the archipelago horizon!
                 FVector LaunchOrigin(-1600.0, 1100.0, 112.0);
@@ -6622,6 +6830,12 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
                 Player->SetActorLocation(LaunchOrigin);
                 Player->TriggerBreachLaunch(LaunchVel, false);
             }
+            if (bCapBreach && CaptureFrameCount == 67)
+            {
+                // Keep secondary sunlit breach foam plume blooming right beneath the soaring Coral Hind!
+                const FVector FishNow = Player->GetActorLocation();
+                SpawnSurfaceBreachVFX(FVector(FishNow.X - 45.0, FishNow.Y - 15.0, 104.0), FVector(220.0, 80.0, 520.0), Player->GetCurrentScaleRatio() * 1.15f);
+            }
         }
         if (bCapHudCombat && SessionState == ENurserySessionState::Playing && Player)
         {
@@ -6643,6 +6857,11 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
             {
                 Player->ApplyPredatorDamage(64.f, TEXT("Rival Grouper"), TEXT("ปลาเก๋าแดงเจ้าถิ่น"));
                 Player->RestoreStamina(-48.f);
+            }
+            if (CaptureFrameCount == 68 || CaptureFrameCount == 71)
+            {
+                // Phase 5 (#175): Showcase volumetric GPU crimson blood mist + spinning iridescent fish scales (ZERO spheres!)
+                SpawnBloodPlume(Player->GetMouthLocation() + Player->GetAimDirection() * 68.0 + FVector(0.0, 0.0, 14.0));
             }
             if (CaptureFrameCount == 70)
             {
@@ -6723,15 +6942,6 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
     AdvanceMorsels(Dt);
     AdvanceBloodPlumes(Dt);
     AdvancePopups(Dt);
-    if (Player && (Player->IsSprinting() || Player->IsBiteActive()))
-    {
-        BubbleTimer -= Dt;
-        if (BubbleTimer <= 0.f)
-        {
-            BubbleTimer = 0.09f;
-            SpawnSprintBubble(Player->GetActorLocation() - Player->GetAimDirection() * 38.f);
-        }
-    }
     RefillPreyIfLow(Dt);
     AdvanceDen(Dt, Player);
     AdvanceBrood(Dt, Player);
@@ -7076,14 +7286,9 @@ void ANurseryPreviewMode::MoveReefFish(FReefFish& Fish, const FVector& DesiredHe
 
 void ANurseryPreviewMode::SpawnKillBurst(const FVector& Location)
 {
-    // Dramatic radial burst of crimson mist + rising impact bubbles on predator kill!
-    for (int32 i = 0; i < 4; ++i)
-    {
-        const float Ang = i * (UE_TWO_PI / 4.f) + FMath::FRandRange(-0.35f, 0.35f);
-        const FVector Offset(FMath::Cos(Ang) * 18.f, FMath::Sin(Ang) * 18.f, FMath::FRandRange(-6.f, 12.f));
-        SpawnBloodPlume(Location + Offset);
-        SpawnSprintBubble(Location + Offset * 0.8f);
-    }
+    // Phase 5 (#175): Dramatic double GPU Niagara volumetric crimson mist + shimmering spinning scale burst (ZERO spheres!)
+    SpawnBloodPlume(Location);
+    SpawnBloodPlume(Location + FVector(16.f, -12.f, 8.f));
 }
 
 void ANurseryPreviewMode::BuildWhaleShark()
@@ -8077,7 +8282,7 @@ void ANurseryPreviewMode::RunSmokeTest()
     TestPlayer->PromoteToStage(4);
     AdvanceTimedClock(0.1f, TestPlayer);
     const bool bTimedWinScore = bRoundWon && GetTimedScore(TestPlayer) == 100;
-    const bool bSnowOk = MarineSnowMesh.IsValid() && SnowOffsets.Num() == 160;
+    const bool bSnowOk = MarineSnowMesh.IsValid() && MarineSnowMesh->GetInstanceCount() >= 2000 && SnowOffsets.Num() >= 2000;
 
     const bool bStartedAtTitle = SessionState == ENurserySessionState::Title;
     TestPlayer->TickActor(.72f, LEVELTICK_All, TestPlayer->PrimaryActorTick);
@@ -8915,11 +9120,49 @@ void ANurseryPreviewMode::RunSmokeTest()
         && MassSeabirdsMesh->GetInstanceCount() >= 40;
     const bool bVista4BiomesOk = bSurfaceAssetsOk && bAll4VistasOk && bSeabirdsOk;
 
+    // 24h. Phase 5 (#174-#177): 6 GPU Niagara Fluid Systems, 2,048+ Plankton Cards (0 legacy spheres), Dual-Medium Audio & Kaiju Pitch!
+    const bool bNiagaraAssetsOk = HasAllPhase5NiagaraAssets() && TestPlayer->HasOwnedNiagaraComponents();
+    const bool bPlankton2000Ok = GetActivePlanktonCardCount() >= 2000;
+    // Clear any pre-existing legacy plumes and verify Phase 5 VFX calls spawn ZERO static spheres
+    for (FBloodPlume& P : BloodPlumes)
+        if (AStaticMeshActor* A = P.Actor.Get())
+            A->Destroy();
+    BloodPlumes.Reset();
+    SpawnBloodPlume(FVector(0.0, 0.0, -240.0));
+    SpawnKillBurst(FVector(40.0, 0.0, -240.0));
+    SpawnSprintBubble(FVector(-40.0, 0.0, -240.0));
+    SpawnSurfaceBreachVFX(FVector(0.0, 0.0, 100.0), FVector(280.0, 0.0, 620.0), 1.4f);
+    SpawnSplashReentryVFX(FVector(120.0, 0.0, 100.0), 760.f, 1.4f, true);
+    SpawnCoastalDeflectVFX(FVector(3200.0, 0.0, 100.0), FVector(-1.0, 0.0, 0.7), 1.2f);
+    const bool bZeroLegacySpheresOk = GetLegacySphereVfxCount() == 0;
+
+    // Dual-Medium Audio crossfade (underwater -> above water) + 5 Surface SFX + Kaiju Bass Pitch Scaling
+    for (int32 i = 0; i < 16; ++i)
+        NurseryAudio::UpdateUnderwaterAmbience(GetWorld(), 6.0f, false, false, false, false, false, 1.0f);
+    const float BlendUnder = NurseryAudio::GetSurfaceAmbienceBlend();
+    const float PitchStage1 = NurseryAudio::GetActiveKaijuPitch();
+    for (int32 i = 0; i < 16; ++i)
+        NurseryAudio::UpdateUnderwaterAmbience(GetWorld(), 0.0f, false, false, false, false, true, 4.0f);
+    const float BlendAbove = NurseryAudio::GetSurfaceAmbienceBlend();
+    const float PitchKaiju = NurseryAudio::GetActiveKaijuPitch();
+    NurseryAudio::PlaySurfaceBreach(GetWorld(), 1.0f);
+    NurseryAudio::PlayAirWhoosh(GetWorld(), 1.0f);
+    NurseryAudio::PlayWaterSplashReentry(GetWorld(), true, 1.5f);
+    NurseryAudio::PlayWaterSplashReentry(GetWorld(), false, 3.5f);
+    NurseryAudio::PlaySurfaceSkimRipple(GetWorld(), 1.0f);
+    NurseryAudio::PlayCoastalSplashDeflect(GetWorld(), 1.0f);
+    // Restore underwater ambience state after probe
+    for (int32 i = 0; i < 16; ++i)
+        NurseryAudio::UpdateUnderwaterAmbience(GetWorld(), 4.0f, false, false, false, false, false, 1.0f);
+    const bool bDualAudioKaijuOk = (BlendUnder < 0.15f) && (BlendAbove > 0.75f)
+        && (PitchStage1 > 0.95f) && (PitchKaiju < 0.65f);
+    const bool bVfxAudio5Ok = bNiagaraAssetsOk && bPlankton2000Ok && bZeroLegacySpheresOk && bDualAudioKaijuOk;
+
     const bool bSurfaceBreachOk = bBay260mOk && bSurfaceSkimOk && bBreachArcOk && bSpearPorpoiseOk
-        && bPreyCarryOk && bAntiBeachOk && bCamEyeSwitchOk && bRenderAssetsOk && bVista4BiomesOk;
+        && bPreyCarryOk && bAntiBeachOk && bCamEyeSwitchOk && bRenderAssetsOk && bVista4BiomesOk && bVfxAudio5Ok;
     UE_LOG(LogTemp, Display,
-        TEXT("NURSERY_SURFACE_BREACH (bay260m=%d, surfaceSkim=%d, breachArc=%d, spearPorpoise=%d, preyCarry=%d, antiBeach=%d, camEyeSwitch=%d, renderAssets=%d, vista4Biomes=%d)"),
-        bBay260mOk, bSurfaceSkimOk, bBreachArcOk, bSpearPorpoiseOk, bPreyCarryOk, bAntiBeachOk, bCamEyeSwitchOk, bRenderAssetsOk, bVista4BiomesOk);
+        TEXT("NURSERY_SURFACE_BREACH (bay260m=%d, surfaceSkim=%d, breachArc=%d, spearPorpoise=%d, preyCarry=%d, antiBeach=%d, camEyeSwitch=%d, renderAssets=%d, vista4Biomes=%d, vfxAudio5=%d)"),
+        bBay260mOk, bSurfaceSkimOk, bBreachArcOk, bSpearPorpoiseOk, bPreyCarryOk, bAntiBeachOk, bCamEyeSwitchOk, bRenderAssetsOk, bVista4BiomesOk, bVfxAudio5Ok);
 
     const bool bReady = bSurfaceBreachOk && bPhase1CoreOk && bAaaPlatformOk && bAaaContentOk && bAaaVisualsOk && bAaaRetentionOk && bLaunchIssuesOk && bHubV2Ok && bAaaPolish && bSubnauticaBiomech && bMap2Apex && bMorayLeviathan && bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
         && bOpenWaterMiss && bRockBlocksSight && bKilledJuvenile && bSwallowedJuvenile

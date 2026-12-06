@@ -1389,6 +1389,24 @@ def gen_seabird():
     write_obj(OUT_DIR / "SM_Seabird.obj", v_all, uv_all, t_all, "Seabird")
 
 
+def gen_plankton_card():
+    """Minimal 2-triangle 1x1 cm unit sprite card (UV 0..1, centered at origin) for 2,048+ GPU camera-facing plankton & marine snow."""
+    v = np.array([
+        [-0.5, -0.5, 0.0],
+        [ 0.5, -0.5, 0.0],
+        [ 0.5,  0.5, 0.0],
+        [-0.5,  0.5, 0.0],
+    ], dtype=np.float64)
+    uv = np.array([
+        [0.0, 0.0],
+        [1.0, 0.0],
+        [1.0, 1.0],
+        [0.0, 1.0],
+    ], dtype=np.float64)
+    t = np.array([[0, 1, 2], [0, 2, 3]], dtype=np.int32)
+    write_obj(OUT_DIR / "SM_PlanktonCard.obj", v, uv, t, "PlanktonCard")
+
+
 def main():
     gen_craggy_boulder()
     gen_limestone_shelf()
@@ -1415,6 +1433,7 @@ def main():
     gen_mangrove_canopy()
     gen_basalt_sea_pillar()
     gen_seabird()
+    gen_plankton_card()
     print("ALL SUBNAUTICA-2 NANITE REEF, SURFACE ARCHIPELAGO & SKYLINE MESHES GENERATED!")
 
 

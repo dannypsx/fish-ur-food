@@ -13,6 +13,8 @@ class UAnimSequence;
 class USpringArmComponent;
 class UPointLightComponent;
 class UMaterialInterface;
+class UNiagaraComponent;
+class UNiagaraSystem;
 
 UCLASS()
 class NURSERYPREVIEW_API ANurserySwimmer : public APawn
@@ -52,6 +54,7 @@ public:
     void AddBiomass(int32 Points) { BiomassScore = FMath::Max(0, BiomassScore + Points); }
     void RestoreStamina(float Amount) { Stamina = FMath::Clamp(Stamina + Amount, 0.f, 100.f); }
     float GetCurrentScale() const { return CurrentScale; }
+    float GetCurrentScaleRatio() const { return CurrentScale / FMath::Max(0.1f, NurseryRules::StageScale(1, Species)); }
     float GetGrowthBannerTime() const { return GrowthBannerTime; }
     bool IsSprinting() const { return bActiveSprint; }
     bool IsHoldingBite() const { return bHoldingBite; }
@@ -93,6 +96,8 @@ public:
     float GetFishWetSheen() const { return FishWetSheen; }
     FVector GetLastCameraEyeLocation() const { return LastCameraEyeLocation; }
     void EvaluateCameraWaterDomain(const FVector& CameraEyeLoc, float DeltaSeconds);
+    // Phase 5 (#174-#175): Owned Niagara GPU Fluid Components telemetry
+    bool HasOwnedNiagaraComponents() const { return AirborneDropletVFX != nullptr && TailBubbleVFX != nullptr && PlanktonVFX != nullptr; }
     int32 GetLoadedSkeletalClipCount() const
     {
         return (AnimIdleHover ? 1 : 0) + (AnimSwimSlow ? 1 : 0) + (AnimSwimFast ? 1 : 0)
@@ -264,4 +269,11 @@ private:
     float WetLensAlpha = 0.f;
     float FishWetSheen = 0.15f;
     float LastPushedWetSheen = -1.f;
+
+    // Phase 5 (#174-#176): Owned GPU Stateless Niagara Fluid VFX + Aerial Whoosh & Surface Skim Audio state
+    UPROPERTY(VisibleAnywhere) TObjectPtr<UNiagaraComponent> AirborneDropletVFX;
+    UPROPERTY(VisibleAnywhere) TObjectPtr<UNiagaraComponent> TailBubbleVFX;
+    UPROPERTY(VisibleAnywhere) TObjectPtr<UNiagaraComponent> PlanktonVFX;
+    bool bAirApexWhooshPlayed = false;
+    float SurfaceSkimRippleTimer = 0.f;
 };
