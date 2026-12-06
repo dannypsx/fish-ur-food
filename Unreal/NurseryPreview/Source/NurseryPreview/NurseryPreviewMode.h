@@ -187,6 +187,7 @@ public:
     void EndDiveToReport(ANurserySwimmer* Player, bool bVictory, bool bDied);
     int32 GetTotalDivesCompleted() const { return TotalDivesCompleted; }
     int32 GetBestComboEver() const { return BestComboEver; }
+    float GetDiveElapsedSeconds() const { return DiveElapsedSeconds; }
 
     // #136 Codex Discovery (Subnautica-style live scanning)
     bool IsCodexSpeciesDiscovered(int32 CodexIdx) const;

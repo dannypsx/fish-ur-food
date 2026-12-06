@@ -6,10 +6,10 @@ import unreal
 
 
 ROOT = Path(__file__).resolve().parents[3]
-FISH = ROOT / "Assets/Resources/Creatures/amphiprion_ocellaris"
-CORAL_HIND = ROOT / "Assets/Resources/Creatures/cephalopholis_miniata"
+FISH = ROOT / "ArtSource/ImportedSources/Creatures/amphiprion_ocellaris"
+CORAL_HIND = ROOT / "ArtSource/ImportedSources/Creatures/cephalopholis_miniata"
 CORAL_HIND_SKEL = ROOT / "ArtSource/Creatures/cephalopholis_miniata/export/cephalopholis_miniata_skeletal.fbx"
-REEF = ROOT / "Assets/Resources/ReefKit"
+REEF = ROOT / "ArtSource/ImportedSources/ReefKit"
 UI_DIR = Path(__file__).resolve().parent / "UI"
 TEX_DIR = Path(__file__).resolve().parent / "Textures"
 MESH_DIR = Path(__file__).resolve().parent / "Meshes"

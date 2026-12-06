@@ -21,7 +21,7 @@ ID = ARGS[0]
 LEVEL = ARGS[1] if len(ARGS) > 1 else ""
 STEM = f"{ID}_{LEVEL}" if LEVEL else ID
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "Assets" / "Resources" / "Creatures" / ID
+OUT = ROOT / "ArtSource" / "ImportedSources" / "Creatures" / ID
 OUT.mkdir(parents=True, exist_ok=True)
 
 for arm in bpy.data.armatures:

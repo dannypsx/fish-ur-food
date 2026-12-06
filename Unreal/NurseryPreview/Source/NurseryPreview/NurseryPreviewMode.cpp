@@ -5318,8 +5318,16 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureShipwreck"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureMangrove"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCapturePause"))
-        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureDeath")))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureDeath"))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudCalm"))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudCombat"))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudExp"))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudTimed")))
     {
+        const bool bCapHudCalm   = FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudCalm"));
+        const bool bCapHudCombat = FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudCombat"));
+        const bool bCapHudExp    = FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudExp"));
+        const bool bCapHudTimed  = FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudTimed"));
         if (SessionState == ENurserySessionState::Title && Player)
         {
             if (FParse::Param(FCommandLine::Get(), TEXT("NurseryThai")))
@@ -5354,13 +5362,61 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
                 else
                     SetTimeOfDayPreset(ETimeOfDayPreset::SunlitDay);
                 SetActiveMap(Player, ENurseryMap::AndamanLagoon);
+                if (bCapHudTimed)
+                    SetDiveMode(Player, ENurseryDiveMode::Timed);
+                else if (bCapHudCalm || bCapHudCombat || bCapHudExp || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureReefNight")))
+                    SetDiveMode(Player, ENurseryDiveMode::FreeSwim);
                 StartDive(Player);
                 // Frame open reef garden: emerald seagrass, living anemones, hollow Karst Arch, 800-fish Boids cloud & Snell's Window water!
                 Player->SetActorLocation(FVector(-660.0, 290.0, -335.0));
                 if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
                     PC->SetControlRotation(FRotator(8.f, -14.f, 0.f));
-                WhaleSharkPhase = 2.65f;
+                if (bCapHudCalm || bCapHudCombat || bCapHudExp || bCapHudTimed)
+                {
+                    DiveElapsedSeconds = 22.f;
+                    WhaleSharkPhase = 0.f;
+                    if (bCapHudTimed)
+                        TimedRemaining = 485.f;
+                }
+                else
+                {
+                    WhaleSharkPhase = 2.65f;
+                }
             }
+        }
+        if (bCapHudCombat && SessionState == ENurserySessionState::Playing && Player)
+        {
+            // Keep Rival Predator off-axis to player's right flank so Peripheral Threat Arc + Combat HUD light up clearly!
+            if (ReefFish.IsValidIndex(ScavengerIndex) && ReefFish[ScavengerIndex].Actor.IsValid())
+            {
+                FReefFish& Rival = ReefFish[ScavengerIndex];
+                const FVector Fwd = Player->GetAimDirection().GetSafeNormal2D();
+                const FVector Right = FVector(-Fwd.Y, Fwd.X, 0.0);
+                if (CaptureFrameCount >= 55 && CaptureFrameCount <= 76)
+                {
+                    Rival.Actor->SetActorLocation(Player->GetActorLocation() + Right * 220.0 - Fwd * 20.0);
+                    Rival.StrikeWindup = 0.35f;
+                    Rival.AttackCooldown = 0.f;
+                    bPlayerThreatened = true;
+                }
+            }
+            if (CaptureFrameCount == 64)
+            {
+                Player->ApplyPredatorDamage(64.f, TEXT("Rival Grouper"), TEXT("ปลาเก๋าแดงเจ้าถิ่น"));
+                Player->RestoreStamina(-48.f);
+            }
+            if (CaptureFrameCount == 70)
+            {
+                Player->ExecuteBite();
+            }
+        }
+        if (bCapHudExp && CaptureFrameCount == 56 && SessionState == ENurserySessionState::Playing && Player)
+        {
+            // Trigger post-meal digestion + Growth EXP hairline + brief Biomass/Contract reveal!
+            Player->AddToGut(0.42f);
+            Player->AdvanceDigestion(5.4f, false);
+            Player->AddBiomass(45);
+            AdvanceContract(EContractKind::HuntPrey, 1, false);
         }
         if (CaptureFrameCount == 52 && FParse::Param(FCommandLine::Get(), TEXT("NurseryCapturePause")) && SessionState == ENurserySessionState::Playing)
         {

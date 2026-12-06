@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/HUD.h"
+#include "NurseryTypes.h"
 #include "NurseryHUD.generated.h"
 
 class ANurserySwimmer;
@@ -32,6 +33,9 @@ private:
 
     UPROPERTY(Transient)
     TObjectPtr<UFont> VectorFont = nullptr;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UFont> LightFont = nullptr;
 
     struct FUiButton
     {
@@ -84,6 +88,9 @@ private:
         int32 PixelSize, UFont* FallbackFont);
     void DrawSoftVecText(const FString& Text, float X, float Y, const FLinearColor& Color,
         int32 PixelSize, UFont* FallbackFont, float ShadowAlpha = 0.56f);
+    FVector2D MeasureAiryText(const FString& Text, int32 PixelSize, UFont* FallbackFont, int32 LetterSpacing = 0) const;
+    void DrawAiryText(const FString& Text, float X, float Y, const FLinearColor& Color,
+        int32 PixelSize, UFont* FallbackFont, int32 LetterSpacing = 0, float ShadowAlpha = 0.54f);
     void DrawSoftPill(float X, float Y, float W, float H, const FLinearColor& Fill, const FLinearColor& Border);
     void DrawSoftRoundPanel(float X, float Y, float W, float H, float Radius,
         const FLinearColor& Fill, const FLinearColor& Border, float TopSheenAlpha = 0.06f);
@@ -132,6 +139,36 @@ private:
     float SmoothedStaminaFrac = 1.f;
     float SmoothedGutFrac = 0.f;
     float SmoothedExpFrac = 0.f;
+
+    // Bioluminescent Organic Contextual HUD auto-fade & reveal states (DESIGN.md: 80%+ breathing ocean)
+    bool bHudDiveInitialized = false;
+    float HudDiveElapsed = 0.f;
+    float PrevModeDiveElapsed = 0.f;
+    float StaminaFullHoldTime = 1.6f;
+    float StaminaAlpha = 0.f;
+    float HealthAlpha = 0.28f;
+    float StomachAlpha = 0.26f;
+    float AbilityAlpha = 0.62f;
+    float ExpRevealTimer = 0.f;
+    float ExpAlpha = 0.f;
+    float LastDigestedSnapshot = 0.f;
+    int32 LastStageSnapshot = 1;
+
+    float ZoneWhisperTimer = 0.f;
+    float ZoneWhisperAlpha = 0.f;
+    FString ZoneWhisperPrimary;
+    FString ZoneWhisperSecondary;
+    ENurseryMap LastWhisperMap = ENurseryMap::AndamanLagoon;
+    bool bLastNightState = false;
+
+    FString LastObjectiveSnapshot;
+    float ObjectiveIdleTimer = 0.f;
+    float ObjectiveAlpha = 1.f;
+
+    int32 LastBiomassSnapshot = 0;
+    int32 LastContractProgressSum = 0;
+    float TopRightRevealTimer = 0.f;
+    float TopRightRevealAlpha = 0.f;
 
     void DrawDiamondMarker(const FVector2D& Centre, float Radius, const FLinearColor& Fill, const FLinearColor& Border);
     void DrawPeripheralThreatArc(const ANurserySwimmer* Player, const ANurseryPreviewMode* Mode);
