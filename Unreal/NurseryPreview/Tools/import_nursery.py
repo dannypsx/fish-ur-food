@@ -221,7 +221,7 @@ def uv_pattern(material, property_name, code, animated=False):
 
 
 def create_environment_mpc():
-    """Creates global MaterialParameterCollection for real-time Day/Dusk/Night, Volumetric Caustics & Bioluminescence."""
+    """Creates global MaterialParameterCollection for real-time Day/Dusk/Night, Gerstner Waves, Camera-Eye, Beer-Lambert PP, Caustics & Bioluminescence."""
     package = f"{MATERIALS}/MPC_NurseryEnvironment"
     if ASSETS.does_asset_exist(package):
         mpc = ASSETS.load_asset(package)
@@ -234,6 +234,14 @@ def create_environment_mpc():
         ("SunElevation", 1.0),
         ("CausticBoost", 1.0),
         ("BiolumBoost", 0.18),
+        # Phase 3 (#165-#168): Dual-Domain Ocean, CameraEyeZ, Adaptive Beer-Lambert PP, Wet Lens & 4-Biome Weather
+        ("WaveTime", 0.0),
+        ("CameraAboveWater", 0.0),
+        ("WetLensAlpha", 0.0),
+        ("DepthMeters", 3.5),
+        ("BiomeId", 0.0),
+        ("DuskFactor", 0.0),
+        ("StormFactor", 0.0),
     ]
     params = []
     for pname, default_val in specs:
@@ -311,10 +319,13 @@ def build_voronoi_caustics_expr(material, caustics_tex, strength=0.45, scale=0.0
         material,
         f"""
             float3 web = (C1 + C2) * 0.42 + (C1 * C2) * 1.85;
-            float shallow = smoothstep(-1320.0, -210.0, WorldPos.z);
+            float belowSurf = 1.0 - smoothstep(78.0, 108.0, WorldPos.z);
+            float shallow = smoothstep(-1320.0, -210.0, WorldPos.z) * belowSurf;
             float topMask = smoothstep(-0.08, 0.78, WorldNormal.z);
             {mod_code}
-            return web * tint * shallow * topMask * ({strength:.4f} * timeScale){extra_add};
+            // Phase 3 (#167): Primary caustics now come from real shadowed DirectionalLight LightFunction;
+            // keep subtle ambient scatter bounce here so caves/arches/shipwreck shadows stay authentically deep!
+            return web * tint * shallow * topMask * ({strength * 0.24:.4f} * timeScale){extra_add};
         """,
         unreal.CustomMaterialOutputType.CMOT_FLOAT3,
         conns,
@@ -442,7 +453,7 @@ def wire_evolution_mutation_overlay(material, base_color_expr, base_emissive_exp
 # ============================================================================
 
 def build_snells_window_water(water_wave_normal, caustics_tex, env_mpc=None):
-    """AAA Subnautica-2 underwater ocean surface: dual 1024px spectral wave normal maps, Snell's Window Day/Dusk/Moonlight transitions, sparkling capillary sun/moon glints, mirror-like TIR & seamless horizon fade!"""
+    """Phase 3 (#165): Dual-Sided 3-Wave Gerstner Ocean Surface (550m radial grid) — Snell's Window from below & Schlick Fresnel + Beer-Lambert + Sun Glitter + Shoreline Contact Foam from above!"""
     material = new_material("M_NurseryWaterReef")
     EDITOR.delete_all_material_expressions(material)
     material.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
@@ -452,76 +463,199 @@ def build_snells_window_water(water_wave_normal, caustics_tex, env_mpc=None):
 
     wp = EDITOR.create_material_expression(material, unreal.MaterialExpressionWorldPosition)
     cam = EDITOR.create_material_expression(material, unreal.MaterialExpressionCameraVectorWS)
+    cam_pos = EDITOR.create_material_expression(material, unreal.MaterialExpressionCameraPositionWS)
     tm = EDITOR.create_material_expression(material, unreal.MaterialExpressionTime)
+
+    wave_time_expr = mpc_scalar(material, env_mpc, "WaveTime") if env_mpc is not None else tm
+
+    # Vertex Shader WPO: exact 1:1 mathematical sync with NurseryOcean::SampleWaterSurfaceZ(X, Y, T)!
+    gerstner_wpo = make_custom(
+        material,
+        """
+            float t = WaveT;
+            float r = length(WorldPos.xy);
+            float horizonDamp = 1.0 - smoothstep(14500.0, 49000.0, r);
+            float p1 =  WorldPos.x * 0.0022 + WorldPos.y * 0.0014 + t * 1.15;
+            float p2 = -WorldPos.x * 0.0031 + WorldPos.y * 0.0028 + t * 1.62 + 1.1;
+            float p3 =  WorldPos.x * 0.0054 - WorldPos.y * 0.0049 + t * 2.35 + 2.4;
+            float zOff = (11.5 * sin(p1) + 6.8 * sin(p2) + 3.4 * sin(p3)) * horizonDamp;
+            float xOff = (3.8 * cos(p1) - 2.3 * cos(p2) + 1.1 * cos(p3)) * horizonDamp;
+            float yOff = (2.4 * cos(p1) + 2.1 * cos(p2) - 1.0 * cos(p3)) * horizonDamp;
+            return float3(xOff, yOff, zOff);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("WorldPos", wp, ""), ("WaveT", wave_time_expr, "")],
+    )
+    EDITOR.connect_material_property(gerstner_wpo, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
 
     uv_swell = make_custom(
         material,
-        "return WorldPos.xy * 0.00052 + float2(PhaseTime * 0.022, -PhaseTime * 0.015);",
+        "return WorldPos.xy * 0.00052 + float2(WaveT * 0.024, -WaveT * 0.016);",
         unreal.CustomMaterialOutputType.CMOT_FLOAT2,
-        [("WorldPos", wp, ""), ("PhaseTime", tm, "")],
+        [("WorldPos", wp, ""), ("WaveT", wave_time_expr, "")],
     )
     uv_cap = make_custom(
         material,
-        "return float2(WorldPos.x * 0.80 - WorldPos.y * 0.60, WorldPos.x * 0.60 + WorldPos.y * 0.80) * 0.00145 + float2(-PhaseTime * 0.036, PhaseTime * 0.028);",
+        "return float2(WorldPos.x * 0.80 - WorldPos.y * 0.60, WorldPos.x * 0.60 + WorldPos.y * 0.80) * 0.00165 + float2(-WaveT * 0.038, WaveT * 0.029);",
         unreal.CustomMaterialOutputType.CMOT_FLOAT2,
-        [("WorldPos", wp, ""), ("PhaseTime", tm, "")],
+        [("WorldPos", wp, ""), ("WaveT", wave_time_expr, "")],
     )
     uv_caust = make_custom(
         material,
-        "return WorldPos.xy * 0.00095 + float2(PhaseTime * 0.025, PhaseTime * 0.019);",
+        "return WorldPos.xy * 0.00105 + float2(WaveT * 0.028, WaveT * 0.021);",
         unreal.CustomMaterialOutputType.CMOT_FLOAT2,
-        [("WorldPos", wp, ""), ("PhaseTime", tm, "")],
+        [("WorldPos", wp, ""), ("WaveT", wave_time_expr, "")],
     )
 
     n_swell = sample_tex(material, water_wave_normal, uv_swell, unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
     n_cap = sample_tex(material, water_wave_normal, uv_cap, unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
     c_glint = sample_tex(material, caustics_tex, uv_caust, unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
 
-    conns = [("NSwell", n_swell, ""), ("NCap", n_cap, ""), ("Caust", c_glint, ""), ("CameraVec", cam, "")]
+    # DepthFade for translucent Beer-Lambert water column depth & crisp white shoreline contact foam!
+    df_shallow = EDITOR.create_material_expression(material, unreal.MaterialExpressionDepthFade)
+    df_shallow.set_editor_property("opacity_default", 1.0)
+    df_shallow.set_editor_property("fade_distance_default", 420.0)
+
+    df_foam = EDITOR.create_material_expression(material, unreal.MaterialExpressionDepthFade)
+    df_foam.set_editor_property("opacity_default", 1.0)
+    df_foam.set_editor_property("fade_distance_default", 72.0)
+
+    conns = [
+        ("NSwell", n_swell, ""),
+        ("NCap", n_cap, ""),
+        ("Caust", c_glint, ""),
+        ("CameraVec", cam, ""),
+        ("CameraPos", cam_pos, ""),
+        ("WorldPos", wp, ""),
+        ("WaveT", wave_time_expr, ""),
+        ("DepthShallow", df_shallow, ""),
+        ("DepthFoam", df_foam, ""),
+    ]
     if env_mpc is not None:
         conns.append(("NightF", mpc_scalar(material, env_mpc, "NightFactor"), ""))
+        conns.append(("DuskF", mpc_scalar(material, env_mpc, "DuskFactor"), ""))
         conns.append(("SunEl", mpc_scalar(material, env_mpc, "SunElevation"), ""))
-        time_vars = "float nf = saturate(NightF); float dusk = saturate(1.0 - abs(nf - 0.5) * 2.5) * (1.0 - smoothstep(0.55, 0.95, SunEl));"
+        conns.append(("BiomeId", mpc_scalar(material, env_mpc, "BiomeId"), ""))
+        time_vars = "float nf = saturate(NightF); float dusk = saturate(DuskF); float bId = BiomeId;"
     else:
-        time_vars = "float nf = 0.0; float dusk = 0.0;"
+        time_vars = "float nf = 0.0; float dusk = 0.0; float bId = 0.0;"
 
     col = make_custom(
         material,
         f"""
             {time_vars}
-            float3 nBlend = normalize(float3(NSwell.xy * 0.65 + NCap.xy * 0.55, 1.0));
-            float3 waveN = normalize(float3(nBlend.x, nBlend.y, -nBlend.z));
             float3 V = normalize(CameraVec);
+            float rad = length(WorldPos.xy);
+            float horizonDamp = 1.0 - smoothstep(14500.0, 49000.0, rad);
 
-            float cosTheta = saturate(dot(V, waveN));
-            float snell = smoothstep(0.46, 0.74, cosTheta);
-            float rimHalo = smoothstep(0.32, 0.58, cosTheta) * (1.0 - smoothstep(0.68, 0.86, cosTheta));
+            // Analytical 3-Wave Gerstner surface normal + dual scrolling capillary normal maps!
+            float p1 =  WorldPos.x * 0.0022 + WorldPos.y * 0.0014 + WaveT * 1.15;
+            float p2 = -WorldPos.x * 0.0031 + WorldPos.y * 0.0028 + WaveT * 1.62 + 1.1;
+            float p3 =  WorldPos.x * 0.0054 - WorldPos.y * 0.0049 + WaveT * 2.35 + 2.4;
+            float dZdX = (11.5 * 0.0022 * cos(p1) - 6.8 * 0.0031 * cos(p2) + 3.4 * 0.0054 * cos(p3)) * horizonDamp;
+            float dZdY = (11.5 * 0.0014 * cos(p1) + 6.8 * 0.0028 * cos(p2) - 3.4 * 0.0049 * cos(p3)) * horizonDamp;
+            float waveH = (11.5 * sin(p1) + 6.8 * sin(p2) + 3.4 * sin(p3)) * horizonDamp;
 
-            float3 sunDir = normalize(float3(0.54, -0.34, lerp(0.77, 0.34, dusk)));
-            float3 refractedRay = normalize(float3(-V.x, -V.y, abs(V.z)) + float3(nBlend.x, nBlend.y, 0.0) * 1.45);
-            float sunDot = saturate(dot(refractedRay, sunDir));
-            float sunBloom = pow(sunDot, 12.0) * 2.2 + pow(sunDot, 64.0) * 8.5;
+            float3 nMicro = normalize(float3(NSwell.xy * 0.58 + NCap.xy * 0.52, 1.0));
+            float3 nUp = normalize(float3(-dZdX * 3.8 + nMicro.x * 0.42, -dZdY * 3.8 + nMicro.y * 0.42, 1.0));
+            float3 nDown = normalize(float3(nMicro.x, nMicro.y, -1.0));
 
-            float facetSpec = pow(saturate(dot(normalize(float3(nBlend.x, nBlend.y, 0.85)), sunDir)), 24.0) * 3.8;
-            float crestFoam = saturate(length(nBlend.xy) * 1.65);
+            float3 sunDir = normalize(float3(0.56, -0.34, lerp(lerp(0.76, 0.28, dusk), 0.62, nf)));
+            bool bAbove = (CameraPos.z > WorldPos.z);
 
-            // Day / Dusk / Moonlit Night Snell's Window sky palettes
-            float3 skyDay = lerp(float3(0.18, 0.92, 1.15), float3(1.15, 1.55, 1.72), pow(cosTheta, 1.35));
-            float3 skyDusk = lerp(float3(0.52, 0.24, 0.38), float3(1.45, 0.68, 0.32), pow(cosTheta, 1.15));
-            float3 skyNight = lerp(float3(0.02, 0.09, 0.22), float3(0.14, 0.36, 0.62), pow(cosTheta, 1.4));
-            float3 skyInner = lerp(lerp(skyDay, skyDusk, dusk), skyNight, nf);
+            if (bAbove)
+            {{
+                // === ABOVE-WATER OCEAN (Subnautica 2 x Andaman Tropical Sea) ===
+                float ndotv = saturate(dot(nUp, V));
+                float fresnel = 0.028 + 0.972 * pow(1.0 - ndotv, 4.6);
 
-            float3 glintCol = lerp(lerp(float3(1.85, 1.72, 1.35), float3(2.2, 0.92, 0.40), dusk), float3(0.52, 0.82, 1.35), nf);
-            skyInner += glintCol * (sunBloom * lerp(1.0, 0.38, nf) + facetSpec * lerp(0.65, 0.28, nf)) * snell;
-            skyInner += Caust * lerp(float3(0.35, 0.85, 0.98), float3(0.12, 0.44, 0.72), nf) * 0.55;
+                // Biome-authentic Beer-Lambert shallow emerald -> mid turquoise -> deep Andaman sapphire!
+                float isAbyss = smoothstep(0.5, 1.0, bId) * (1.0 - smoothstep(1.5, 2.0, bId));
+                float isWreck = smoothstep(1.5, 2.0, bId) * (1.0 - smoothstep(2.5, 3.0, bId));
+                float isMang  = smoothstep(2.5, 3.0, bId);
 
-            float3 tirDeep = lerp(float3(0.035, 0.22, 0.34), float3(0.008, 0.035, 0.095), nf);
-            float3 tirBright = lerp(lerp(float3(0.18, 0.72, 0.86), float3(0.45, 0.28, 0.34), dusk), float3(0.05, 0.22, 0.40), nf);
-            float3 tirCol = lerp(tirDeep, tirBright, saturate(crestFoam * 0.75 + Caust.g * 0.45));
-            tirCol += lerp(float3(0.55, 1.10, 1.25), float3(0.18, 0.55, 0.88), nf) * facetSpec * 0.40
-                + lerp(float3(0.30, 0.95, 1.10), float3(0.14, 0.48, 0.84), nf) * rimHalo * 0.55;
+                float3 shallowDay = float3(0.055, 0.64, 0.62);
+                shallowDay = lerp(shallowDay, float3(0.035, 0.30, 0.54), isAbyss);
+                shallowDay = lerp(shallowDay, float3(0.045, 0.34, 0.36), isWreck);
+                shallowDay = lerp(shallowDay, float3(0.085, 0.56, 0.40), isMang);
 
-            return lerp(tirCol, skyInner, snell);
+                float3 deepDay = float3(0.012, 0.16, 0.36);
+                deepDay = lerp(deepDay, float3(0.008, 0.08, 0.24), isAbyss);
+                deepDay = lerp(deepDay, float3(0.014, 0.14, 0.20), isWreck);
+                deepDay = lerp(deepDay, float3(0.024, 0.24, 0.24), isMang);
+
+                float3 bodyDay = lerp(shallowDay, deepDay, saturate(DepthShallow * 0.72 + smoothstep(4500.0, 22000.0, rad) * 0.58));
+                float3 bodyDusk = bodyDay * float3(1.15, 0.72, 0.68) + float3(0.06, 0.03, 0.04);
+                float3 bodyNight = bodyDay * float3(0.18, 0.32, 0.58);
+                float3 waterBody = lerp(lerp(bodyDay, bodyDusk, dusk), bodyNight, nf);
+
+                // Subsurface backlit emerald-turquoise wave-crest glow!
+                float crestMask = smoothstep(4.5, 17.5, waveH);
+                float sssDot = pow(saturate(dot(V, -sunDir + nUp * 0.35)), 2.5);
+                float3 sssDay = lerp(float3(0.06, 0.84, 0.78), float3(0.95, 0.52, 0.24), dusk * 0.55);
+                waterBody += sssDay * (crestMask * (0.28 + 0.58 * sssDot) * (1.0 - nf * 0.85));
+
+                // Sky Fresnel reflection (vivid Andaman tropical azure / Golden Dusk coral-gold / Biolum starlit indigo)
+                float3 skyReflDay = lerp(float3(0.32, 0.78, 0.98), float3(0.08, 0.42, 0.88), saturate(ndotv * 1.35));
+                skyReflDay = lerp(skyReflDay, float3(0.22, 0.34, 0.52), isAbyss * 0.45);
+                skyReflDay = lerp(skyReflDay, float3(0.30, 0.48, 0.54), isWreck * 0.45);
+                float3 skyReflDusk = lerp(float3(1.18, 0.56, 0.28), float3(0.36, 0.24, 0.52), saturate(ndotv * 1.2));
+                float3 skyReflNight = lerp(float3(0.018, 0.055, 0.16), float3(0.05, 0.13, 0.30), saturate(1.0 - ndotv));
+                float3 skyRefl = lerp(lerp(skyReflDay, skyReflDusk, dusk), skyReflNight, nf);
+
+                float3 surfaceCol = lerp(waterBody, skyRefl, saturate(fresnel * 0.90));
+
+                // Sparkling animated Sun / Moon glitter path across capillary wave facets
+                float3 H = normalize(sunDir + V);
+                float ndoth = saturate(dot(nUp, H));
+                float broadGlint = pow(ndoth, 48.0) * 1.45;
+                float crispGlint = pow(ndoth, 280.0) * 8.5;
+                float3 glintTint = lerp(lerp(float3(1.55, 1.44, 1.16), float3(2.05, 0.86, 0.36), dusk), float3(0.55, 0.82, 1.35), nf);
+                surfaceCol += glintTint * (broadGlint + crispGlint) * lerp(1.0, 0.45, nf);
+
+                // Shoreline Contact Foam (DepthFade + Noise) + subtle wind-whipped Gerstner whitecaps!
+                float contactFoam = (1.0 - saturate(DepthFoam)) * smoothstep(0.22, 0.76, Caust.g * 1.35 + (1.0 - DepthFoam) * 0.45);
+                float whitecap = smoothstep(13.5, 20.5, waveH) * smoothstep(0.36, 0.82, Caust.r * 1.25 + length(nMicro.xy)) * 0.52;
+                float foamAmt = saturate(contactFoam * 1.15 + whitecap);
+                float3 foamTint = lerp(lerp(float3(0.95, 0.99, 1.00), float3(1.00, 0.82, 0.68), dusk), float3(0.28, 0.46, 0.72), nf);
+                surfaceCol = lerp(surfaceCol, foamTint, foamAmt);
+
+                // Seamless 550m horizon atmospheric aerial-perspective blend
+                float horizonFog = smoothstep(16000.0, 52000.0, rad);
+                float3 horCol = lerp(lerp(float3(0.38, 0.74, 0.94), float3(0.96, 0.54, 0.32), dusk), float3(0.015, 0.042, 0.12), nf);
+                return lerp(surfaceCol, horCol, horizonFog * 0.88);
+            }}
+            else
+            {{
+                // === UNDERWATER SNELL'S WINDOW + TOTAL INTERNAL REFLECTION ===
+                float cosTheta = saturate(dot(V, nDown));
+                float snell = smoothstep(0.46, 0.74, cosTheta);
+                float rimHalo = smoothstep(0.32, 0.58, cosTheta) * (1.0 - smoothstep(0.68, 0.86, cosTheta));
+
+                float3 refractedRay = normalize(float3(-V.x, -V.y, abs(V.z)) + float3(nMicro.x, nMicro.y, 0.0) * 1.45);
+                float sunDot = saturate(dot(refractedRay, sunDir));
+                float sunBloom = pow(sunDot, 12.0) * 2.2 + pow(sunDot, 64.0) * 8.5;
+
+                float facetSpec = pow(saturate(dot(normalize(float3(nMicro.x, nMicro.y, 0.85)), sunDir)), 24.0) * 3.8;
+                float crestFoam = saturate(length(nMicro.xy) * 1.65);
+
+                float3 skyDay = lerp(float3(0.18, 0.92, 1.15), float3(1.15, 1.55, 1.72), pow(cosTheta, 1.35));
+                float3 skyDusk = lerp(float3(0.52, 0.24, 0.38), float3(1.45, 0.68, 0.32), pow(cosTheta, 1.15));
+                float3 skyNight = lerp(float3(0.02, 0.09, 0.22), float3(0.14, 0.36, 0.62), pow(cosTheta, 1.4));
+                float3 skyInner = lerp(lerp(skyDay, skyDusk, dusk), skyNight, nf);
+
+                float3 glintCol = lerp(lerp(float3(1.85, 1.72, 1.35), float3(2.2, 0.92, 0.40), dusk), float3(0.52, 0.82, 1.35), nf);
+                skyInner += glintCol * (sunBloom * lerp(1.0, 0.38, nf) + facetSpec * lerp(0.65, 0.28, nf)) * snell;
+                skyInner += Caust * lerp(float3(0.35, 0.85, 0.98), float3(0.12, 0.44, 0.72), nf) * 0.55;
+
+                float3 tirDeep = lerp(float3(0.035, 0.22, 0.34), float3(0.008, 0.035, 0.095), nf);
+                float3 tirBright = lerp(lerp(float3(0.18, 0.72, 0.86), float3(0.45, 0.28, 0.34), dusk), float3(0.05, 0.22, 0.40), nf);
+                float3 tirCol = lerp(tirDeep, tirBright, saturate(crestFoam * 0.75 + Caust.g * 0.45));
+                tirCol += lerp(float3(0.55, 1.10, 1.25), float3(0.18, 0.55, 0.88), nf) * facetSpec * 0.40
+                    + lerp(float3(0.30, 0.95, 1.10), float3(0.14, 0.48, 0.84), nf) * rimHalo * 0.55;
+
+                return lerp(tirCol, skyInner, snell);
+            }}
         """,
         unreal.CustomMaterialOutputType.CMOT_FLOAT3,
         conns,
@@ -532,14 +666,328 @@ def build_snells_window_water(water_wave_normal, caustics_tex, env_mpc=None):
             float3 V = normalize(CameraVec);
             float upCos = saturate(abs(V.z));
             float rad = length(WorldPos.xy);
-            float edgeFade = 1.0 - smoothstep(4200.0, 8200.0, rad);
-            return saturate(lerp(0.06, 0.96, smoothstep(0.06, 0.52, upCos)) * edgeFade);
+            if (CameraPos.z > WorldPos.z)
+            {
+                // Crystal-clear turquoise view into shallow reef straight down -> rich reflective ocean toward horizon!
+                float fres = pow(1.0 - upCos, 3.2);
+                float distOpaque = smoothstep(3200.0, 16500.0, rad);
+                float shallowEdge = smoothstep(0.0, 0.25, DepthShallow);
+                float foamOp = (1.0 - saturate(DepthFoam)) * 0.90;
+                float baseOp = lerp(0.44, 0.96, saturate(fres * 0.82 + distOpaque * 0.65 + DepthShallow * 0.26));
+                return saturate(max(baseOp * lerp(0.55, 1.0, shallowEdge), foamOp));
+            }
+            else
+            {
+                float edgeFade = 1.0 - smoothstep(22000.0, 52000.0, rad);
+                return saturate(lerp(0.08, 0.96, smoothstep(0.05, 0.50, upCos)) * edgeFade);
+            }
         """,
         unreal.CustomMaterialOutputType.CMOT_FLOAT1,
-        [("CameraVec", cam, ""), ("WorldPos", wp, "")],
+        [("CameraVec", cam, ""), ("CameraPos", cam_pos, ""), ("WorldPos", wp, ""),
+         ("DepthShallow", df_shallow, ""), ("DepthFoam", df_foam, "")],
     )
     EDITOR.connect_material_property(col, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     EDITOR.connect_material_property(op, "", unreal.MaterialProperty.MP_OPACITY)
+    return finish(material)
+
+
+def build_caustics_light_function(caustics_tex, env_mpc=None):
+    """Phase 3 (#167): Real Shadowed DirectionalLight Chromatic RGB Caustics Light Function (vanishes cleanly in caves/shipwreck shadows & dry above-water air!)."""
+    material = new_material("M_CausticsLightFunction")
+    EDITOR.delete_all_material_expressions(material)
+    material.set_editor_property("material_domain", unreal.MaterialDomain.MD_LIGHT_FUNCTION)
+
+    wp = EDITOR.create_material_expression(material, unreal.MaterialExpressionWorldPosition)
+    tm = EDITOR.create_material_expression(material, unreal.MaterialExpressionTime)
+    wave_t = mpc_scalar(material, env_mpc, "WaveTime") if env_mpc is not None else tm
+
+    # Cross-scrolling dual Voronoi UVs with subtle RGB chromatic dispersion offsets!
+    uv_r = make_custom(
+        material,
+        """
+            float2 p = WorldPos.xy * 0.00145 + float2(WaveT * 0.036, WaveT * 0.024);
+            float2 warp = float2(sin(p.y * 5.2 + WaveT * 0.95), cos(p.x * 5.2 - WaveT * 0.82)) * 0.026;
+            return p + warp + float2(0.007, 0.004);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT2,
+        [("WorldPos", wp, ""), ("WaveT", wave_t, "")],
+    )
+    uv_g = make_custom(
+        material,
+        """
+            float2 p = WorldPos.xy * 0.00145 + float2(WaveT * 0.036, WaveT * 0.024);
+            float2 warp = float2(sin(p.y * 5.2 + WaveT * 0.95), cos(p.x * 5.2 - WaveT * 0.82)) * 0.026;
+            return p + warp;
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT2,
+        [("WorldPos", wp, ""), ("WaveT", wave_t, "")],
+    )
+    uv_b = make_custom(
+        material,
+        """
+            float2 p = float2(WorldPos.x * 0.82 - WorldPos.y * 0.57, WorldPos.x * 0.57 + WorldPos.y * 0.82) * 0.00210;
+            float2 drift = float2(-WaveT * 0.030, WaveT * 0.041);
+            float2 warp = float2(cos(p.y * 4.8 - WaveT * 1.05), sin(p.x * 4.8 + WaveT * 0.78)) * 0.022;
+            return p + drift + warp - float2(0.007, 0.005);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT2,
+        [("WorldPos", wp, ""), ("WaveT", wave_t, "")],
+    )
+
+    c_r = sample_tex(material, caustics_tex, uv_r, unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    c_g = sample_tex(material, caustics_tex, uv_g, unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    c_b = sample_tex(material, caustics_tex, uv_b, unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+
+    conns = [("CR", c_r, ""), ("CG", c_g, ""), ("CB", c_b, ""), ("WorldPos", wp, "")]
+    if env_mpc is not None:
+        conns.append(("CaustB", mpc_scalar(material, env_mpc, "CausticBoost"), ""))
+        conns.append(("NightF", mpc_scalar(material, env_mpc, "NightFactor"), ""))
+        boost_code = "float strength = saturate(CaustB) * lerp(1.0, 0.35, saturate(NightF));"
+    else:
+        boost_code = "float strength = 1.0;"
+
+    lf_col = make_custom(
+        material,
+        f"""
+            {boost_code}
+            // Pure unmodulated sunlight (1,1,1) above water surface -> shimmering RGB chromatic caustics underwater!
+            float belowWater = 1.0 - smoothstep(80.0, 114.0, WorldPos.z);
+            float depthAtten = smoothstep(-2100.0, -240.0, WorldPos.z);
+            float mask = belowWater * depthAtten * strength;
+
+            float3 web = float3(
+                CR.r * 0.55 + CR.r * CB.r * 1.65,
+                CG.g * 0.55 + CG.g * CB.g * 1.80,
+                CB.b * 0.55 + CG.b * CB.b * 1.95
+            );
+            float3 modulated = clamp(float3(0.68, 0.74, 0.78) + web * float3(0.74, 0.96, 1.05), 0.55, 1.85);
+            return lerp(float3(1.0, 1.0, 1.0), modulated, mask);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        conns,
+    )
+    EDITOR.connect_material_property(lf_col, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    return finish(material)
+
+
+def build_underwater_post_process(env_mpc):
+    """Phase 3 (#167): Adaptive-Clarity Beer-Lambert Underwater Post-Process + Wet Lens Droplet Refraction driven live by MPC_NurseryEnvironment."""
+    material = new_material("M_UnderwaterPostProcess")
+    EDITOR.delete_all_material_expressions(material)
+    material.set_editor_property("material_domain", unreal.MaterialDomain.MD_POST_PROCESS)
+    bl_after_dof = getattr(unreal.BlendableLocation, "BL_SCENE_COLOR_AFTER_DOF", None)
+    if bl_after_dof is not None:
+        material.set_editor_property("blendable_location", bl_after_dof)
+
+    st_col = EDITOR.create_material_expression(material, unreal.MaterialExpressionSceneTexture)
+    st_col.set_editor_property("scene_texture_id", unreal.SceneTextureId.PPI_POST_PROCESS_INPUT0)
+
+    st_depth = EDITOR.create_material_expression(material, unreal.MaterialExpressionSceneTexture)
+    st_depth.set_editor_property("scene_texture_id", unreal.SceneTextureId.PPI_SCENE_DEPTH)
+
+    scr_pos = EDITOR.create_material_expression(material, unreal.MaterialExpressionScreenPosition)
+
+    conns = [
+        ("SceneCol", st_col, "Color"),
+        ("SceneDepthRaw", st_depth, "Color"),
+        ("ViewportUV", scr_pos, "ViewportUV"),
+        ("CamAbove", mpc_scalar(material, env_mpc, "CameraAboveWater"), ""),
+        ("WetA", mpc_scalar(material, env_mpc, "WetLensAlpha"), ""),
+        ("DepthM", mpc_scalar(material, env_mpc, "DepthMeters"), ""),
+        ("BiomeId", mpc_scalar(material, env_mpc, "BiomeId"), ""),
+        ("NightF", mpc_scalar(material, env_mpc, "NightFactor"), ""),
+        ("DuskF", mpc_scalar(material, env_mpc, "DuskFactor"), ""),
+        ("WaveT", mpc_scalar(material, env_mpc, "WaveTime"), ""),
+    ]
+
+    pp_out = make_custom(
+        material,
+        """
+            float3 col = SceneCol.rgb;
+            float depthCm = SceneDepthRaw.r;
+            float above = saturate(CamAbove);
+            float wet = saturate(WetA);
+            float nf = saturate(NightF);
+            float dusk = saturate(DuskF);
+            float bId = BiomeId;
+
+            // === 1. Wet Lens Droplet Refraction (0.68s burst when camera breaks surface!) ===
+            if (wet > 0.003)
+            {
+                float2 centered = ViewportUV - 0.5;
+                float edgeMask = smoothstep(0.16, 0.58, length(centered));
+                float2 grid1 = float2(ViewportUV.x * 16.0, ViewportUV.y * 9.0 - WaveT * 1.15);
+                float2 cell1 = floor(grid1);
+                float2 f1 = frac(grid1) - 0.5;
+                float h1 = frac(sin(dot(cell1, float2(127.1, 311.7))) * 43758.5453);
+                float2 dropCenter1 = (float2(h1, frac(h1 * 17.3)) - 0.5) * 0.42;
+                float2 d1 = f1 - dropCenter1;
+                float r1 = length(d1 * float2(1.0, 0.72));
+                float dropMask1 = (1.0 - smoothstep(0.14, 0.28, r1)) * smoothstep(0.32, 0.72, h1);
+
+                float2 grid2 = float2(ViewportUV.x * 28.0 + 3.7, ViewportUV.y * 16.0 - WaveT * 0.72);
+                float2 cell2 = floor(grid2);
+                float2 f2 = frac(grid2) - 0.5;
+                float h2 = frac(sin(dot(cell2, float2(269.5, 183.3))) * 43758.5453);
+                float2 d2 = f2 - (float2(h2, frac(h2 * 23.1)) - 0.5) * 0.38;
+                float r2 = length(d2 * float2(1.0, 0.78));
+                float dropMask2 = (1.0 - smoothstep(0.12, 0.24, r2)) * smoothstep(0.45, 0.85, h2);
+
+                float totalDrop = saturate((dropMask1 + dropMask2 * 0.75) * (0.45 + 0.55 * edgeMask));
+                float2 refractDir = (d1 * dropMask1 + d2 * dropMask2 * 0.65);
+                float2 warpedVP = clamp(ViewportUV - refractDir * (0.048 * wet), 0.002, 0.998);
+                float2 warpedST = ViewportUVToSceneTextureUV(warpedVP, 14);
+                float3 refrCol = SceneTextureLookup(warpedST, 14, true).rgb;
+                col = lerp(col, refrCol * 1.06, totalDrop * wet * 0.92);
+
+                // Crisp sunlit droplet rim highlight + delicate top-down water sheet sheen
+                float rim = smoothstep(0.10, 0.24, r1) * dropMask1 + smoothstep(0.08, 0.20, r2) * dropMask2 * 0.6;
+                float3 sheenTint = lerp(float3(0.75, 0.96, 1.00), float3(1.00, 0.84, 0.62), dusk);
+                col += sheenTint * (rim * 0.28 * wet * lerp(1.0, 0.35, nf));
+            }
+
+            // === 2. Adaptive-Clarity Physical Beer-Lambert Underwater Optical Absorption ===
+            float underMask = 1.0 - above;
+            if (underMask > 0.003 && depthCm < 46000.0)
+            {
+                float distM = max(0.0, (depthCm - 120.0) * 0.01);
+                float isAbyss = smoothstep(0.5, 1.0, bId) * (1.0 - smoothstep(1.5, 2.0, bId));
+                float isWreck = smoothstep(1.5, 2.0, bId) * (1.0 - smoothstep(2.5, 3.0, bId));
+                float isMang  = smoothstep(2.5, 3.0, bId);
+
+                // Lagoon & Mangrove: crystal-clear tropical visibility (~38-45m)
+                // Abyss & Shipwreck: rich moody optical density (~20-26m)
+                float clarityScale = lerp(1.0, 1.72, saturate(isAbyss + isWreck));
+                clarityScale = lerp(clarityScale, 1.08, isMang);
+                float depthBoost = 1.0 + saturate(DepthM / 22.0) * 0.32;
+
+                // Physical RGB Beer-Lambert extinction coefficients (red attenuates fastest, blue travels farthest!)
+                float3 sigma = float3(0.040, 0.014, 0.0082) * clarityScale * depthBoost;
+                float3 transmittance = exp(-sigma * distM);
+
+                // Subtle distance-weighted physical color absorption (keeps close-up hero fish 100% vivid!)
+                float absorbWeight = smoothstep(2.5, 28.0, distM) * 0.62;
+                float3 absorbed = lerp(col, col * lerp(float3(1.0, 1.0, 1.0), transmittance, 0.85), absorbWeight);
+
+                // Biome-authentic volumetric water column inscatter
+                float3 inscDay = float3(0.028, 0.21, 0.30);
+                inscDay = lerp(inscDay, float3(0.010, 0.075, 0.19), isAbyss);
+                inscDay = lerp(inscDay, float3(0.012, 0.11, 0.135), isWreck);
+                inscDay = lerp(inscDay, float3(0.042, 0.23, 0.175), isMang);
+
+                float3 inscDusk = inscDay * float3(1.25, 0.82, 0.78) + float3(0.025, 0.012, 0.018);
+                float3 inscNight = float3(0.005, 0.025, 0.068);
+                float3 inscatter = lerp(lerp(inscDay, inscDusk, dusk * 0.55), inscNight, nf);
+
+                float scatterFactor = (1.0 - exp(-0.018 * clarityScale * distM)) * 0.42;
+                float3 underCol = lerp(absorbed, inscatter, saturate(scatterFactor));
+                col = lerp(col, underCol, underMask);
+            }
+
+            return col;
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        conns,
+    )
+    EDITOR.connect_material_property(pp_out, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    return finish(material)
+
+
+def build_volumetric_cloud_material(env_mpc):
+    """Phase 3 (#166): 4-Biome Procedural Volumetric Cloud Material (Lagoon tropical cumulus, Abyss stormheads + distant lightning, Shipwreck sea-mist, Mangrove warm wisps)."""
+    material = new_material("M_NurseryVolumetricCloud")
+    EDITOR.delete_all_material_expressions(material)
+    material.set_editor_property("material_domain", unreal.MaterialDomain.MD_VOLUME)
+    material.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ADDITIVE)
+    try:
+        material.set_editor_property("used_with_volumetric_cloud", True)
+    except Exception:
+        pass
+
+    wp = EDITOR.create_material_expression(material, unreal.MaterialExpressionWorldPosition)
+    wave_t = mpc_scalar(material, env_mpc, "WaveTime")
+    biome_id = mpc_scalar(material, env_mpc, "BiomeId")
+    night_f = mpc_scalar(material, env_mpc, "NightFactor")
+    dusk_f = mpc_scalar(material, env_mpc, "DuskFactor")
+    storm_f = mpc_scalar(material, env_mpc, "StormFactor")
+
+    # Extinction density (wired to MP_SUBSURFACE_COLOR for MD_Volume!)
+    # Sculpted broad horizontal tropical cumulus banks (altitude 2.6km -> 4.2km, 1.6km thick -> crisp open blue sky!)
+    extinction = make_custom(
+        material,
+        """
+            float h = saturate((WorldPos.z - 260000.0) / 160000.0);
+            float heightGrad = smoothstep(0.0, 0.18, h) * (1.0 - smoothstep(0.42, 0.96, h));
+
+            float2 wind = float2(WaveT * 260.0, WaveT * 95.0);
+            float2 p = (WorldPos.xy + wind) * 0.0000017;
+            // Broad island-archipelago cumulus macro cells + fluffy rolled billows (zero vertical stalactites!)
+            float m1 = 0.5 + 0.5 * sin(p.x * 2.1 + cos(p.y * 1.9) * 1.3) * cos(p.y * 2.3 - sin(p.x * 1.7) * 1.2);
+            float m2 = 0.5 + 0.5 * sin(p.x * 5.2 - p.y * 4.4 + h * 1.6) * cos(p.x * 4.1 + p.y * 5.6);
+            float m3 = 0.5 + 0.5 * sin(p.x * 11.4 + p.y * 9.8 - h * 2.2);
+            float fbm = m1 * 0.62 + m2 * 0.26 + m3 * 0.12;
+
+            float isAbyss = smoothstep(0.5, 1.0, BiomeId) * (1.0 - smoothstep(1.5, 2.0, BiomeId));
+            float isWreck = smoothstep(1.5, 2.0, BiomeId) * (1.0 - smoothstep(2.5, 3.0, BiomeId));
+            float isMang  = smoothstep(2.5, 3.0, BiomeId);
+
+            // Keep 65-75% vivid open tropical blue sky in Lagoon/Mangrove; denser dramatic storm clouds in Abyss/Shipwreck!
+            float threshold = 0.66;
+            threshold = lerp(threshold, 0.49, isAbyss);
+            threshold = lerp(threshold, 0.56, isWreck);
+            threshold = lerp(threshold, 0.71, isMang);
+            threshold -= saturate(StormF) * 0.05;
+
+            float density = smoothstep(threshold, threshold + 0.22, fbm) * heightGrad;
+            float ext = density * lerp(0.0055, 0.0115, isAbyss);
+            return float3(ext, ext, ext);
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("WorldPos", wp, ""), ("WaveT", wave_t, ""), ("BiomeId", biome_id, ""), ("StormF", storm_f, "")],
+    )
+
+    albedo = make_custom(
+        material,
+        """
+            float isAbyss = smoothstep(0.5, 1.0, BiomeId) * (1.0 - smoothstep(1.5, 2.0, BiomeId));
+            float isWreck = smoothstep(1.5, 2.0, BiomeId) * (1.0 - smoothstep(2.5, 3.0, BiomeId));
+            float isMang  = smoothstep(2.5, 3.0, BiomeId);
+            float3 col = float3(0.99, 0.99, 1.00);
+            col = lerp(col, float3(0.52, 0.58, 0.68), isAbyss);
+            col = lerp(col, float3(0.80, 0.86, 0.90), isWreck);
+            col = lerp(col, float3(1.00, 0.96, 0.88), isMang);
+            return col;
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("BiomeId", biome_id, "")],
+    )
+
+    # CRITICAL for UE5 MD_Volume: Emissive is integrated per-cm along raymarch distance -> MUST be multiplied by
+    # Extinction.r (ZERO in empty sky air!) and tiny physical scale so Dusk/Night skies NEVER blow out white!
+    emissive = make_custom(
+        material,
+        """
+            float dens = saturate(Extinction.r * 160.0);
+            if (dens < 0.001) return float3(0.0, 0.0, 0.0);
+            float isAbyss = smoothstep(0.5, 1.0, BiomeId) * (1.0 - smoothstep(1.5, 2.0, BiomeId));
+            float dusk = saturate(DuskF);
+            // Delicate physical warm sunset glow strictly inside cloud voxels + distant Abyss storm sheet-lightning!
+            float3 duskEm = float3(0.000018, 0.000007, 0.000003) * dusk * dens;
+            float pulse = pow(saturate(sin(WaveT * 0.65) * sin(WaveT * 2.9 + 1.2)), 18.0);
+            float cell = smoothstep(0.72, 0.96, sin(WorldPos.x * 0.000015 + floor(WaveT * 0.4)) * cos(WorldPos.y * 0.000015));
+            float3 lightning = float3(0.00022, 0.00030, 0.00052) * (pulse * cell * isAbyss * dens);
+            return duskEm + lightning;
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("WorldPos", wp, ""), ("WaveT", wave_t, ""), ("BiomeId", biome_id, ""),
+         ("DuskF", dusk_f, ""), ("Extinction", extinction, "")],
+    )
+
+    EDITOR.connect_material_property(albedo, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    EDITOR.connect_material_property(emissive, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    ext_prop = find_material_property("MP_SUBSURFACE_COLOR")
+    if ext_prop is not None:
+        EDITOR.connect_material_property(extinction, "", ext_prop)
     return finish(material)
 
 
@@ -948,9 +1396,10 @@ def build_pbr_coral_material(name, base_rgb, tip_rgb, glow_strength, coral_albed
     bio_conns = [("WorldPos", wp, ""), ("WorldNormal", wn, ""), ("PhaseTime", tm, ""), ("ORM", orm, "")]
     if env_mpc is not None:
         bio_conns.append(("BioB", mpc_scalar(material, env_mpc, "BiolumBoost"), ""))
-        bio_scale = "(0.14 + 0.62 * deepBio + BioB * 1.15)"
+        # Phase 3 (#168): Strong HDR polyp emissive in Night/Abyss/Shipwreck drives real Lumen GI bounce onto sand & fish!
+        bio_scale = "(0.14 + 0.85 * deepBio + BioB * 2.45)"
     else:
-        bio_scale = "(0.14 + 0.62 * deepBio)"
+        bio_scale = "(0.14 + 0.85 * deepBio)"
 
     bio_glow = make_custom(
         material,
@@ -1014,16 +1463,17 @@ def build_pbr_anemone_material(coral_normal, caustics_tex, env_mpc=None):
     bio_conns = [("UV", uv, ""), ("WorldPos", wp, ""), ("PhaseTime", tm, "")]
     if env_mpc is not None:
         bio_conns.append(("BioB", mpc_scalar(material, env_mpc, "BiolumBoost"), ""))
-        bio_mult = "(0.32 + BioB * 1.45)"
+        # Phase 3 (#168): Vivid Lumen-feeding bioluminescent tentacle tips at Night / Abyss / Shipwreck!
+        bio_mult = "(0.34 + BioB * 2.65)"
     else:
         bio_mult = "0.45"
 
     bio = make_custom(
         material,
         f"""
-            float tip = pow(saturate(UV.y), 2.8);
-            float pulse = 0.75 + 0.25 * sin(PhaseTime * 2.1 + WorldPos.x * 0.02 + WorldPos.y * 0.02);
-            float3 neonTip = lerp(float3(1.00, 0.28, 0.78), float3(0.28, 0.96, 1.00), 0.5 + 0.5 * sin(WorldPos.x * 0.015));
+            float tip = pow(saturate(UV.y), 2.5);
+            float pulse = 0.76 + 0.24 * sin(PhaseTime * 2.1 + WorldPos.x * 0.02 + WorldPos.y * 0.02);
+            float3 neonTip = lerp(float3(1.00, 0.28, 0.78), float3(0.24, 0.96, 1.00), 0.5 + 0.5 * sin(WorldPos.x * 0.015));
             return neonTip * (tip * pulse * {bio_mult});
         """,
         unreal.CustomMaterialOutputType.CMOT_FLOAT3,
@@ -1031,12 +1481,23 @@ def build_pbr_anemone_material(coral_normal, caustics_tex, env_mpc=None):
     )
     emissive = build_voronoi_caustics_expr(material, caustics_tex, strength=0.32, scale=0.0020,
                                            extra_emissive_expr=bio, env_mpc=env_mpc)
-    nrm = sample_tex(material, coral_normal, uv, unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    nrm_tex = sample_tex(material, coral_normal, uv, unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    # Phase 3 (#168): Organic soft-tissue micro-papilla normal perturbation (replaces glossy plastic sheen!)
+    nrm = make_custom(
+        material,
+        """
+            float m1 = sin(UV.x * 95.0 + UV.y * 42.0) * 0.14;
+            float m2 = cos(UV.x * 64.0 - UV.y * 110.0) * 0.14;
+            return normalize(float3(BaseN.xy * 0.75 + float2(m1, m2), max(0.35, BaseN.z)));
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("BaseN", nrm_tex, ""), ("UV", uv, "")],
+    )
 
     EDITOR.connect_material_property(col, "", unreal.MaterialProperty.MP_BASE_COLOR)
     EDITOR.connect_material_property(nrm, "", unreal.MaterialProperty.MP_NORMAL)
-    wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=0.26)
-    wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=0.72)
+    wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=0.52)
+    wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=0.42)
     sss_prop = find_material_property("MP_SUBSURFACE_COLOR")
     if sss_prop is not None:
         wire(material, unreal.MaterialExpressionConstant3Vector, sss_prop,
@@ -1099,9 +1560,9 @@ def build_pbr_kelp_material(kelp_albedo, kelp_normal, kelp_orm, caustics_tex, en
     bio_conns = [("UV", uv, ""), ("WorldPos", wp, ""), ("PhaseTime", tm, "")]
     if env_mpc is not None:
         bio_conns.append(("BioB", mpc_scalar(material, env_mpc, "BiolumBoost"), ""))
-        bio_gain = "(0.12 + 0.45 * deepBio + BioB * 0.85)"
+        bio_gain = "(0.12 + 0.55 * deepBio + BioB * 1.85)"
     else:
-        bio_gain = "(0.12 + 0.45 * deepBio)"
+        bio_gain = "(0.12 + 0.55 * deepBio)"
 
     bio = make_custom(
         material,
@@ -1109,25 +1570,36 @@ def build_pbr_kelp_material(kelp_albedo, kelp_normal, kelp_orm, caustics_tex, en
             float h = saturate(UV.y);
             float deepBio = smoothstep(-560.0, -1060.0, WorldPos.z);
             float pulse = 0.78 + 0.22 * sin(PhaseTime * 1.4 + WorldPos.x * 0.008 + WorldPos.y * 0.008);
-            // Gentle sunlit green backlit scatter by day -> vibrant bioluminescent emerald-aqua tips at night!
-            float3 tipGlow = float3(0.10, 0.78, 0.58) * pow(h, 1.7) * {bio_gain} * pulse;
-            float3 dayBacklit = float3(0.05, 0.16, 0.06) * h;
+            // Sunlit green backlit scatter by day -> vibrant Lumen-bouncing bioluminescent emerald-aqua tips at night!
+            float3 tipGlow = float3(0.10, 0.86, 0.66) * pow(h, 1.65) * {bio_gain} * pulse;
+            float3 dayBacklit = float3(0.06, 0.20, 0.07) * h;
             return tipGlow + dayBacklit;
         """,
         unreal.CustomMaterialOutputType.CMOT_FLOAT3,
         bio_conns,
     )
+    # Phase 3 (#168): Natural waxy-matte seagrass/kelp micro-vein normals (eliminates glossy plastic blades!)
+    nrm_vein = make_custom(
+        material,
+        """
+            float vein = sin(UV.x * 84.0) * 0.16;
+            float rib  = cos(UV.y * 38.0 + UV.x * 12.0) * 0.08;
+            return normalize(float3(BaseN.xy * 0.85 + float2(vein, rib), max(0.35, BaseN.z)));
+        """,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("BaseN", nrm, ""), ("UV", uv, "")],
+    )
     rough_expr = make_custom(
-        material, "return lerp(0.24, 0.48, ORM.g);",
+        material, "return lerp(0.38, 0.66, ORM.g);",
         unreal.CustomMaterialOutputType.CMOT_FLOAT1, [("ORM", orm, "")],
     )
     emissive = build_voronoi_caustics_expr(material, caustics_tex, strength=0.28, scale=0.0019,
                                            extra_emissive_expr=bio, env_mpc=env_mpc)
 
     EDITOR.connect_material_property(col, "", unreal.MaterialProperty.MP_BASE_COLOR)
-    EDITOR.connect_material_property(nrm, "", unreal.MaterialProperty.MP_NORMAL)
+    EDITOR.connect_material_property(nrm_vein, "", unreal.MaterialProperty.MP_NORMAL)
     EDITOR.connect_material_property(rough_expr, "", unreal.MaterialProperty.MP_ROUGHNESS)
-    wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=0.65)
+    wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=0.46)
     sss_prop = find_material_property("MP_SUBSURFACE_COLOR")
     if sss_prop is not None:
         wire(material, unreal.MaterialExpressionConstant3Vector, sss_prop,
@@ -1381,6 +1853,74 @@ def add_foliage_sway(material):
 # Creature Shaders & Importers
 # ============================================================================
 
+def wire_dynamic_wet_clear_coat(material, wet_param, base_rough=0.18):
+    """Phase 3 (#168): Dynamic WetSheen ClearCoat + low-roughness sun glint for wet glistening fish scales when breaching!"""
+    material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_CLEAR_COAT)
+    rough_expr = make_custom(
+        material,
+        f"return lerp({base_rough:.4f}, 0.038, saturate(Wet));",
+        unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+        [("Wet", wet_param, "")],
+    )
+    EDITOR.connect_material_property(rough_expr, "", unreal.MaterialProperty.MP_ROUGHNESS)
+    prop0 = find_material_property("MP_CUSTOM_DATA_0", "MP_CUSTOM_DATA0", "MP_CLEAR_COAT")
+    prop1 = find_material_property("MP_CUSTOM_DATA_1", "MP_CUSTOM_DATA1", "MP_CLEAR_COAT_ROUGHNESS")
+    if prop0 is not None:
+        coat_expr = make_custom(
+            material, "return lerp(0.62, 1.0, saturate(Wet));",
+            unreal.CustomMaterialOutputType.CMOT_FLOAT1, [("Wet", wet_param, "")],
+        )
+        EDITOR.connect_material_property(coat_expr, "", prop0)
+    if prop1 is not None:
+        coat_r = make_custom(
+            material, "return lerp(0.11, 0.016, saturate(Wet));",
+            unreal.CustomMaterialOutputType.CMOT_FLOAT1, [("Wet", wet_param, "")],
+        )
+        EDITOR.connect_material_property(coat_r, "", prop1)
+
+
+def build_wet_and_backlit_sheen(material, base_em_expr, albedo_expr, wet_param, is_fin=False):
+    """Phase 3 (#168): Sunlit Wet Glistening Specular Rim + View-Dependent Backlit Fin Subsurface Translucency!"""
+    wn = EDITOR.create_material_expression(material, unreal.MaterialExpressionVertexNormalWS)
+    cam = EDITOR.create_material_expression(material, unreal.MaterialExpressionCameraVectorWS)
+    wp = EDITOR.create_material_expression(material, unreal.MaterialExpressionWorldPosition)
+    if is_fin:
+        code = """
+            float3 N = normalize(WorldNormal);
+            float3 V = normalize(CameraVec);
+            float3 sunDir = normalize(float3(0.56, -0.34, 0.75));
+            float ndotv = saturate(abs(dot(N, V)));
+            float fres = pow(1.0 - ndotv, 1.85);
+            // View-dependent sunlit translucent membrane scatter when backlit by tropical sun!
+            float backlit = pow(saturate(dot(-V, sunDir)), 2.6) * 0.85 + pow(saturate(dot(N, sunDir)), 1.6) * 0.25;
+            float shallow = smoothstep(-1050.0, 120.0, WorldPos.z);
+            float3 sssGlow = Alb * float3(1.42, 1.18, 0.86) * (backlit * (0.28 + 0.72 * fres) * (0.35 + 0.65 * shallow));
+            // Wet sunlit edge glint when breaching
+            float wetSpec = pow(saturate(dot(N, normalize(sunDir + V))), 32.0) * saturate(Wet) * 0.85;
+            return BaseEm + sssGlow + float3(1.0, 0.96, 0.88) * wetSpec;
+        """
+    else:
+        code = """
+            float3 N = normalize(WorldNormal);
+            float3 V = normalize(CameraVec);
+            float3 sunDir = normalize(float3(0.56, -0.34, 0.75));
+            float ndotv = saturate(dot(N, V));
+            float fres = pow(1.0 - ndotv, 2.8);
+            float wet = saturate(Wet);
+            // Crisp mirror-wet sunlit specular sheen across wet scales when surfacing/breaching!
+            float wetGlint = pow(saturate(dot(N, normalize(sunDir + V))), 64.0) * wet * 1.45;
+            float wetRim = fres * wet * 0.48;
+            return BaseEm + float3(0.95, 0.98, 1.00) * (wetGlint + wetRim);
+        """
+    return make_custom(
+        material,
+        code,
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        [("BaseEm", base_em_expr, ""), ("Alb", albedo_expr, ""), ("WorldNormal", wn, ""),
+         ("CameraVec", cam, ""), ("WorldPos", wp, ""), ("Wet", wet_param, "")],
+    )
+
+
 def fish_surface(folder, prefix, label, normal, roughness, scale_normal_tex, caustics_tex,
                  tex_dir="/Game/Imported/Fish/Textures", slot_kind="skin", skeletal=False):
     albedo = import_asset(folder / f"{prefix}_{label}_Albedo.png", tex_dir)
@@ -1395,6 +1935,10 @@ def fish_surface(folder, prefix, label, normal, roughness, scale_normal_tex, cau
     albedo_node.set_editor_property("texture", albedo)
     albedo_node.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
 
+    p_wet = EDITOR.create_material_expression(material, unreal.MaterialExpressionScalarParameter)
+    p_wet.set_editor_property("parameter_name", "WetSheen")
+    p_wet.set_editor_property("default_value", 0.15)
+
     if slot_kind == "eye":
         EDITOR.connect_material_property(albedo_node, "", unreal.MaterialProperty.MP_BASE_COLOR)
         wire_clear_coat(material, 1.0, 0.02)
@@ -1404,24 +1948,29 @@ def fish_surface(folder, prefix, label, normal, roughness, scale_normal_tex, cau
     elif slot_kind in ("fins", "pectoral"):
         material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_SUBSURFACE)
         material.set_editor_property("two_sided", True)
-        wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.22)
-        wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.82)
+        fin_rough = make_custom(
+            material, "return lerp(0.24, 0.07, saturate(Wet));",
+            unreal.CustomMaterialOutputType.CMOT_FLOAT1, [("Wet", p_wet, "")],
+        )
+        EDITOR.connect_material_property(fin_rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
+        wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.86)
         sss_prop = find_material_property("MP_SUBSURFACE_COLOR")
         if sss_prop is not None:
             sss_mul = EDITOR.create_material_expression(material, unreal.MaterialExpressionMultiply)
             sss_gain = EDITOR.create_material_expression(material, unreal.MaterialExpressionConstant)
-            sss_gain.set_editor_property("r", 0.58)
+            sss_gain.set_editor_property("r", 0.72)
             EDITOR.connect_material_expressions(albedo_node, "", sss_mul, "A")
             EDITOR.connect_material_expressions(sss_gain, "", sss_mul, "B")
             EDITOR.connect_material_property(sss_mul, "", sss_prop)
-        em = add_underwater_fish_sheen(material, (0.35, 0.85, 0.96), caustics_tex, caustic_strength=0.14, connect_emissive=False)
+        em_base = add_underwater_fish_sheen(material, (0.35, 0.85, 0.96), caustics_tex, caustic_strength=0.14, connect_emissive=False)
+        em = build_wet_and_backlit_sheen(material, em_base, albedo_node, p_wet, is_fin=True)
         wire_evolution_mutation_overlay(material, albedo_node, em)
     else:
-        wire_clear_coat(material, 0.94, 0.05)
-        wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=min(roughness, .17))
-        wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.88)
-        wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_METALLIC, r=.16)
-        em = add_underwater_fish_sheen(material, (0.28, 0.86, 0.96), caustics_tex, caustic_strength=0.26, connect_emissive=False)
+        wire_dynamic_wet_clear_coat(material, p_wet, base_rough=min(roughness, .17))
+        wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.92)
+        wire(material, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_METALLIC, r=.18)
+        em_base = add_underwater_fish_sheen(material, (0.28, 0.86, 0.96), caustics_tex, caustic_strength=0.26, connect_emissive=False)
+        em = build_wet_and_backlit_sheen(material, em_base, albedo_node, p_wet, is_fin=False)
         wire_evolution_mutation_overlay(material, albedo_node, em)
 
     if normal:
@@ -1560,14 +2109,16 @@ def import_skeletal_creature(fbx_path, destination, folder, prefix, slot_specs, 
 
 
 def build_moray_materials(scale_normal_tex, caustics_tex):
-    # Authentic dark olive-umber Giant Moray (Gymnothorax javanicus) with organic leopard rosettes & dark gill blotch!
+    # Authentic dark olive-umber Giant Moray (Gymnothorax javanicus) with dynamic WetSheen & organic leopard rosettes!
     skin = new_material("M_MoraySkin")
     EDITOR.delete_all_material_expressions(skin)
     skin.set_editor_property("blend_mode", unreal.BlendMode.BLEND_OPAQUE)
-    skin.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
-    wire(skin, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.34)
-    wire(skin, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.62)
-    wire(skin, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_METALLIC, r=.04)
+    p_wet_skin = EDITOR.create_material_expression(skin, unreal.MaterialExpressionScalarParameter)
+    p_wet_skin.set_editor_property("parameter_name", "WetSheen")
+    p_wet_skin.set_editor_property("default_value", 0.15)
+    wire_dynamic_wet_clear_coat(skin, p_wet_skin, base_rough=0.30)
+    wire(skin, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.68)
+    wire(skin, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_METALLIC, r=.06)
     body_coord = local_body_coords(skin)
     skin_col = make_custom(
         skin,
@@ -1597,7 +2148,8 @@ def build_moray_materials(scale_normal_tex, caustics_tex):
         uv.set_editor_property("v_tiling", 4.5)
         ns = sample_tex(skin, scale_normal_tex, uv, unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
         EDITOR.connect_material_property(ns, "", unreal.MaterialProperty.MP_NORMAL)
-    skin_em = add_underwater_fish_sheen(skin, (0.28, 0.56, 0.42), caustics_tex, caustic_strength=0.22, connect_emissive=False)
+    skin_em_base = add_underwater_fish_sheen(skin, (0.28, 0.56, 0.42), caustics_tex, caustic_strength=0.22, connect_emissive=False)
+    skin_em = build_wet_and_backlit_sheen(skin, skin_em_base, skin_col, p_wet_skin, is_fin=False)
     wire_evolution_mutation_overlay(skin, skin_col, skin_em)
     add_fish_animation(skin, serpentine=True)
     finish(skin)
@@ -1607,15 +2159,19 @@ def build_moray_materials(scale_normal_tex, caustics_tex):
     fins.set_editor_property("blend_mode", unreal.BlendMode.BLEND_OPAQUE)
     fins.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_SUBSURFACE)
     fins.set_editor_property("two_sided", True)
+    p_wet_fin = EDITOR.create_material_expression(fins, unreal.MaterialExpressionScalarParameter)
+    p_wet_fin.set_editor_property("parameter_name", "WetSheen")
+    p_wet_fin.set_editor_property("default_value", 0.15)
     fin_base = EDITOR.create_material_expression(fins, unreal.MaterialExpressionConstant3Vector)
     fin_base.set_editor_property("constant", unreal.LinearColor(0.12, 0.14, 0.07, 1))
-    wire(fins, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.36)
-    wire(fins, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.55)
+    wire(fins, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_ROUGHNESS, r=.32)
+    wire(fins, unreal.MaterialExpressionConstant, unreal.MaterialProperty.MP_SPECULAR, r=.62)
     sss_prop = find_material_property("MP_SUBSURFACE_COLOR")
     if sss_prop is not None:
         wire(fins, unreal.MaterialExpressionConstant3Vector, sss_prop,
-             constant=unreal.LinearColor(0.18, 0.22, 0.09, 1))
-    fin_em = add_underwater_fish_sheen(fins, (0.26, 0.48, 0.34), caustics_tex, caustic_strength=0.14, connect_emissive=False)
+             constant=unreal.LinearColor(0.24, 0.30, 0.12, 1))
+    fin_em_base = add_underwater_fish_sheen(fins, (0.26, 0.48, 0.34), caustics_tex, caustic_strength=0.14, connect_emissive=False)
+    fin_em = build_wet_and_backlit_sheen(fins, fin_em_base, fin_base, p_wet_fin, is_fin=True)
     wire_evolution_mutation_overlay(fins, fin_base, fin_em)
     add_fish_animation(fins, serpentine=True)
     finish(fins)
@@ -1898,7 +2454,7 @@ def build_chromis_materials(scale_normal_tex, caustics_tex):
 
 
 def import_procedural_creature(obj_path, materials_by_key):
-    mesh = import_static(obj_path, "/Game/Imported/Fish", nanite=False, replace=True)
+    mesh = import_static(obj_path, "/Game/Imported/Fish", nanite=False, replace=False)
     for index, slot in enumerate(mesh.get_editor_property("static_materials")):
         label = str(slot.get_editor_property("material_slot_name")).lower()
         for key, mat in materials_by_key.items():
@@ -2222,7 +2778,7 @@ def main():
     # Concave hollow swim-through karst arch, sunken shipwreck & mangrove root cathedrals: exact per-poly collision!
     for concave_fname in ("reef_arch_karst.obj", "shipwreck_hull.obj", "shipwreck_ribs.obj", "mangrove_root_cluster.obj"):
         if (MESH_DIR / concave_fname).is_file():
-            import_static(MESH_DIR / concave_fname, "/Game/Imported/Reef", nanite=False, replace=True, complex_concave=True)
+            import_static(MESH_DIR / concave_fname, "/Game/Imported/Reef", nanite=False, replace=False, complex_concave=True)
 
     nanite_reef_objs = (
         "reef_boulder_craggy.obj",
@@ -2238,13 +2794,21 @@ def main():
     )
     for fname in nanite_reef_objs:
         if (MESH_DIR / fname).is_file():
-            import_static(MESH_DIR / fname, "/Game/Imported/Reef", nanite=True, replace=True)
+            import_static(MESH_DIR / fname, "/Game/Imported/Reef", nanite=True, replace=False)
 
     for fname in ("plankton_cluster.obj", "sunbeam_shaft.obj"):
         if (MESH_DIR / fname).is_file():
-            import_static(MESH_DIR / fname, "/Game/Imported/Reef", nanite=False, replace=True)
+            import_static(MESH_DIR / fname, "/Game/Imported/Reef", nanite=False, replace=False)
 
-    # 5. Build Global Day/Night/Biolum MPC + Subnautica-2 Phase B & C Photoreal Environment Shaders, Bosses & Mass Boids!
+    # Phase 3 (#165): 550m Concentric Radial Ocean Surface Grid (Translucent -> non-Nanite, no collision)
+    if (MESH_DIR / "SM_OceanSurfaceGrid.obj").is_file():
+        ocean_mesh = import_static(MESH_DIR / "SM_OceanSurfaceGrid.obj", "/Game/Imported/Reef", nanite=False, replace=False)
+        sm_sub = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
+        if sm_sub is not None:
+            sm_sub.remove_collisions(ocean_mesh)
+        ASSETS.save_loaded_asset(ocean_mesh)
+
+    # 5. Build Global Day/Night/Dual-Domain MPC + Subnautica-2 Phase 3 Photoreal Environment Shaders, Bosses & Mass Boids!
     env_mpc = create_environment_mpc()
     build_seabed_sand_material(sand_alb, sand_nrm, sand_orm, rock_alb, rock_nrm, coral_alb, caustics_tex, env_mpc=env_mpc)
     build_triplanar_limestone_material(rock_alb, rock_nrm, rock_orm, sand_alb, caustics_tex, env_mpc=env_mpc)
@@ -2260,6 +2824,9 @@ def main():
     build_apex_boss_materials(scale_normal, denticle_nrm, caustics_tex)
 
     build_snells_window_water(water_wave_nrm, caustics_tex, env_mpc=env_mpc)
+    build_caustics_light_function(caustics_tex, env_mpc=env_mpc)
+    build_underwater_post_process(env_mpc=env_mpc)
+    build_volumetric_cloud_material(env_mpc=env_mpc)
     build_god_ray_material(env_mpc=env_mpc)
     build_translucent_vfx_materials(env_mpc=env_mpc)
 

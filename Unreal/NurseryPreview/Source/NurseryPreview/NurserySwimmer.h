@@ -12,6 +12,7 @@ class USkeletalMeshComponent;
 class UAnimSequence;
 class USpringArmComponent;
 class UPointLightComponent;
+class UMaterialInterface;
 
 UCLASS()
 class NURSERYPREVIEW_API ANurserySwimmer : public APawn
@@ -85,6 +86,13 @@ public:
     FVector GetAirVelocity() const { return AirVelocity; }
     void TriggerBreachLaunch(const FVector& RawVelocity, bool bCarryingPrey);
     void SimulateSurfaceControls(float ForwardIn, float VerticalIn, bool bSprintIn);
+    // Phase 3 (#166-#168): Free CameraEyeZ Dual-Domain (+-6cm Hysteresis), Wet Lens & Wet Fish Scales
+    bool IsCameraAboveWater() const { return bCameraAboveWater; }
+    float GetCameraAboveWaterAlpha() const { return CameraAboveWaterAlpha; }
+    float GetWetLensAlpha() const { return WetLensAlpha; }
+    float GetFishWetSheen() const { return FishWetSheen; }
+    FVector GetLastCameraEyeLocation() const { return LastCameraEyeLocation; }
+    void EvaluateCameraWaterDomain(const FVector& CameraEyeLoc, float DeltaSeconds);
     int32 GetLoadedSkeletalClipCount() const
     {
         return (AnimIdleHover ? 1 : 0) + (AnimSwimSlow ? 1 : 0) + (AnimSwimFast ? 1 : 0)
@@ -247,4 +255,13 @@ private:
     float PorpoiseWindowTimer = 0.f;
     float SpearBoostTimer = 0.f;
     float ReentryPlungeTimer = 0.f;
+
+    // Phase 3 (#166-#168): CameraEyeZ Dual-Domain, Beer-Lambert PP Blendable, Wet Lens & WetSheen
+    UPROPERTY(Transient) TObjectPtr<UMaterialInterface> UnderwaterPostProcessMat = nullptr;
+    FVector LastCameraEyeLocation = FVector(0.0, 0.0, -250.0);
+    bool bCameraAboveWater = false;
+    float CameraAboveWaterAlpha = 0.f;
+    float WetLensAlpha = 0.f;
+    float FishWetSheen = 0.15f;
+    float LastPushedWetSheen = -1.f;
 };

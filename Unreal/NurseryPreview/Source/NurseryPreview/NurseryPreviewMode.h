@@ -11,7 +11,9 @@ class AStaticMeshActor;
 class UInstancedStaticMeshComponent;
 class UDirectionalLightComponent;
 class USkyLightComponent;
+class USkyAtmosphereComponent;
 class UExponentialHeightFogComponent;
+class UVolumetricCloudComponent;
 class UMaterialParameterCollection;
 
 UCLASS()
@@ -317,6 +319,9 @@ public:
     int32 GetUnlockedMutationTotalCount() const;
     void NotifyFrenzyTriggered();
     void NotifyStageReached(int32 NewStage);
+    // Phase 3 (#166): Dual-Domain Volumetric Cloud & Fog telemetry
+    bool HasVolumetricCloud() const { return VolumetricCloudComp.IsValid(); }
+    float GetCurrentFogDensity() const;
 
 protected:
     virtual void BeginPlay() override;
@@ -487,7 +492,9 @@ private:
     int32 CaptureFrameCount = 0;
     TWeakObjectPtr<UDirectionalLightComponent> SunLightComp;
     TWeakObjectPtr<USkyLightComponent> SkyLightComp;
+    TWeakObjectPtr<USkyAtmosphereComponent> SkyAtmosphereComp;
     TWeakObjectPtr<UExponentialHeightFogComponent> FogComp;
+    TWeakObjectPtr<UVolumetricCloudComponent> VolumetricCloudComp;
 
     // AAA Phase A Retention Core state
     int32 Pearls = 0;

@@ -19,6 +19,7 @@
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/VolumetricCloudComponent.h"
 #include "Engine/DirectionalLight.h"
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/SkeletalMesh.h"
@@ -43,6 +44,10 @@ namespace
     constexpr int32 BubblesPerVent = 8;
     constexpr TCHAR PreyTag[] = TEXT("NurseryPrey");
     constexpr TCHAR WaterPath[] = TEXT("/Game/Imported/Materials/M_NurseryWaterReef.M_NurseryWaterReef");
+    constexpr TCHAR OceanSurfaceMeshPath[] = TEXT("/Game/Imported/Reef/SM_OceanSurfaceGrid.SM_OceanSurfaceGrid");
+    constexpr TCHAR CausticsLightFuncPath[] = TEXT("/Game/Imported/Materials/M_CausticsLightFunction.M_CausticsLightFunction");
+    constexpr TCHAR UnderwaterPostProcessPath[] = TEXT("/Game/Imported/Materials/M_UnderwaterPostProcess.M_UnderwaterPostProcess");
+    constexpr TCHAR VolumetricCloudMatPath[] = TEXT("/Game/Imported/Materials/M_NurseryVolumetricCloud.M_NurseryVolumetricCloud");
     constexpr TCHAR ClownfishPath[] = TEXT("/Game/Imported/Fish/amphiprion_ocellaris.amphiprion_ocellaris");
     constexpr TCHAR ChromisMeshPath[] = TEXT("/Game/Imported/Fish/chromis_reef.chromis_reef");
     constexpr TCHAR CoralHindPath[] = TEXT("/Game/Imported/Fish/cephalopholis_miniata.cephalopholis_miniata");
@@ -392,6 +397,10 @@ void ANurserySwimmer::BeginPlay()
     ApplySpeciesAppearance();
     CurrentScale = NurseryRules::StageScale(1, Species);
     ApplyGrowthScale();
+    // Phase 3 (#167): Attach Adaptive-Clarity Beer-Lambert Underwater Post-Process + Wet Lens Droplet Blendable ONCE!
+    UnderwaterPostProcessMat = LoadObject<UMaterialInterface>(nullptr, UnderwaterPostProcessPath);
+    if (UnderwaterPostProcessMat && Camera)
+        Camera->AddOrUpdateBlendable(UnderwaterPostProcessMat, 1.0f);
     UpdateUnderwaterGrade();
 }
 
@@ -1486,6 +1495,16 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     Fish->SetScalarParameterValueOnMaterials(TEXT("TurnBend"), TurnBend);
     Fish->SetScalarParameterValueOnMaterials(TEXT("SwimAmp"), TailAmp);
     Fish->SetScalarParameterValueOnMaterials(TEXT("PecRow"), PecRow);
+    // Phase 3 (#168): Dynamic Wet Glistening Fish Scales when breaching / surface skimming!
+    const float TargetWetSheen = (SwimMedium == ESwimMedium::Airborne || SwimMedium == ESwimMedium::SurfaceSkim) ? 1.0f : 0.15f;
+    FishWetSheen = FMath::FInterpTo(FishWetSheen, TargetWetSheen, DeltaSeconds, TargetWetSheen > FishWetSheen ? 10.f : 0.75f);
+    if (FMath::Abs(FishWetSheen - LastPushedWetSheen) > 0.01f)
+    {
+        LastPushedWetSheen = FishWetSheen;
+        Fish->SetScalarParameterValueOnMaterials(TEXT("WetSheen"), FishWetSheen);
+        if (SkeletalFish)
+            SkeletalFish->SetScalarParameterValueOnMaterials(TEXT("WetSheen"), FishWetSheen);
+    }
     AdvanceSwimPhase(DeltaSeconds, TailRate);
 
     AdvanceDigestion(DeltaSeconds, bActiveSprint);
@@ -1834,7 +1853,19 @@ void ANurseryPreviewMode::SetGraphicsQuality(int32 Level)
         GUS->SetOverallScalabilityLevel(GraphicsQuality);
         GUS->ApplySettings(false);
     }
+    if (UVolumetricCloudComponent* Cloud = VolumetricCloudComp.Get())
+    {
+        Cloud->SetVisibility(GraphicsQuality >= 1);
+        Cloud->SetViewSampleCountScale(GraphicsQuality >= 2 ? 0.72f : 0.45f);
+        Cloud->SetShadowViewSampleCountScale(GraphicsQuality >= 2 ? 0.55f : 0.35f);
+    }
     SaveProgress();
+}
+
+float ANurseryPreviewMode::GetCurrentFogDensity() const
+{
+    const UExponentialHeightFogComponent* Fog = FogComp.Get();
+    return Fog ? Fog->FogDensity : 0.f;
 }
 
 void ANurseryPreviewMode::CycleGraphicsQuality()
@@ -3673,18 +3704,33 @@ void ANurseryPreviewMode::UpdateUnderwaterAtmosphere(const ANurserySwimmer* Play
     const float DuskF = GetDuskFactor();
     const float SunEl = FMath::Clamp(1.0f - NightF * 0.85f - DuskF * 0.55f, 0.1f, 1.0f);
     const float QualCaust = GraphicsQuality <= 0 ? 0.55f : (GraphicsQuality == 1 ? 0.85f : 1.12f);
+    const float AboveAlpha = Player->GetCameraAboveWaterAlpha();
+    const float WetLens = Player->GetWetLensAlpha();
+    const double WorldTimeSec = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+    const double EyeWaveZ = NurseryOcean::SampleWaterSurfaceZ(
+        Player->GetLastCameraEyeLocation().X, Player->GetLastCameraEyeLocation().Y, WorldTimeSec);
+    const float DepthMeters = FMath::Max(0.f, static_cast<float>((EyeWaveZ - Player->GetLastCameraEyeLocation().Z) * 0.01));
+    const float StormF = bAbyssMap ? 0.85f : (bWreckMap ? 0.42f : 0.08f);
 
-    // #143 / #145 / #147 Drive Global MPC_NurseryEnvironment for Water, God Rays, Seabed Caustics, Corals, Anemones, Kelp, Snow & Boids!
+    // #143 / #145 / #147 / Phase 3 (#165-#168): Drive Global MPC_NurseryEnvironment for Dual-Sided Gerstner Ocean,
+    // CameraEyeZ Beer-Lambert PP, Wet Lens, RGB Caustics LightFunction, Volumetric Clouds, Corals, Anemones, Kelp & Boids!
     if (!EnvMpc)
         EnvMpc = LoadObject<UMaterialParameterCollection>(nullptr, EnvMpcPath);
     if (EnvMpc && GetWorld())
     {
         UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("NightFactor"), NightF);
+        UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("DuskFactor"), DuskF);
         UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("SunElevation"), SunEl);
         UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("CausticBoost"), QualCaust);
-        const float WreckBio = bWreckMap ? 0.85f : 0.f;
-        const float Biolum = FMath::Lerp(0.16f + 0.35f * Depth + WreckBio, 2.45f, NightF) + 0.45f * DuskF;
+        const float WreckBio = bWreckMap ? 0.85f : (bAbyssMap ? 0.65f : 0.f);
+        const float Biolum = FMath::Lerp(0.18f + 0.42f * Depth + WreckBio, 2.85f, NightF) + 0.52f * DuskF;
         UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("BiolumBoost"), Biolum);
+        UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("WaveTime"), static_cast<float>(WorldTimeSec));
+        UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("CameraAboveWater"), AboveAlpha);
+        UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("WetLensAlpha"), WetLens);
+        UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("DepthMeters"), DepthMeters);
+        UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("BiomeId"), static_cast<float>(ActiveMap));
+        UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), EnvMpc, FName("StormFactor"), StormF);
     }
 
     if (UExponentialHeightFogComponent* Fog = FogComp.Get())
@@ -3700,23 +3746,29 @@ void ANurseryPreviewMode::UpdateUnderwaterAtmosphere(const ANurserySwimmer* Play
         const FLinearColor DayFog = FMath::Lerp(FMath::Lerp(Shallows, Sapphire, Twilight), Navy, Abyss);
         const FLinearColor DuskFog(.052f, .078f, .125f);
         const FLinearColor NightFog(.002f, .014f, .042f);
-        Fog->SetFogInscatteringColor(FMath::Lerp(FMath::Lerp(DayFog, DuskFog, DuskF * 0.65f), NightFog, NightF));
+        const FLinearColor UnderInscatter = FMath::Lerp(FMath::Lerp(DayFog, DuskFog, DuskF * 0.65f), NightFog, NightF);
+
+        // Open-Air Above-Water tropical Andaman horizon atmosphere (Day azure / Golden Dusk coral / Biolum starlit indigo)!
+        const FLinearColor AirDay = bAbyssMap ? FLinearColor(.26f, .38f, .54f)
+            : (bWreckMap ? FLinearColor(.34f, .46f, .50f)
+            : (bMangroveMap ? FLinearColor(.58f, .76f, .78f) : FLinearColor(.46f, .74f, .92f)));
+        const FLinearColor AirDusk(.94f, .52f, .32f);
+        const FLinearColor AirNight(.025f, .065f, .165f);
+        const FLinearColor AirInscatter = FMath::Lerp(FMath::Lerp(AirDay, AirDusk, DuskF), AirNight, NightF);
+        Fog->SetFogInscatteringColor(FMath::Lerp(UnderInscatter, AirInscatter, AboveAlpha));
 
         const float MapBaseDens = bWreckMap ? .054f : (bAbyssMap ? .042f : (bMangroveMap ? .038f : .034f));
         const float BaseDens = FMath::Lerp(MapBaseDens, .066f, Depth);
-        if (Player->IsAirborne())
-        {
-            Fog->SetFogDensity(0.0012f);
-            Fog->SetStartDistance(1200.f);
-            Fog->SetVolumetricFogExtinctionScale(0.18f);
-        }
-        else
-        {
-            Fog->SetFogDensity(FMath::Lerp(BaseDens, BaseDens * 1.18f, NightF));
-            const float MapStartDist = bWreckMap ? 135.f : (bAbyssMap ? 190.f : (bMangroveMap ? 225.f : 260.f));
-            Fog->SetStartDistance(FMath::Lerp(MapStartDist, 145.f, NightF));
-            Fog->SetVolumetricFogExtinctionScale(FMath::Lerp(bWreckMap ? 1.55f : (bAbyssMap ? 1.35f : 1.15f), 1.72f, FMath::Max(Depth, NightF)));
-        }
+        const float UnderDens = FMath::Lerp(BaseDens, BaseDens * 1.18f, NightF);
+        const float AirDens = bWreckMap ? 0.0014f : (bAbyssMap ? 0.0012f : 0.00075f);
+        Fog->SetFogDensity(FMath::Lerp(UnderDens, AirDens, AboveAlpha));
+
+        const float MapStartDist = bWreckMap ? 135.f : (bAbyssMap ? 190.f : (bMangroveMap ? 225.f : 260.f));
+        const float UnderStart = FMath::Lerp(MapStartDist, 145.f, NightF);
+        Fog->SetStartDistance(FMath::Lerp(UnderStart, 4200.f, AboveAlpha));
+
+        const float UnderExt = FMath::Lerp(bWreckMap ? 1.55f : (bAbyssMap ? 1.35f : 1.15f), 1.72f, FMath::Max(Depth, NightF));
+        Fog->SetVolumetricFogExtinctionScale(FMath::Lerp(UnderExt, 0.12f, AboveAlpha));
 
         const FLinearColor DayAlbedo = bAbyssMap
             ? FMath::Lerp(FLinearColor(.12f, .44f, .78f), FLinearColor(.04f, .14f, .38f), Depth)
@@ -3725,46 +3777,66 @@ void ANurseryPreviewMode::UpdateUnderwaterAtmosphere(const ANurserySwimmer* Play
                 : FMath::Lerp(FLinearColor(.26f, .70f, .78f), FLinearColor(.08f, .26f, .46f), Depth)));
         const FLinearColor DuskAlbedo(.62f, .42f, .34f);
         const FLinearColor NightAlbedo(.04f, .18f, .38f);
-        Fog->SetVolumetricFogAlbedo(FMath::Lerp(FMath::Lerp(DayAlbedo, DuskAlbedo, DuskF * 0.55f), NightAlbedo, NightF).ToFColor(true));
+        const FLinearColor UnderAlb = FMath::Lerp(FMath::Lerp(DayAlbedo, DuskAlbedo, DuskF * 0.55f), NightAlbedo, NightF);
+        Fog->SetVolumetricFogAlbedo(FMath::Lerp(UnderAlb, AirInscatter, AboveAlpha).ToFColor(true));
     }
 
     if (UDirectionalLightComponent* Sun = SunLightComp.Get())
     {
+        const float EffDepth = Depth * (1.f - AboveAlpha);
         const float MapDayInt = bWreckMap ? 5.2f : (bAbyssMap ? 7.6f : (bMangroveMap ? 12.8f : 12.2f));
-        const float DayInt = FMath::Lerp(MapDayInt, 3.4f, Depth);
+        const float DayInt = FMath::Lerp(MapDayInt, 3.4f, EffDepth);
         const float DuskInt = DayInt * 0.72f;
-        const float MoonInt = FMath::Lerp(2.4f, 1.1f, Depth);
+        const float MoonInt = FMath::Lerp(2.4f, 1.1f, EffDepth);
         Sun->SetIntensity(FMath::Lerp(FMath::Lerp(DayInt, DuskInt, DuskF), MoonInt, NightF));
 
         const FLinearColor DayCol = bAbyssMap
-            ? FMath::Lerp(FLinearColor(.48f, .82f, 1.f), FLinearColor(.24f, .48f, .96f), Depth)
+            ? FMath::Lerp(FLinearColor(.48f, .82f, 1.f), FLinearColor(.24f, .48f, .96f), EffDepth)
             : (bWreckMap ? FLinearColor(.42f, .78f, .76f)
             : (bMangroveMap ? FLinearColor(1.0f, .96f, .72f)
-                : FMath::Lerp(FLinearColor(1.f, .95f, .84f), FLinearColor(.36f, .64f, .96f), Depth)));
+                : FMath::Lerp(FLinearColor(1.f, .95f, .84f), FLinearColor(.36f, .64f, .96f), EffDepth)));
+        const FLinearColor AirSunDay(1.0f, 0.97f, 0.90f);
         const FLinearColor DuskCol(1.0f, 0.56f, 0.30f);
         const FLinearColor MoonCol(0.28f, 0.58f, 1.0f);
-        Sun->SetLightColor(FMath::Lerp(FMath::Lerp(DayCol, DuskCol, DuskF * 0.80f), MoonCol, NightF));
-        Sun->SetVolumetricScatteringIntensity(FMath::Lerp(bWreckMap ? 5.8f : (bAbyssMap ? 5.2f : 4.6f), 2.2f, FMath::Max(Depth, NightF * 0.75f)));
+        const FLinearColor BaseDayCol = FMath::Lerp(DayCol, AirSunDay, AboveAlpha * 0.85f);
+        Sun->SetLightColor(FMath::Lerp(FMath::Lerp(BaseDayCol, DuskCol, DuskF * 0.82f), MoonCol, NightF));
+        const float UnderScat = FMath::Lerp(bWreckMap ? 5.8f : (bAbyssMap ? 5.2f : 4.6f), 2.2f, FMath::Max(EffDepth, NightF * 0.75f));
+        Sun->SetVolumetricScatteringIntensity(FMath::Lerp(UnderScat, 1.25f, AboveAlpha));
 
         if (AActor* SunActor = Sun->GetOwner())
         {
-            const float PitchDeg = FMath::Lerp(-54.f, -24.f, DuskF) * (1.f - NightF) + (-62.f) * NightF;
+            const float PitchDeg = FMath::Lerp(-52.f, -11.f, DuskF) * (1.f - NightF) + (-62.f) * NightF;
             const float YawDeg = -32.f + (TimeOfDayPhase - 0.22f) * 90.f;
             SunActor->SetActorRotation(FRotator(PitchDeg, YawDeg, 0.f));
         }
     }
 
+    if (USkyAtmosphereComponent* SkyAtmo = SkyAtmosphereComp.Get())
+    {
+        // Vivid Tropical Andaman Day cerulean / Golden Dusk sunset radiance / Deep starlit Midnight indigo!
+        const FLinearColor DayLum = bAbyssMap ? FLinearColor(0.68f, 0.78f, 0.96f)
+            : (bWreckMap ? FLinearColor(0.74f, 0.88f, 0.90f)
+            : (bMangroveMap ? FLinearColor(1.08f, 1.04f, 0.96f) : FLinearColor(0.95f, 1.12f, 1.38f)));
+        const FLinearColor DuskLum(1.42f, 0.74f, 0.48f);
+        const FLinearColor NightLum(0.025f, 0.062f, 0.175f);
+        SkyAtmo->SetSkyLuminanceFactor(FMath::Lerp(FMath::Lerp(DayLum, DuskLum, DuskF), NightLum, NightF));
+        SkyAtmo->SetMieScatteringScale(FMath::Lerp(FMath::Lerp(0.0028f, 0.0095f, DuskF), 0.0014f, NightF));
+    }
+
     if (USkyLightComponent* Sky = SkyLightComp.Get())
     {
+        const float EffDepth = Depth * (1.f - AboveAlpha);
         const float MapSky = bWreckMap ? .56f : (bAbyssMap ? .85f : (bMangroveMap ? 1.72f : 1.65f));
-        const float DaySky = FMath::Lerp(MapSky, .46f, Depth);
-        Sky->SetIntensity(FMath::Lerp(DaySky, 0.42f, NightF));
+        const float DaySky = FMath::Lerp(MapSky, .46f, EffDepth);
+        Sky->SetIntensity(FMath::Lerp(FMath::Lerp(DaySky, 0.42f, NightF), FMath::Lerp(1.55f, 0.48f, NightF), AboveAlpha));
         const FLinearColor DaySkyCol = bAbyssMap ? FLinearColor(.26f, .58f, .96f)
             : (bWreckMap ? FLinearColor(.16f, .46f, .48f)
             : (bMangroveMap ? FLinearColor(.56f, .94f, .62f) : FLinearColor(.42f, .88f, .96f)));
-        const FLinearColor DuskSkyCol(.78f, .48f, .52f);
+        const FLinearColor AirSkyDay(.74f, .88f, 1.00f);
+        const FLinearColor DuskSkyCol(.88f, .56f, .54f);
         const FLinearColor NightSkyCol(.10f, .28f, .64f);
-        Sky->SetLightColor(FMath::Lerp(FMath::Lerp(DaySkyCol, DuskSkyCol, DuskF * 0.65f), NightSkyCol, NightF));
+        const FLinearColor BaseSkyCol = FMath::Lerp(DaySkyCol, AirSkyDay, AboveAlpha * 0.85f);
+        Sky->SetLightColor(FMath::Lerp(FMath::Lerp(BaseSkyCol, DuskSkyCol, DuskF * 0.68f), NightSkyCol, NightF));
     }
 }
 
@@ -5478,13 +5550,42 @@ void ANurseryPreviewMode::BeginPlay()
     BuildWhaleShark();
     BuildMapLandmarkProps();
 
-    // Expansive Snell's Window water surface overhead spanning 620m x 620m for 260m bay breaches (upgraded to Gerstner grid in Phase 3!).
-    AStaticMeshActor* Water = PlaceMesh(World, FindMesh(TEXT("/Engine/BasicShapes/Plane.Plane")),
-        FVector(0, 0, NurseryOcean::WaterSurfaceBaseZ), FVector(620, 620, 1), FRotator(180, 0, 0), false);
+    // Phase 3 (#165): 550m Concentric Radial Dual-Sided Gerstner Ocean Surface Grid (24k tris, dense 55m core -> 550m horizon!)
+    UStaticMesh* OceanMesh = LoadObject<UStaticMesh>(nullptr, OceanSurfaceMeshPath);
+    AStaticMeshActor* Water = OceanMesh
+        ? PlaceMesh(World, OceanMesh, FVector(0, 0, NurseryOcean::WaterSurfaceBaseZ), FVector(1, 1, 1), FRotator::ZeroRotator, false)
+        : PlaceMesh(World, FindMesh(TEXT("/Engine/BasicShapes/Plane.Plane")),
+            FVector(0, 0, NurseryOcean::WaterSurfaceBaseZ), FVector(620, 620, 1), FRotator(180, 0, 0), false);
     Water->GetStaticMeshComponent()->SetCastShadow(false);
     ApplyMaterial(Water, WaterPath);
 
-    World->SpawnActor<ASkyAtmosphere>();
+    if (ASkyAtmosphere* SkyAtmoActor = World->SpawnActor<ASkyAtmosphere>())
+    {
+        SkyAtmosphereComp = SkyAtmoActor->GetComponent();
+        if (USkyAtmosphereComponent* SkyAtmo = SkyAtmosphereComp.Get())
+        {
+            SkyAtmo->SetSkyLuminanceFactor(FLinearColor(0.95f, 1.12f, 1.38f));
+            SkyAtmo->SetMieScatteringScale(0.0028f);
+        }
+    }
+    // Phase 3 (#166): 4-Biome Procedural Volumetric Clouds (2.6-4.2km puffy horizontal cumulus banks, fast 60 FPS raymarch!)
+    if (AVolumetricCloud* CloudActor = World->SpawnActor<AVolumetricCloud>())
+    {
+        if (UVolumetricCloudComponent* CloudComp = CloudActor->FindComponentByClass<UVolumetricCloudComponent>())
+        {
+            CloudComp->SetLayerBottomAltitude(2.6f);
+            CloudComp->SetLayerHeight(1.6f);
+            CloudComp->SetTracingStartMaxDistance(120.f);
+            CloudComp->SetGroundAlbedo(FColor(14, 96, 134));
+            if (UMaterialInterface* CloudMat = LoadObject<UMaterialInterface>(nullptr, VolumetricCloudMatPath))
+                CloudComp->SetMaterial(CloudMat);
+            CloudComp->SetVisibility(GraphicsQuality >= 1);
+            CloudComp->SetViewSampleCountScale(GraphicsQuality >= 2 ? 0.72f : 0.45f);
+            CloudComp->SetShadowViewSampleCountScale(GraphicsQuality >= 2 ? 0.55f : 0.35f);
+            VolumetricCloudComp = CloudComp;
+        }
+    }
+
     ADirectionalLight* Sun = World->SpawnActor<ADirectionalLight>(FVector::ZeroVector, FRotator(-46, -32, 0));
     auto* SunLight = CastChecked<UDirectionalLightComponent>(Sun->GetLightComponent());
     SunLight->SetMobility(EComponentMobility::Movable);
@@ -5501,6 +5602,13 @@ void ANurseryPreviewMode::BeginPlay()
     SunLight->SetBloomThreshold(1.2f);
     SunLight->SetBloomMaxBrightness(5.5f);
     SunLight->SetBloomTint(FColor(186, 238, 248));
+    // Phase 3 (#167): Real Shadowed RGB Chromatic Caustics Light Function (vanishes cleanly in caves/arches & above water!)
+    if (UMaterialInterface* CaustLF = LoadObject<UMaterialInterface>(nullptr, CausticsLightFuncPath))
+    {
+        SunLight->SetLightFunctionMaterial(CaustLF);
+        SunLight->SetLightFunctionScale(FVector(2400.f, 2400.f, 2400.f));
+        SunLight->SetLightFunctionFadeDistance(24000.f);
+    }
     SunLightComp = SunLight;
 
     ASkyLight* Sky = World->SpawnActor<ASkyLight>();
@@ -5831,6 +5939,23 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
     AdvanceBubbleVents(Dt);
     AdvanceWhaleShark(Dt);
     AdvanceMassBoidsSchools(Dt, Player);
+    if (SessionState == ENurserySessionState::Title && Player)
+    {
+        // Keep Title Sanctuary shallow-DOF lens clear of photobombing close-up ambient fish!
+        const FVector CamEye = Player->GetLastCameraEyeLocation();
+        for (FReefFish& Ambient : ReefFish)
+        {
+            if (Ambient.bRemoved || !Ambient.Actor.IsValid())
+                continue;
+            const FVector Pos = Ambient.Actor->GetActorLocation();
+            const FVector Delta = Pos - CamEye;
+            if (Delta.SizeSquared() < FMath::Square(260.0))
+            {
+                const FVector Away = Delta.GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector);
+                Ambient.Actor->SetActorLocation(CamEye + Away * 285.0);
+            }
+        }
+    }
 
     if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHub"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureLoadout"))
@@ -5920,6 +6045,9 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
         }
         if (CaptureFrameCount == 75)
         {
+            UE_LOG(LogTemp, Display, TEXT("NURSERY_CAPTURE_PERF (frameMs=%.2f, fps=%.1f, camAbove=%d, fog=%.5f)"),
+                SmoothedFrameMs, SmoothedFrameMs > 0.1f ? (1000.f / SmoothedFrameMs) : 0.f,
+                Player && Player->IsCameraAboveWater() ? 1 : 0, GetCurrentFogDensity());
             if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
                 PC->ConsoleCommand(TEXT("HighResShot 1280x720"));
         }
@@ -5941,13 +6069,19 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudCombat"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudExp"))
         || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudTimed"))
-        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureSurfaceBreach")))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureSurfaceBreach"))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureUnderwaterPP"))
+        || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureAboveWater")))
     {
         const bool bCapHudCalm   = FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudCalm"));
         const bool bCapHudCombat = FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudCombat"));
         const bool bCapHudExp    = FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudExp"));
         const bool bCapHudTimed  = FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureHudTimed"));
         const bool bCapBreach    = FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureSurfaceBreach"));
+        const bool bCapUnderPP   = FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureUnderwaterPP"));
+        const bool bCapAboveW    = FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureAboveWater"));
+        const bool bForceDusk    = FParse::Param(FCommandLine::Get(), TEXT("NurseryDusk"));
+        const bool bForceNight   = FParse::Param(FCommandLine::Get(), TEXT("NurseryNight"));
         if (SessionState == ENurserySessionState::Title && Player)
         {
             if (FParse::Param(FCommandLine::Get(), TEXT("NurseryThai")))
@@ -5977,32 +6111,35 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
             }
             else
             {
-                if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureReefNight")))
+                if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureReefNight")) || bForceNight)
                     SetTimeOfDayPreset(ETimeOfDayPreset::BiolumNight);
+                else if (bForceDusk)
+                    SetTimeOfDayPreset(ETimeOfDayPreset::GoldenDusk);
                 else
                     SetTimeOfDayPreset(ETimeOfDayPreset::SunlitDay);
                 SetActiveMap(Player, ENurseryMap::AndamanLagoon);
                 if (bCapHudTimed)
                     SetDiveMode(Player, ENurseryDiveMode::Timed);
-                else if (bCapHudCalm || bCapHudCombat || bCapHudExp || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureReefNight")))
+                else if (bCapHudCalm || bCapHudCombat || bCapHudExp || bCapUnderPP || bCapAboveW || FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureReefNight")))
                     SetDiveMode(Player, ENurseryDiveMode::FreeSwim);
                 StartDive(Player);
                 // Frame open reef garden: emerald seagrass, living anemones, hollow Karst Arch, 800-fish Boids cloud & Snell's Window water!
                 Player->SetActorLocation(FVector(-660.0, 290.0, -335.0));
                 if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
                     PC->SetControlRotation(FRotator(8.f, -14.f, 0.f));
-                if (bCapHudCalm || bCapHudCombat || bCapHudExp || bCapHudTimed || bCapBreach)
+                if (bCapHudCalm || bCapHudCombat || bCapHudExp || bCapHudTimed || bCapBreach || bCapAboveW || bCapUnderPP)
                 {
                     DiveElapsedSeconds = 22.f;
-                    WhaleSharkPhase = 0.f;
+                    WhaleSharkPhase = bCapUnderPP ? 2.55f : 0.f;
                     if (bCapHudTimed)
                         TimedRemaining = 485.f;
-                    if (bCapBreach)
+                    if (bCapBreach || bCapAboveW)
                     {
-                        Player->SetActorLocation(FVector(0.0, 0.0, 110.0));
+                        const FVector LaunchOrigin = bCapAboveW ? FVector(-1600.0, 1100.0, 110.0) : FVector(0.0, 0.0, 110.0);
+                        Player->SetActorLocation(LaunchOrigin);
                         Player->SetActorRotation(FRotator(0.f, 20.f, 0.f));
                         if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
-                            PC->SetControlRotation(FRotator(-8.f, 68.f, 0.f));
+                            PC->SetControlRotation(bCapAboveW ? FRotator(-3.f, -18.f, 0.f) : FRotator(-8.f, 68.f, 0.f));
                     }
                 }
                 else
@@ -6011,14 +6148,15 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
                 }
             }
         }
-        if (bCapBreach && SessionState == ENurserySessionState::Playing && Player)
+        if ((bCapBreach || bCapAboveW) && SessionState == ENurserySessionState::Playing && Player)
         {
             bPlayerThreatened = false;
             if (CaptureFrameCount == 44)
             {
-                // Trigger clean sunlit mid-air breach so the Coral Hind soars gracefully near apex at frame 75!
-                Player->SetActorLocation(FVector(0.0, 0.0, 112.0));
-                Player->TriggerBreachLaunch(FVector(460.0, 160.0, 620.0), false);
+                // Trigger clean sunlit mid-air breach so the Coral Hind soars gracefully near apex over the Gerstner waves at frame 75!
+                const FVector LaunchOrigin = bCapAboveW ? FVector(-1600.0, 1100.0, 112.0) : FVector(0.0, 0.0, 112.0);
+                Player->SetActorLocation(LaunchOrigin);
+                Player->TriggerBreachLaunch(bCapAboveW ? FVector(520.0, -140.0, 640.0) : FVector(460.0, 160.0, 620.0), false);
             }
         }
         if (bCapHudCombat && SessionState == ENurserySessionState::Playing && Player)
@@ -6070,6 +6208,9 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
         }
         if (CaptureFrameCount == 75)
         {
+            UE_LOG(LogTemp, Display, TEXT("NURSERY_CAPTURE_PERF (frameMs=%.2f, fps=%.1f, camAbove=%d, fog=%.5f)"),
+                SmoothedFrameMs, SmoothedFrameMs > 0.1f ? (1000.f / SmoothedFrameMs) : 0.f,
+                Player && Player->IsCameraAboveWater() ? 1 : 0, GetCurrentFogDensity());
             if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
                 PC->ConsoleCommand(TEXT("HighResShot 1280x720"));
         }
@@ -8250,10 +8391,44 @@ void ANurseryPreviewMode::RunSmokeTest()
     CoastalExclusionZones.SetNum(PrevZones);
     TestPlayer->SimulateSurfaceControls(0.f, 0.f, false);
 
-    const bool bSurfaceBreachOk = bBay260mOk && bSurfaceSkimOk && bBreachArcOk && bSpearPorpoiseOk && bPreyCarryOk && bAntiBeachOk;
+    // 24f. Phase 3 (#165-#169): CameraEyeZ Dual-Domain (+-6cm Hysteresis), Wet Lens, Fog Switch & Subnautica-2 Render Assets!
+    const double TestWaveZ = NurseryOcean::SampleWaterSurfaceZ(0.0, 0.0, GetWorld()->GetTimeSeconds());
+    SetReducedMotionEnabled(false);
+    TestPlayer->EvaluateCameraWaterDomain(FVector(0.0, 0.0, TestWaveZ - 35.0), 0.10f);
+    TestPlayer->EvaluateCameraWaterDomain(FVector(0.0, 0.0, TestWaveZ - 35.0), 0.10f);
+    UpdateUnderwaterAtmosphere(TestPlayer);
+    const bool bStartUnder = !TestPlayer->IsCameraAboveWater() && GetCurrentFogDensity() > 0.015f;
+    // Inside +6cm deadband (+3cm above wave) -> MUST remain underwater (zero wave-chop flicker!)
+    TestPlayer->EvaluateCameraWaterDomain(FVector(0.0, 0.0, TestWaveZ + 3.0), 0.05f);
+    const bool bDeadbandUpOk = !TestPlayer->IsCameraAboveWater();
+    // Cross above +6cm -> MUST flip above water, trigger WetLensAlpha burst & switch FogComp to open-air haze!
+    TestPlayer->EvaluateCameraWaterDomain(FVector(0.0, 0.0, TestWaveZ + 28.0), 0.05f);
+    TestPlayer->EvaluateCameraWaterDomain(FVector(0.0, 0.0, TestWaveZ + 28.0), 0.08f);
+    UpdateUnderwaterAtmosphere(TestPlayer);
+    const bool bFlippedAbove = TestPlayer->IsCameraAboveWater()
+        && TestPlayer->GetWetLensAlpha() > 0.50f
+        && GetCurrentFogDensity() < 0.005f;
+    // Inside -6cm deadband (-3cm below wave) -> MUST remain above water!
+    TestPlayer->EvaluateCameraWaterDomain(FVector(0.0, 0.0, TestWaveZ - 3.0), 0.05f);
+    const bool bDeadbandDownOk = TestPlayer->IsCameraAboveWater();
+    // Submerge below -6cm -> MUST return underwater & restore underwater fog!
+    TestPlayer->EvaluateCameraWaterDomain(FVector(0.0, 0.0, TestWaveZ - 35.0), 0.08f);
+    TestPlayer->EvaluateCameraWaterDomain(FVector(0.0, 0.0, TestWaveZ - 35.0), 0.08f);
+    UpdateUnderwaterAtmosphere(TestPlayer);
+    const bool bReturnedUnder = !TestPlayer->IsCameraAboveWater() && GetCurrentFogDensity() > 0.015f;
+    const bool bCamEyeSwitchOk = bStartUnder && bDeadbandUpOk && bFlippedAbove && bDeadbandDownOk && bReturnedUnder;
+
+    const bool bRenderAssetsOk = LoadObject<UStaticMesh>(nullptr, OceanSurfaceMeshPath) != nullptr
+        && LoadObject<UMaterialInterface>(nullptr, CausticsLightFuncPath) != nullptr
+        && LoadObject<UMaterialInterface>(nullptr, UnderwaterPostProcessPath) != nullptr
+        && LoadObject<UMaterialInterface>(nullptr, VolumetricCloudMatPath) != nullptr
+        && HasVolumetricCloud();
+
+    const bool bSurfaceBreachOk = bBay260mOk && bSurfaceSkimOk && bBreachArcOk && bSpearPorpoiseOk
+        && bPreyCarryOk && bAntiBeachOk && bCamEyeSwitchOk && bRenderAssetsOk;
     UE_LOG(LogTemp, Display,
-        TEXT("NURSERY_SURFACE_BREACH (bay260m=%d, surfaceSkim=%d, breachArc=%d, spearPorpoise=%d, preyCarry=%d, antiBeach=%d)"),
-        bBay260mOk, bSurfaceSkimOk, bBreachArcOk, bSpearPorpoiseOk, bPreyCarryOk, bAntiBeachOk);
+        TEXT("NURSERY_SURFACE_BREACH (bay260m=%d, surfaceSkim=%d, breachArc=%d, spearPorpoise=%d, preyCarry=%d, antiBeach=%d, camEyeSwitch=%d, renderAssets=%d)"),
+        bBay260mOk, bSurfaceSkimOk, bBreachArcOk, bSpearPorpoiseOk, bPreyCarryOk, bAntiBeachOk, bCamEyeSwitchOk, bRenderAssetsOk);
 
     const bool bReady = bSurfaceBreachOk && bPhase1CoreOk && bAaaPlatformOk && bAaaContentOk && bAaaVisualsOk && bAaaRetentionOk && bLaunchIssuesOk && bHubV2Ok && bAaaPolish && bSubnauticaBiomech && bMap2Apex && bMorayLeviathan && bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
         && bOpenWaterMiss && bRockBlocksSight && bKilledJuvenile && bSwallowedJuvenile

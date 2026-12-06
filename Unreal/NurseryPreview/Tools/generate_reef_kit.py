@@ -933,6 +933,55 @@ def gen_mangrove_root_cluster():
     write_obj(OUT_DIR / "mangrove_root_cluster.obj", v, uv, t, "MangroveRootCluster")
 
 
+def gen_ocean_surface_grid():
+    """Phase 3 (#165): Concentric Radial Ocean Surface Grid (~24k tris, dense 0-55m Gerstner core -> 550m seamless horizon)."""
+    n_ang = 128
+    # Monotonic concentric rings (cm):
+    # - 0..5,500 cm (55m): 44 dense rings (~1.25m step) for crisp 3D Gerstner waves near player/breaches
+    # - 5,500..15,000 cm (55..150m): 30 medium rings covering the entire 260m Andaman Bay smoothly
+    # - 15,000..55,000 cm (150..550m): 20 geometric horizon rings eliminating any visible ocean edge!
+    r_inner = np.linspace(125.0, 5500.0, 44)
+    r_mid = np.linspace(5500.0, 15000.0, 31)[1:]
+    r_outer = np.geomspace(15000.0, 55000.0, 21)[1:]
+    radii = np.concatenate([r_inner, r_mid, r_outer])
+    n_rad = len(radii)
+
+    angles = np.linspace(0.0, 2.0 * np.pi, n_ang, endpoint=False)
+    cos_a = np.cos(angles)
+    sin_a = np.sin(angles)
+
+    # Vertex 0 is exact center (0, 0, 0)
+    verts = [[0.0, 0.0, 0.0]]
+    uvs = [[0.5, 0.5]]
+    for r in radii:
+        for a_idx in range(n_ang):
+            x = r * cos_a[a_idx]
+            y = r * sin_a[a_idx]
+            verts.append([x, y, 0.0])
+            uvs.append([0.5 + x / 110000.0, 0.5 + y / 110000.0])
+
+    tris = []
+    # Center fan -> ring 0 (CCW from +Z -> normal points +Z UP)
+    for a_idx in range(n_ang):
+        a_next = (a_idx + 1) % n_ang
+        tris.append([0, 1 + a_idx, 1 + a_next])
+
+    # Concentric quads between ring ri and ring ri+1
+    for ri in range(n_rad - 1):
+        base0 = 1 + ri * n_ang
+        base1 = 1 + (ri + 1) * n_ang
+        for a_idx in range(n_ang):
+            a_next = (a_idx + 1) % n_ang
+            i00 = base0 + a_idx
+            i01 = base0 + a_next
+            i10 = base1 + a_idx
+            i11 = base1 + a_next
+            tris.append([i00, i10, i11])
+            tris.append([i00, i11, i01])
+
+    write_obj(OUT_DIR / "SM_OceanSurfaceGrid.obj", verts, uvs, tris, "OceanSurfaceGrid")
+
+
 def main():
     gen_craggy_boulder()
     gen_limestone_shelf()
@@ -950,7 +999,8 @@ def main():
     gen_shipwreck_hull()
     gen_shipwreck_ribs()
     gen_mangrove_root_cluster()
-    print("ALL SUBNAUTICA-2 NANITE REEF, SHIPWRECK & MANGROVE MESHES GENERATED!")
+    gen_ocean_surface_grid()
+    print("ALL SUBNAUTICA-2 NANITE REEF, SHIPWRECK, MANGROVE & OCEAN SURFACE MESHES GENERATED!")
 
 
 if __name__ == "__main__":

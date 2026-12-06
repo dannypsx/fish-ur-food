@@ -90,11 +90,15 @@ $CaptureMap = @{
     'HudCalm'   = 'NurseryCaptureHudCalm'
     'HudCombat' = 'NurseryCaptureHudCombat'
     'HudExp'    = 'NurseryCaptureHudExp'
-    'HudTimed'      = 'NurseryCaptureHudTimed'
-    'SurfaceBreach' = 'NurseryCaptureSurfaceBreach'
-    'ReefNight'     = 'NurseryCaptureReefNight'
-    'Shipwreck' = 'NurseryCaptureShipwreck'
-    'Mangrove'  = 'NurseryCaptureMangrove'
+    'HudTimed'        = '-NurseryCaptureHudTimed'
+    'SurfaceBreach'   = '-NurseryCaptureSurfaceBreach'
+    'UnderwaterPP'    = '-NurseryCaptureUnderwaterPP'
+    'AboveWaterDay'   = '-NurseryCaptureAboveWater'
+    'AboveWaterDusk'  = '-NurseryCaptureAboveWater -NurseryDusk'
+    'AboveWaterNight' = '-NurseryCaptureAboveWater -NurseryNight'
+    'ReefNight'       = '-NurseryCaptureReefNight'
+    'Shipwreck'       = '-NurseryCaptureShipwreck'
+    'Mangrove'        = '-NurseryCaptureMangrove'
 }
 
 # Normalize comma-separated args passed via powershell -File
@@ -106,6 +110,7 @@ foreach ($cap in $Captures) {
         throw "UNKNOWN_CAPTURE_TARGET:$cap (Valid: $($CaptureMap.Keys -join ', '))"
     }
     $capFlag = $CaptureMap[$cap]
+    if (-not $capFlag.StartsWith('-')) { $capFlag = "-$capFlag" }
     foreach ($lang in $Languages) {
         $langFlag = if ($lang -match '^th') { 'NurseryThai' } else { 'NurseryEnglish' }
         $langTag  = if ($lang -match '^th') { 'th' } else { 'en' }
@@ -114,9 +119,12 @@ foreach ($cap in $Captures) {
         }
         $outName = "$($cap.ToLowerInvariant())_$langTag.png"
         $outFile = Join-Path $OutDir $outName
+        $capLog  = Join-Path $OutDir "$($cap.ToLowerInvariant())_$langTag.log"
         $c = Start-Process -FilePath $ExePath `
-            -ArgumentList "-$capFlag -$langFlag -windowed -ResX=$ResX -ResY=$ResY" `
+            -ArgumentList "$capFlag -$langFlag -windowed -ResX=$ResX -ResY=$ResY -abslog=`"$capLog`"" `
             -Wait -PassThru
+        $perfLine = if (Test-Path $capLog) { (Select-String -Path $capLog -Pattern 'NURSERY_CAPTURE_PERF' | Select-Object -Last 1).Line } else { '' }
+        if ($perfLine) { Write-Host $perfLine.Trim() }
         $latest = Get-ChildItem $ShotDir -Filter '*.png' -ErrorAction SilentlyContinue |
             Sort-Object LastWriteTime -Descending | Select-Object -First 1
         if (-not $latest) { throw "NO_SCREENSHOT_CAPTURED:$cap/$lang" }

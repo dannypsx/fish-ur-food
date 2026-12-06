@@ -282,7 +282,7 @@ void ANurserySwimmer::UpdateShowcase(float DeltaSeconds, bool bShowcase)
             BioDiveLight->SetIntensityUnits(ELightUnits::Unitless);
             BioDiveLight->SetSourceRadius(38.f);
             BioDiveLight->SetLightColor(DiveCol);
-            const float IntensityUnitless = bBioMut ? 1.85f : (bWreck ? 1.55f : 1.15f);
+            const float IntensityUnitless = bBioMut ? 1.45f : (bWreck ? 0.85f : 0.95f);
             const float RadiusCm = bBioMut ? 760.f : 650.f;
             BioDiveLight->SetIntensity(IntensityUnitless);
             BioDiveLight->SetAttenuationRadius(RadiusCm);
@@ -308,6 +308,53 @@ void ANurserySwimmer::UpdateShowcase(float DeltaSeconds, bool bShowcase)
     }
 }
 
+void ANurserySwimmer::EvaluateCameraWaterDomain(const FVector& CameraEyeLoc, float DeltaSeconds)
+{
+    LastCameraEyeLocation = CameraEyeLoc;
+    const UWorld* World = GetWorld();
+    const double TimeSec = World ? World->GetTimeSeconds() : 0.0;
+    const double WaveZ = NurseryOcean::SampleWaterSurfaceZ(CameraEyeLoc.X, CameraEyeLoc.Y, TimeSec);
+    const ANurseryPreviewMode* Mode = World ? Cast<ANurseryPreviewMode>(World->GetAuthGameMode()) : nullptr;
+
+    // Phase 3 (#166): Free CameraEyeZ Dual-Domain Switch with +-6cm Hysteresis deadband (zero flicker on wave chop!)
+    const bool bWasAbove = bCameraAboveWater;
+    constexpr double HysteresisCm = 6.0;
+    if (!bCameraAboveWater && CameraEyeLoc.Z > WaveZ + HysteresisCm)
+    {
+        bCameraAboveWater = true;
+    }
+    else if (bCameraAboveWater && CameraEyeLoc.Z < WaveZ - HysteresisCm)
+    {
+        bCameraAboveWater = false;
+    }
+
+    const bool bAllowWetLens = ShowcaseBlend < 0.15f && (!Mode || !Mode->IsReducedMotionEnabled());
+    if (!bWasAbove && bCameraAboveWater && bAllowWetLens)
+    {
+        // Trigger 0.68s Wet Lens Droplet Refraction burst on breaking surface!
+        WetLensAlpha = 1.0f;
+    }
+
+    const float Dt = FMath::Clamp(DeltaSeconds, 0.f, 0.12f);
+    if (Dt > 0.f)
+    {
+        // Instant-Smooth 0.08s atmosphere/shader transition (1.0 / 0.08 = 12.5)
+        CameraAboveWaterAlpha = FMath::FInterpConstantTo(CameraAboveWaterAlpha, bCameraAboveWater ? 1.f : 0.f, Dt, 12.5f);
+        if (!bAllowWetLens)
+        {
+            WetLensAlpha = 0.f;
+        }
+        else if (WetLensAlpha > 0.f)
+        {
+            WetLensAlpha = FMath::Max(0.f, WetLensAlpha - Dt / 0.68f);
+        }
+    }
+    else if (!bAllowWetLens)
+    {
+        WetLensAlpha = 0.f;
+    }
+}
+
 void ANurserySwimmer::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {
     Super::CalcCamera(DeltaTime, OutResult);
@@ -324,6 +371,7 @@ void ANurserySwimmer::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
             OutResult.Rotation.Yaw += FMath::Cos(Time * 102.f) * 1.25f * Amp;
             OutResult.Rotation.Roll += FMath::Sin(Time * 116.f) * 1.65f * Amp;
         }
+        EvaluateCameraWaterDomain(OutResult.Location, DeltaTime);
         return;
     }
 
@@ -389,6 +437,7 @@ void ANurserySwimmer::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
     OutResult.Location = Location;
     OutResult.Rotation = FQuat::Slerp(OutResult.Rotation.Quaternion(), LookAt, LookAtWeight).Rotator();
     OutResult.FOV = FMath::Lerp(OutResult.FOV, bPhotoMode ? 48.f : (bLoadoutView ? 45.f : 43.f), static_cast<float>(Blend));
+    EvaluateCameraWaterDomain(OutResult.Location, DeltaTime);
 }
 
 void ANurserySwimmer::UpdateUnderwaterGrade()
@@ -402,13 +451,17 @@ void ANurserySwimmer::UpdateUnderwaterGrade()
     const ENurseryMap ActiveMap = Mode ? Mode->GetActiveMap() : ENurseryMap::AndamanLagoon;
     const bool bWreckMap = ActiveMap == ENurseryMap::SunkenShipwreck;
     const bool bMangroveMap = ActiveMap == ENurseryMap::MangroveNursery;
+    const float Above = CameraAboveWaterAlpha;
 
     FPostProcessSettings& Grade = Camera->PostProcessSettings;
     const float SoftTitle = ShowcaseBlend;
-    Grade.ColorContrast = FVector4(
+    const FVector4 UnderContrast(
         1.12 - 0.14 * SoftTitle + 0.08 * FrenzyBoost + 0.06 * NightF + (bWreckMap ? 0.06 : 0.0),
         1.12 - 0.14 * SoftTitle + 0.05 * FrenzyBoost + 0.05 * NightF + (bWreckMap ? 0.05 : 0.0),
         1.12 - 0.14 * SoftTitle + 0.06 * NightF + (bWreckMap ? 0.05 : 0.0), 1.0);
+    const FVector4 AirContrast(1.06 + 0.05 * DuskF, 1.05 + 0.03 * DuskF, 1.05 + 0.04 * NightF, 1.0);
+    Grade.ColorContrast = FMath::Lerp(UnderContrast, AirContrast, Above);
+
     FVector4 DayGain = FMath::Lerp(FVector4(1.02, 1.0, .99, 1.), FVector4(.81, .94, 1.07, 1.), Depth);
     if (bWreckMap)
         DayGain = FVector4(0.82, 0.96, 0.94, 1.0);
@@ -417,17 +470,29 @@ void ANurserySwimmer::UpdateUnderwaterGrade()
     const FVector4 DuskGain(1.08, 0.94, 0.88, 1.0);
     const FVector4 NightGain(0.76, 0.94, 1.14, 1.0);
     const FVector4 TimeGain = FMath::Lerp(FMath::Lerp(DayGain, DuskGain, DuskF * 0.55f), NightGain, NightF);
-    Grade.ColorGain = TimeGain + FVector4(0.14 * FrenzyBoost - 0.04 * SoftTitle, 0.06 * FrenzyBoost + 0.04 * SoftTitle, -0.05 * FrenzyBoost + 0.10 * SoftTitle, 0.0);
+    const FVector4 UnderGain = TimeGain + FVector4(0.14 * FrenzyBoost - 0.04 * SoftTitle, 0.06 * FrenzyBoost + 0.04 * SoftTitle, -0.05 * FrenzyBoost + 0.10 * SoftTitle, 0.0);
+    const FVector4 AirGain = FMath::Lerp(FMath::Lerp(FVector4(1.04, 1.02, 0.98, 1.0), FVector4(1.14, 0.93, 0.80, 1.0), DuskF), FVector4(0.76, 0.88, 1.12, 1.0), NightF);
+    Grade.ColorGain = FMath::Lerp(UnderGain, AirGain, Above);
+
     const FVector4 PlayShadows = FMath::Lerp(FMath::Lerp(FVector4(.77, .89, 1.02, 1.), FVector4(.58, .74, 1.03, 1.), Depth), FVector4(.42, .64, .98, 1.), NightF);
     const FVector4 FantasyTitleShadows(0.84, 1.04, 1.16, 1.0);
-    Grade.ColorGainShadows = FMath::Lerp(PlayShadows, FantasyTitleShadows, SoftTitle * 0.72f);
-    Grade.ColorGainHighlights = FMath::Lerp(FVector4(1.08, 1.025, .93, 1.), FVector4(.93, .99, 1.065, 1.), Depth)
+    const FVector4 UnderShadows = FMath::Lerp(PlayShadows, FantasyTitleShadows, SoftTitle * 0.72f);
+    const FVector4 AirShadows = FMath::Lerp(FVector4(0.92, 0.96, 1.02, 1.0), FVector4(0.68, 0.78, 0.98, 1.0), NightF);
+    Grade.ColorGainShadows = FMath::Lerp(UnderShadows, AirShadows, Above);
+
+    const FVector4 UnderHighlights = FMath::Lerp(FVector4(1.08, 1.025, .93, 1.), FVector4(.93, .99, 1.065, 1.), Depth)
         + FVector4(0.12 * FrenzyBoost + 0.08 * DuskF + 0.05 * SoftTitle, 0.05 * FrenzyBoost + (bMangroveMap ? 0.04 : 0.0) + 0.04 * SoftTitle, -0.04 * FrenzyBoost + 0.06 * NightF + 0.02 * SoftTitle, 0.0);
+    const FVector4 AirHighlights = FMath::Lerp(FVector4(1.06, 1.03, 0.97, 1.0), FVector4(1.18, 0.88, 0.68, 1.0), DuskF);
+    Grade.ColorGainHighlights = FMath::Lerp(UnderHighlights, AirHighlights, Above);
+
     const bool bDeadFade = Mode && Mode->IsPlayerDead();
     const float DeathFade = bDeadFade ? FMath::Clamp(Mode->GetDeathElapsedSeconds() / 0.55f, 0.f, 1.f) : 0.f;
-    Grade.VignetteIntensity = FMath::Max(0.08f, FMath::Lerp(.21f, .35f, Depth) - .11f * SoftTitle + .10f * FrenzyBoost + .08f * NightF + (bWreckMap ? .10f : 0.f) + 0.28f * DeathFade);
-    Grade.BloomIntensity = FMath::Lerp(.32f, .42f, Depth) + .28f * SoftTitle + .22f * FrenzyBoost + .34f * NightF + (bWreckMap ? .18f : 0.f);
-    Grade.AutoExposureBias = FMath::Lerp(-.42f, -.25f, Depth) + .24f * SoftTitle - .10f * NightF - (bWreckMap ? .12f : 0.f) - 0.35f * DeathFade;
+    const float UnderVignette = FMath::Max(0.08f, FMath::Lerp(.21f, .35f, Depth) - .11f * SoftTitle + .10f * FrenzyBoost + .08f * NightF + (bWreckMap ? .10f : 0.f) + 0.28f * DeathFade);
+    Grade.VignetteIntensity = FMath::Lerp(UnderVignette, 0.12f + 0.24f * DeathFade, Above);
+    const float UnderBloom = FMath::Lerp(.32f, .42f, Depth) + .28f * SoftTitle + .22f * FrenzyBoost + .34f * NightF + (bWreckMap ? .18f : 0.f);
+    Grade.BloomIntensity = FMath::Lerp(UnderBloom, 0.36f + 0.24f * DuskF, Above);
+    const float UnderExposure = FMath::Lerp(-.42f, -.25f, Depth) + .24f * SoftTitle - .10f * NightF - (bWreckMap ? .12f : 0.f) - 0.35f * DeathFade;
+    Grade.AutoExposureBias = FMath::Lerp(UnderExposure, -0.18f - 0.18f * NightF - 0.30f * DeathFade, Above);
 
     // #151 Accessibility: Real-time Colorblind Daltonization Camera Grading!
     const EColorblindMode CbMode = Mode ? Mode->GetColorblindMode() : EColorblindMode::Off;
