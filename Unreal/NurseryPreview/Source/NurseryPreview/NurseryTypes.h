@@ -250,7 +250,11 @@ enum class EAchievementId : uint8
     PearlTycoon = 27,
     ContractPro = 28,
     DeepPhotographer = 29,
-    Count = 30
+    ReefPhotographer = DeepPhotographer,
+    SkyDiver = 30,
+    PorpoiseFlow = 31,
+    TooBigForTheSea = 32,
+    Count = 33
 };
 
 struct FAudioSubtitleEntry
@@ -450,6 +454,14 @@ namespace NurseryRules
     constexpr float FrenzyDurationSeconds = 8.0f;
     constexpr int32 CodexSpeciesCount = 7;
 
+    // Phase 6 (#178): Endless Leviathan Overgrowth constants & kaiju scaling thresholds
+    constexpr float OvergrowthFinaleLengthMeters = 18.0f;
+    constexpr float OvergrowthMaxLengthMeters = 22.0f;
+    constexpr float OvergrowthStage5Threshold = 0.35f;
+    constexpr float OvergrowthStage6Threshold = 1.25f;
+    constexpr float OvergrowthStage7Threshold = 2.40f;
+    constexpr float OvergrowthStage8Threshold = 3.80f;
+
     inline int32 EvolutionCostForTier(int32 CurrentTier)
     {
         static const int32 Costs[MaxEvolutionTier] = { 30, 65, 110, 170, 250 };
@@ -597,8 +609,26 @@ namespace NurseryRules
         }
     }
 
+    inline float BaseLengthCmForPlayer(EPlayerSpecies Species)
+    {
+        const ENurserySpecies Spec = Species == EPlayerSpecies::Clownfish ? ENurserySpecies::Clownfish
+            : (Species == EPlayerSpecies::MorayEel ? ENurserySpecies::Moray : ENurserySpecies::CoralHind);
+        return GetProfile(Spec).BodyLengthCm;
+    }
+
     inline float StageScale(int32 Stage, EPlayerSpecies Species = EPlayerSpecies::CoralHind)
     {
+        if (Stage >= 5)
+        {
+            const float Stage1Scale = Species == EPlayerSpecies::Clownfish ? 0.80f
+                : (Species == EPlayerSpecies::MorayEel ? 1.15f : 1.02f);
+            float TargetMeters = 4.8f;
+            if (Stage == 6)      TargetMeters = 9.2f;
+            else if (Stage == 7) TargetMeters = 13.6f;
+            else if (Stage >= 8) TargetMeters = FMath::Min(OvergrowthMaxLengthMeters, OvergrowthFinaleLengthMeters + static_cast<float>(Stage - 8) * 1.5f);
+            const float BaseCm = FMath::Max(10.f, BaseLengthCmForPlayer(Species));
+            return ((TargetMeters * 100.f) / BaseCm) * Stage1Scale;
+        }
         if (Species == EPlayerSpecies::Clownfish)
             return Stage <= 1 ? 0.80f : 1.13f;
         if (Species == EPlayerSpecies::MorayEel)
@@ -620,12 +650,21 @@ namespace NurseryRules
         }
     }
 
+    inline float ScaleForLengthMeters(float LengthMeters, EPlayerSpecies Species = EPlayerSpecies::CoralHind)
+    {
+        const float BaseCm = FMath::Max(10.f, BaseLengthCmForPlayer(Species));
+        return ((LengthMeters * 100.f) / BaseCm) * StageScale(1, Species);
+    }
+
     inline int32 BiteDamageForStage(int32 Stage, EPlayerSpecies Species = EPlayerSpecies::CoralHind)
     {
+        const int32 OvergrowthTier = FMath::Max(0, Stage - 4);
         if (Species == EPlayerSpecies::Clownfish)
-            return Stage <= 1 ? 8 : 13;
+            return (Stage <= 1 ? 8 : 13) + OvergrowthTier * 14;
         if (Species == EPlayerSpecies::MorayEel)
         {
+            if (OvergrowthTier > 0)
+                return 54 + OvergrowthTier * 26;
             switch (Stage)
             {
             case 1:  return 24;
@@ -634,6 +673,8 @@ namespace NurseryRules
             default: return 54;
             }
         }
+        if (OvergrowthTier > 0)
+            return 29 + OvergrowthTier * 22;
         switch (Stage)
         {
         case 1:  return 17;

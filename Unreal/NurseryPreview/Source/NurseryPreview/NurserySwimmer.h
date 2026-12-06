@@ -119,6 +119,14 @@ public:
     void ResetToStart(const FVector& StartLocation, EPlayerSpecies NewSpecies);
     void PromoteToStage(int32 NewStage);
 
+    // Phase 6 (#178): Endless Leviathan Overgrowth
+    bool IsOvergrowthActive() const { return Stage >= 5; }
+    int32 GetOvergrowthTier() const { return FMath::Max(0, Stage - 4); }
+    float GetPlayerLengthMeters() const;
+    float GetOvergrowthProgress() const;
+    void AdvanceOvergrowth(float BiomassDelta);
+    void UpdateUnderwaterGrade();
+
     bool ExecuteAbility();
     bool ExecuteBite();
     bool ExecuteSwallow();
@@ -171,7 +179,6 @@ private:
     void AdvanceSwimPhase(float DeltaSeconds, float Rate);
     void UpdateSkeletalAnimation(bool bTitle, float SpeedFrac, bool bFastSwim);
     void UpdateShowcase(float DeltaSeconds, bool bShowcase);
-    void UpdateUnderwaterGrade();
 
     UPROPERTY(VisibleAnywhere) TObjectPtr<UCapsuleComponent> Body;
     UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Fish;
@@ -276,4 +283,7 @@ private:
     UPROPERTY(VisibleAnywhere) TObjectPtr<UNiagaraComponent> PlanktonVFX;
     bool bAirApexWhooshPlayed = false;
     float SurfaceSkimRippleTimer = 0.f;
+
+    // Phase 6 (#178): Endless Leviathan Overgrowth accumulated biomass beyond Stage 4
+    float OvergrowthBiomass = 0.f;
 };

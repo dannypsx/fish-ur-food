@@ -353,6 +353,7 @@ namespace
 ANurserySwimmer::ANurserySwimmer()
 {
     PrimaryActorTick.bCanEverTick = true;
+    PrimaryActorTick.bTickEvenWhenPaused = true;
     Body = CreateDefaultSubobject<UCapsuleComponent>(TEXT("Collision"));
     Body->InitCapsuleSize(30, 42);
     Body->SetCollisionProfileName(TEXT("Pawn"));
@@ -552,8 +553,12 @@ void ANurserySwimmer::ApplyGrowthScale()
     if (SkeletalFish)
         SkeletalFish->SetRelativeScale3D(FVector(SkelMeshScale * Ratio));
     // Scale collision capsule with biological growth so stage-1 clownfish (radius ~25.6cm)
-    // slips through the 64cm anemone shelter swim-through while coral hinds (>=32.6cm) cannot.
-    const float CapsuleRadius = FMath::Clamp(32.f * CurrentScale, 20.f, 75.f);
+    // slips through the 64cm anemone shelter swim-through while coral hinds (>=32.6cm) cannot,
+    // and Stage 5+ Kaiju Overgrowth scales safely without wedging physics!
+    const float RawRadius = CurrentScale <= 2.4f
+        ? (32.f * CurrentScale)
+        : (76.8f + (CurrentScale - 2.4f) * 9.5f);
+    const float CapsuleRadius = FMath::Clamp(RawRadius, 20.f, 145.f);
     Body->SetCapsuleSize(CapsuleRadius, CapsuleRadius * 1.25f, true);
 }
 
@@ -641,7 +646,7 @@ void ANurserySwimmer::Strafe(float Value)
 void ANurserySwimmer::Turn(float Value)
 {
     const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
-    if (Mode && (!Mode->IsPlaying() || Mode->IsPlayerDead()))
+    if (Mode && (!Mode->IsPlaying() || Mode->IsPlayerDead() || Mode->IsOvergrowthFinaleActive()))
         return;
     const float Sens = Mode ? Mode->GetMouseSensitivity() : 1.f;
     AddControllerYawInput(Value * .7f * Sens);
@@ -651,7 +656,7 @@ void ANurserySwimmer::Turn(float Value)
 void ANurserySwimmer::LookUp(float Value)
 {
     const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
-    if (Mode && (!Mode->IsPlaying() || Mode->IsPlayerDead()))
+    if (Mode && (!Mode->IsPlaying() || Mode->IsPlayerDead() || Mode->IsOvergrowthFinaleActive()))
         return;
     const float Sens = Mode ? Mode->GetMouseSensitivity() : 1.f;
     const float Sign = (Mode && Mode->IsInvertLookY()) ? -1.f : 1.f;
@@ -668,7 +673,7 @@ void ANurserySwimmer::ZoomCamera(float Value)
             AddHubZoomInput(Value);
         return;
     }
-    if (Mode && (!Mode->IsPlaying() || Mode->IsPlayerDead()))
+    if (Mode && (!Mode->IsPlaying() || Mode->IsPlayerDead() || Mode->IsOvergrowthFinaleActive()))
         return;
     DesiredArmLength = FMath::Clamp(DesiredArmLength - Value * 28.f, 175.f, 520.f);
 }
@@ -676,7 +681,8 @@ void ANurserySwimmer::StartSprint() { bSprinting = true; }
 void ANurserySwimmer::StopSprint() { bSprinting = false; }
 void ANurserySwimmer::Bite()
 {
-    if (const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()); !Mode || !Mode->IsPlaying() || Mode->IsPlayerDead())
+    if (const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
+        !Mode || !Mode->IsPlaying() || Mode->IsPlayerDead() || Mode->IsOvergrowthFinaleActive())
         return;
     bHoldingBite = true;
     ExecuteBite();
@@ -689,7 +695,8 @@ void ANurserySwimmer::ReleaseBite()
 }
 void ANurserySwimmer::Swallow()
 {
-    if (const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()); !Mode || !Mode->IsPlaying() || Mode->IsPlayerDead())
+    if (const ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
+        !Mode || !Mode->IsPlaying() || Mode->IsPlayerDead() || Mode->IsOvergrowthFinaleActive())
         return;
     ExecuteSwallow();
 }
@@ -697,7 +704,7 @@ void ANurserySwimmer::Swallow()
 void ANurserySwimmer::TendNest()
 {
     if (ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()))
-        if (Mode->IsPlaying() && !Mode->IsPlayerDead())
+        if (Mode->IsPlaying() && !Mode->IsPlayerDead() && !Mode->IsOvergrowthFinaleActive())
             Mode->TryTendNest(this);
 }
 
@@ -843,8 +850,11 @@ void ANurserySwimmer::AdvanceDigestion(float DeltaSeconds, bool bSprintPenalty)
     Digested += Amount;
     Health = FMath::Min(MaxHealth, Health + Amount * 11.f * DiffRec);
 
-    CurrentScale = NurseryRules::ScaleAtNutrition(Digested, Species);
-    ApplyGrowthScale();
+    if (Stage < 4 || OvergrowthBiomass <= 0.f)
+    {
+        CurrentScale = FMath::Max(CurrentScale, NurseryRules::ScaleAtNutrition(Digested, Species));
+        ApplyGrowthScale();
+    }
 
     const bool bFreeOrTimed = Mode && Mode->GetDiveMode() != ENurseryDiveMode::Nursery;
     const int32 MaxDigestionStage = bFreeOrTimed ? 4 : (IsClownfish() ? 2 : 3);
@@ -859,6 +869,12 @@ void ANurserySwimmer::AdvanceDigestion(float DeltaSeconds, bool bSprintPenalty)
             MutableMode->NotifyStageReached(Stage);
         }
     }
+
+    // Phase 6 (#178): In FreeSwim past Stage 4, digesting meals continuously fuels Leviathan Overgrowth!
+    if (Mode && Mode->GetDiveMode() == ENurseryDiveMode::FreeSwim && Stage >= 4)
+    {
+        AdvanceOvergrowth(Amount * 0.95f);
+    }
 }
 
 void ANurserySwimmer::PromoteToStage(int32 NewStage)
@@ -866,21 +882,132 @@ void ANurserySwimmer::PromoteToStage(int32 NewStage)
     Stage = FMath::Max(Stage, NewStage);
     if (Stage >= 4)
         Digested = FMath::Max(Digested, NurseryRules::StageNutritionThreshold(4, Species));
-    CurrentScale = NurseryRules::StageScale(Stage, Species);
+    if (Stage == 5)
+        OvergrowthBiomass = FMath::Max(OvergrowthBiomass, NurseryRules::OvergrowthStage5Threshold);
+    else if (Stage == 6)
+        OvergrowthBiomass = FMath::Max(OvergrowthBiomass, NurseryRules::OvergrowthStage6Threshold);
+    else if (Stage == 7)
+        OvergrowthBiomass = FMath::Max(OvergrowthBiomass, NurseryRules::OvergrowthStage7Threshold);
+    else if (Stage >= 8)
+        OvergrowthBiomass = FMath::Max(OvergrowthBiomass, NurseryRules::OvergrowthStage8Threshold);
+
+    CurrentScale = FMath::Max(CurrentScale, NurseryRules::StageScale(Stage, Species));
     ApplyGrowthScale();
+    NurseryAudio::SetPlayerScaleRatio(GetCurrentScaleRatio());
     GrowthBannerTime = 4.0f;
     NurseryAudio::PlayGrowth(GetWorld());
     if (ANurseryPreviewMode* MutableMode = GetWorld() ? Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()) : nullptr)
     {
         MutableMode->AdvanceContract(EContractKind::ReachStage, Stage, true);
         MutableMode->NotifyStageReached(Stage);
+        MutableMode->UpdateUnderwaterAtmosphere(this);
+    }
+}
+
+float ANurserySwimmer::GetPlayerLengthMeters() const
+{
+    const float BaseCm = NurseryRules::BaseLengthCmForPlayer(Species);
+    return (BaseCm * GetCurrentScaleRatio()) * 0.01f;
+}
+
+float ANurserySwimmer::GetOvergrowthProgress() const
+{
+    if (Stage < 4)
+        return 0.f;
+    const float Stage4LengthM = (NurseryRules::BaseLengthCmForPlayer(Species)
+        * (NurseryRules::StageScale(4, Species) / FMath::Max(0.1f, NurseryRules::StageScale(1, Species)))) * 0.01f;
+    const float Span = FMath::Max(1.f, NurseryRules::OvergrowthFinaleLengthMeters - Stage4LengthM);
+    return FMath::Clamp((GetPlayerLengthMeters() - Stage4LengthM) / Span, 0.f, 1.f);
+}
+
+void ANurserySwimmer::AdvanceOvergrowth(float BiomassDelta)
+{
+    if (BiomassDelta <= 0.f || Stage < 4)
+        return;
+
+    ANurseryPreviewMode* Mode = GetWorld() ? Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode()) : nullptr;
+    if (Mode && Mode->IsOvergrowthFinaleActive())
+        return;
+
+    OvergrowthBiomass = FMath::Clamp(OvergrowthBiomass + BiomassDelta, 0.f, 10.f);
+
+    const float Stage4LengthM = (NurseryRules::BaseLengthCmForPlayer(Species)
+        * (NurseryRules::StageScale(4, Species) / FMath::Max(0.1f, NurseryRules::StageScale(1, Species)))) * 0.01f;
+
+    float TargetLengthM = Stage4LengthM;
+    int32 TargetStage = 4;
+    if (OvergrowthBiomass < NurseryRules::OvergrowthStage5Threshold)
+    {
+        const float T = FMath::Clamp(OvergrowthBiomass / NurseryRules::OvergrowthStage5Threshold, 0.f, 1.f);
+        TargetLengthM = FMath::Lerp(Stage4LengthM, 4.8f, T);
+        TargetStage = 4;
+    }
+    else if (OvergrowthBiomass < NurseryRules::OvergrowthStage6Threshold)
+    {
+        const float T = FMath::Clamp((OvergrowthBiomass - NurseryRules::OvergrowthStage5Threshold)
+            / (NurseryRules::OvergrowthStage6Threshold - NurseryRules::OvergrowthStage5Threshold), 0.f, 1.f);
+        TargetLengthM = FMath::Lerp(4.8f, 9.2f, T);
+        TargetStage = 5;
+    }
+    else if (OvergrowthBiomass < NurseryRules::OvergrowthStage7Threshold)
+    {
+        const float T = FMath::Clamp((OvergrowthBiomass - NurseryRules::OvergrowthStage6Threshold)
+            / (NurseryRules::OvergrowthStage7Threshold - NurseryRules::OvergrowthStage6Threshold), 0.f, 1.f);
+        TargetLengthM = FMath::Lerp(9.2f, 13.6f, T);
+        TargetStage = 6;
+    }
+    else if (OvergrowthBiomass < NurseryRules::OvergrowthStage8Threshold)
+    {
+        const float T = FMath::Clamp((OvergrowthBiomass - NurseryRules::OvergrowthStage7Threshold)
+            / (NurseryRules::OvergrowthStage8Threshold - NurseryRules::OvergrowthStage7Threshold), 0.f, 1.f);
+        TargetLengthM = FMath::Lerp(13.6f, NurseryRules::OvergrowthFinaleLengthMeters, T);
+        TargetStage = 7;
+    }
+    else
+    {
+        const float Excess = OvergrowthBiomass - NurseryRules::OvergrowthStage8Threshold;
+        TargetLengthM = FMath::Min(NurseryRules::OvergrowthMaxLengthMeters,
+            NurseryRules::OvergrowthFinaleLengthMeters + Excess * 1.2f);
+        TargetStage = 8 + FMath::Clamp(FMath::FloorToInt(Excess * 0.5f), 0, 2);
+    }
+
+    const float NextScale = NurseryRules::ScaleForLengthMeters(TargetLengthM, Species);
+    CurrentScale = FMath::Max(CurrentScale, NextScale);
+
+    if (TargetStage > Stage)
+    {
+        Stage = TargetStage;
+        GrowthBannerTime = 3.8f;
+        NurseryAudio::PlayGrowth(GetWorld());
+        TriggerImpactShake(0.68f);
+        if (Mode)
+        {
+            Mode->AdvanceContract(EContractKind::ReachStage, Stage, true);
+            Mode->NotifyStageReached(Stage);
+            const float LenM = GetPlayerLengthMeters();
+            Mode->PushDirectionalSubtitle(
+                FString::Printf(TEXT("LEVIATHAN OVERGROWTH STAGE %d (%.1fm)!"), Stage, LenM),
+                FString::Printf(TEXT("เติบโตเกินพิกัดขั้น %d (ยาว %.1f ม.)!"), Stage, LenM),
+                GetActorLocation(), this, FLinearColor(0.98f, 0.84f, 0.42f, 1.f));
+        }
+    }
+
+    ApplyGrowthScale();
+    NurseryAudio::SetPlayerScaleRatio(GetCurrentScaleRatio());
+    if (Mode)
+    {
+        Mode->UpdateUnderwaterAtmosphere(this);
+        if (!Mode->IsOvergrowthFinaleActive() && GetPlayerLengthMeters() >= NurseryRules::OvergrowthFinaleLengthMeters)
+        {
+            Mode->TriggerOvergrowthFinale(this);
+        }
     }
 }
 
 void ANurserySwimmer::ApplyPredatorDamage(float Amount, const FString& KillerEn, const FString& KillerTh)
 {
     ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
-    if (Mode && Mode->IsPlayerDead())
+    if (Mode && (Mode->IsPlayerDead() || Mode->IsOvergrowthFinaleActive()))
         return;
     const float ScaledDmg = Mode
         ? (Amount * Mode->GetDifficultyDamageMult() * Mode->GetSurvivalDangerMult() * Mode->GetMutationDamageTakenMult(Species))
@@ -942,6 +1069,7 @@ void ANurserySwimmer::ResetToStart(const FVector& StartLocation, EPlayerSpecies 
     bSprintExhausted = false;
     Gut = 0.f;
     Digested = 0.f;
+    OvergrowthBiomass = 0.f;
     Stage = 1;
     Kills = 0;
     SwimPace = 0.f;
@@ -958,6 +1086,7 @@ void ANurserySwimmer::ResetToStart(const FVector& StartLocation, EPlayerSpecies 
     ApplySpeciesAppearance();
     CurrentScale = NurseryRules::StageScale(1, Species);
     ApplyGrowthScale();
+    NurseryAudio::SetPlayerScaleRatio(1.0f);
     Fish->SetScalarParameterValueOnMaterials(TEXT("JawOpen"), 0.f);
     Fish->SetScalarParameterValueOnMaterials(TEXT("PecRow"), IsClownfish() ? 1.f : 0.6f);
     SwimPhase = 0.f;
@@ -1023,11 +1152,11 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     ANurseryPreviewMode* Mode = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
     APlayerController* PC = Cast<APlayerController>(GetController());
 
-    // Always handle Pause/ESC & Photo Mode cleanly across Playing, Paused, Settings modal & Hub sub-views (never while capturing a new key or dead!).
-    if (Mode && PC && Mode->GetRebindingActionIndex() == INDEX_NONE && !Mode->IsPlayerDead())
+    // Always handle Pause/ESC & Photo Mode cleanly across Playing, Paused, Settings modal & Hub sub-views (never while capturing a new key, dead, or on Finale modal!).
+    if (Mode && PC && Mode->GetRebindingActionIndex() == INDEX_NONE && !Mode->IsPlayerDead() && !Mode->IsOvergrowthFinaleActive())
     {
         const FKey PhotoKey = Mode->GetKeybind(ENurseryKeyAction::PhotoMode);
-        if (Mode->GetSessionState() == ENurserySessionState::Playing && PC->WasInputKeyJustPressed(PhotoKey))
+        if ((Mode->GetSessionState() == ENurserySessionState::Playing || Mode->IsPhotoModeActive()) && PC->WasInputKeyJustPressed(PhotoKey))
         {
             Mode->TogglePhotoMode(this);
             NurseryAudio::PlayUiClick(GetWorld());
@@ -1097,6 +1226,16 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
             UpdateUnderwaterGrade();
             return;
         }
+        if (Mode->IsOvergrowthFinaleActive())
+        {
+            // Heroic Kaiju victory hover while the "Too Big for the Andaman Sea!" modal is open.
+            ImpactShakeTime = FMath::Max(0.f, ImpactShakeTime - DeltaSeconds);
+            SwimPace = FMath::FInterpTo(SwimPace, 0.f, DeltaSeconds, 3.0f);
+            HoverTime += DeltaSeconds;
+            AdvanceSwimPhase(DeltaSeconds, 2.2f);
+            UpdateUnderwaterGrade();
+            return;
+        }
         if (Mode->IsPhotoModeActive())
         {
             if (PC)
@@ -1107,9 +1246,13 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
                     Mode->TogglePhotoDof();
                 if (PC->WasInputKeyJustPressed(EKeys::T))
                 {
-                    Mode->CycleTimeOfDayPreset();
+                    Mode->CyclePhotoTimeOfDay(this);
                     NurseryAudio::PlayUiClick(GetWorld());
                 }
+                if (PC->WasInputKeyJustPressed(EKeys::LeftBracket) || PC->WasInputKeyJustPressed(EKeys::Hyphen))
+                    Mode->AdjustPhotoFov(-6.f);
+                if (PC->WasInputKeyJustPressed(EKeys::RightBracket) || PC->WasInputKeyJustPressed(EKeys::Equals))
+                    Mode->AdjustPhotoFov(6.f);
                 if (PC->WasInputKeyJustPressed(EKeys::SpaceBar) || PC->WasInputKeyJustPressed(EKeys::F12))
                     Mode->TriggerPhotoCapture();
             }
@@ -1403,6 +1546,8 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
             Mode->ApplyCoastalAntiBeaching(NextPos, AirVelocity, NextSurfaceZ);
 
         BreachPeakZ = FMath::Max(BreachPeakZ, NextPos.Z);
+        if (Mode && (BreachPeakZ - NextSurfaceZ) * 0.01 >= 2.8)
+            Mode->UnlockAchievement(EAchievementId::SkyDiver);
         Move = NextPos - Position;
         SetActorLocation(NextPos, false);
 
@@ -1424,6 +1569,8 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
             LastBreachPeakMeters = PeakMeters;
             if (PeakMeters >= 1.2f)
                 BreachBannerTimer = 2.1f;
+            if (Mode && PeakMeters >= 2.8f)
+                Mode->UnlockAchievement(EAchievementId::SkyDiver);
 
             const float EntryPitchDeg = static_cast<float>(AirVelocity.Rotation().Pitch);
             const bool bCleanSpearDive = (EntryPitchDeg < -25.f) && (PeakMeters >= 0.80f);
@@ -1431,6 +1578,8 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
             if (bCleanSpearDive)
             {
                 PorpoiseChain = FMath::Clamp(PorpoiseChain + 1, 1, 3);
+                if (Mode && PorpoiseChain >= 3)
+                    Mode->UnlockAchievement(EAchievementId::PorpoiseFlow);
                 PorpoiseWindowTimer = 4.6f;
                 SpearBoostTimer = 1.65f;
                 RestoreStamina(22.f);
@@ -1478,7 +1627,10 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
         ApplySoftBayBoundary(NextPos, EffVel);
 
         const double NextSurfaceZ = NurseryOcean::SampleWaterSurfaceZ(NextPos.X, NextPos.Y, WorldNow);
-        const double FloorZ = Seabed(NextPos.X, NextPos.Y) + 52.0;
+        const double FloorClearance = IsOvergrowthActive()
+            ? FMath::Max(52.0, static_cast<double>(GetCapsuleRadius()) * 1.15)
+            : 52.0;
+        const double FloorZ = Seabed(NextPos.X, NextPos.Y) + FloorClearance;
 
         // Phase 2 (#162): Pure Momentum Breach! No artificial jump button — dive deep & surge upward >= 340 cm/s!
         if (NextPos.Z >= NextSurfaceZ - 4.0 && EffVel.Z >= 340.0)
@@ -1530,7 +1682,7 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     const float ScaleRatio = CurrentScale / NurseryRules::StageScale(1, Species);
     const float AirArmBonus = (SwimMedium == ESwimMedium::Airborne) ? 52.f : 0.f;
     Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength,
-        DesiredArmLength * FMath::Lerp(1.f, ScaleRatio, 0.55f) + AirArmBonus, DeltaSeconds, 7.5f);
+        DesiredArmLength * FMath::Lerp(1.f, FMath::Min(ScaleRatio, 15.f), 0.55f) + AirArmBonus, DeltaSeconds, 7.5f);
 
     const float SpeedFrac = SwimMedium == ESwimMedium::Airborne
         ? FMath::Clamp(static_cast<float>(AirVelocity.Size()) / 860.f, 0.35f, 1.f)
@@ -1687,6 +1839,7 @@ ANurseryPreviewMode::ANurseryPreviewMode()
     DefaultPawnClass = ANurserySwimmer::StaticClass();
     HUDClass = ANurseryHUD::StaticClass();
     PrimaryActorTick.bCanEverTick = true;
+    PrimaryActorTick.bTickEvenWhenPaused = true;
     ResetDefaultKeybinds();
 }
 
@@ -1889,7 +2042,10 @@ void ANurseryPreviewMode::HandlePlayerDeath(ANurserySwimmer* Player, const FStri
 
     bPlayerDead = true;
     DeathElapsedSeconds = 0.f;
+    bOvergrowthFinaleActive = false;
     bPhotoMode = false;
+    if (GetWorld())
+        UGameplayStatics::SetGamePaused(GetWorld(), false);
     bShowKeybinds = false;
     RebindingActionIndex = INDEX_NONE;
     DeathKillerEn = KillerEn;
@@ -2043,11 +2199,18 @@ void ANurseryPreviewMode::TriggerOceanEvent(EOceanEventKind Kind, const ANursery
             SpawnFish(ENurserySpecies::Chromis, Pos, RefPos + FVector(200.0, 260.0, 0.0), 77, i * 0.6f);
         }
         NurseryAudio::PlayNestCue(GetWorld());
+        if (Player)
+        {
+            PushDirectionalSubtitle(
+                TEXT("Chromis Migration sweeping through the reef!"),
+                TEXT("ฝูงปลา Chromis กำลังอพยพผ่านแนวปะการัง!"),
+                SpawnBase, Player, FLinearColor(0.54f, 0.94f, 0.96f, 1.f));
+        }
     }
     else if (Kind == EOceanEventKind::GiantCarcass)
     {
-        const FVector DropCenter(FMath::Clamp(RefPos.X + 420.0, -2400.0, 2400.0),
-            FMath::Clamp(RefPos.Y + 260.0, -2200.0, 2200.0), -260.0);
+        const FVector DropCenter(FMath::Clamp(RefPos.X + 420.0, -9000.0, 9000.0),
+            FMath::Clamp(RefPos.Y + 260.0, -9000.0, 9000.0), -260.0);
         for (int32 i = 0; i < 6; ++i)
         {
             SpawnMorsel(DropCenter + FVector(FMath::FRandRange(-65.f, 65.f), FMath::FRandRange(-65.f, 65.f), FMath::FRandRange(-20.f, 20.f)),
@@ -2055,27 +2218,62 @@ void ANurseryPreviewMode::TriggerOceanEvent(EOceanEventKind Kind, const ANursery
         }
         SpawnBloodPlume(DropCenter);
         NurseryAudio::PlayRivalCue(GetWorld());
+        if (Player)
+        {
+            PushDirectionalSubtitle(
+                TEXT("Whale Fall carcass drifting to the seabed!"),
+                TEXT("ซากปลายักษ์กำลังจมลงสู่พื้นทราย!"),
+                DropCenter, Player, FLinearColor(1.0f, 0.80f, 0.44f, 1.f));
+        }
     }
     else if (Kind == EOceanEventKind::SharkRaid)
     {
-        const FVector RaidPos(FMath::Clamp(RefPos.X + 980.0, -2600.0, 2800.0),
-            FMath::Clamp(RefPos.Y - 480.0, -2400.0, 2400.0), -340.0);
+        const FVector RaidPos(FMath::Clamp(RefPos.X + 980.0, -9000.0, 9000.0),
+            FMath::Clamp(RefPos.Y - 480.0, -9000.0, 9000.0), -340.0);
         SpawnFish(ENurserySpecies::ReefShark, RaidPos, RefPos, 115, 0.8f);
         NurseryAudio::PlayRivalCue(GetWorld());
+        if (Player)
+        {
+            PushDirectionalSubtitle(
+                TEXT("Blacktip Shark Raid entering the waters!"),
+                TEXT("ฝูงฉลามครีบดำบุกเข้ามาในน่านน้ำ!"),
+                RaidPos, Player, FLinearColor(1.0f, 0.46f, 0.34f, 1.f));
+        }
     }
 }
 
 void ANurseryPreviewMode::AdvanceOceanEvents(float DeltaSeconds, const ANurserySwimmer* Player)
 {
     OceanEventBannerTime = FMath::Max(0.f, OceanEventBannerTime - DeltaSeconds);
-    if (bRoundWon || bRoundLost || !Player)
+    if (bRoundWon || bRoundLost || bOvergrowthFinaleActive || !Player)
         return;
 
-    const float IntervalMult = DiveMode == ENurseryDiveMode::Survival ? 0.65f : 1.0f;
+    // #181 Living Ocean Cycle: FreeSwim Boss Tier Respawn (95s after biome Apex Boss is slain!)
+    if (DiveMode == ENurseryDiveMode::FreeSwim && !IsActiveBossAlive() && BossRespawnTimer > 0.f)
+    {
+        BossRespawnTimer = FMath::Max(0.f, BossRespawnTimer - DeltaSeconds);
+        if (BossRespawnTimer <= 0.f)
+        {
+            ActiveBossTier = FMath::Max(1, ActiveBossTier) + 1;
+            RespawnBiomeApexBoss(Player);
+        }
+    }
+
+    // #181 Tuned non-overlapping 85-110s FreeSwim cadence cycling Migration -> WhaleFall -> SharkRaid!
+    if (OceanEventBannerTime > 0.f)
+        return;
+
     OceanEventTimer -= DeltaSeconds;
     if (OceanEventTimer <= 0.f)
     {
-        OceanEventTimer = 175.f * IntervalMult;
+        static const float FreeSwimCadence[3] = { 90.f, 105.f, 88.f };
+        if (DiveMode == ENurseryDiveMode::FreeSwim)
+            OceanEventTimer = FreeSwimCadence[NextOceanEventCycle % 3];
+        else if (DiveMode == ENurseryDiveMode::Survival)
+            OceanEventTimer = 68.f;
+        else
+            OceanEventTimer = 130.f;
+
         const EOceanEventKind Cycle[3] = {
             EOceanEventKind::ChromisMigration,
             EOceanEventKind::GiantCarcass,
@@ -2116,7 +2314,7 @@ void ANurseryPreviewMode::ApplyCursorModeForSession()
     APlayerController* PC = GetWorld()->GetFirstPlayerController();
     if (!PC)
         return;
-    const bool bMenuMode = SessionState != ENurserySessionState::Playing || bPhotoMode || bPlayerDead;
+    const bool bMenuMode = SessionState != ENurserySessionState::Playing || bPhotoMode || bPlayerDead || bOvergrowthFinaleActive;
     PC->bShowMouseCursor = bMenuMode;
     PC->bEnableClickEvents = bMenuMode;
     PC->bEnableMouseOverEvents = bMenuMode;
@@ -2405,6 +2603,12 @@ bool ANurseryPreviewMode::HasActiveBossNearby(const ANurserySwimmer* Player, FSt
     const bool bThai = IsThai();
     OutName = GetBossName(Boss.BossId, bThai);
     OutTitle = GetBossTitle(Boss.BossId, bThai);
+    if (ActiveBossTier >= 2)
+    {
+        OutTitle += bThai
+            ? FString::Printf(TEXT(" · ระดับ %d"), ActiveBossTier)
+            : FString::Printf(TEXT(" · Tier %d"), ActiveBossTier);
+    }
     OutHP = FMath::Max(0, Boss.Health);
     OutMaxHP = FMath::Max(1, Boss.MaxHealth);
     OutEnraged = Boss.bBossEnraged;
@@ -2563,14 +2767,14 @@ void ANurseryPreviewMode::PushDirectionalSubtitle(const FString& MessageEn, cons
 bool ANurseryPreviewMode::IsAchievementUnlocked(EAchievementId Id) const
 {
     const uint8 Idx = static_cast<uint8>(Id);
-    return Idx < static_cast<uint8>(EAchievementId::Count) && ((UnlockedAchievementsMask & (1u << Idx)) != 0u);
+    return Idx < static_cast<uint8>(EAchievementId::Count) && ((UnlockedAchievementsMask & (1ULL << Idx)) != 0ULL);
 }
 
 int32 ANurseryPreviewMode::GetUnlockedAchievementCount() const
 {
     int32 Count = 0;
     for (uint8 i = 0; i < static_cast<uint8>(EAchievementId::Count); ++i)
-        if ((UnlockedAchievementsMask & (1u << i)) != 0u)
+        if ((UnlockedAchievementsMask & (1ULL << i)) != 0ULL)
             ++Count;
     return Count;
 }
@@ -2591,7 +2795,7 @@ bool ANurseryPreviewMode::UnlockAchievement(EAchievementId Id, bool bGrantBonus)
     if (Idx >= static_cast<uint8>(EAchievementId::Count) || IsAchievementUnlocked(Id))
         return false;
 
-    UnlockedAchievementsMask |= (1u << Idx);
+    UnlockedAchievementsMask |= (1ULL << Idx);
     if (bGrantBonus)
     {
         Pearls += 20;
@@ -2649,33 +2853,37 @@ void ANurseryPreviewMode::EvaluateCareerAchievements(const ANurserySwimmer* Play
     if (LifetimePearlsEarned >= 500 || Pearls >= 500)  UnlockAchievement(EAchievementId::PearlTycoon);
     if (LifetimeContractsDone >= 5)                    UnlockAchievement(EAchievementId::ContractPro);
     if (LifetimePhotosTaken >= 1)                      UnlockAchievement(EAchievementId::DeepPhotographer);
+    if (TotalOvergrowthEndings >= 1 || BestKaijuLengthMeters >= NurseryRules::OvergrowthFinaleLengthMeters)
+        UnlockAchievement(EAchievementId::TooBigForTheSea);
 }
 
 FString ANurseryPreviewMode::GetAchievementName(EAchievementId Id, bool bThai)
 {
-    static const TCHAR* NamesEn[30] = {
+    static const TCHAR* NamesEn[33] = {
         TEXT("First Blood"), TEXT("Reef Hunter"), TEXT("Apex Predator"), TEXT("Ocean Scourge"), TEXT("Combo Master"),
         TEXT("Frenzy Unleashed"), TEXT("Unstoppable Fury"), TEXT("Growing Strong"), TEXT("Reef Dominant"), TEXT("Apex Leviathan"),
         TEXT("Grouper Sovereign"), TEXT("Anemone Guardian"), TEXT("Crevice Reaper"), TEXT("Tri-Species Master"), TEXT("Dive Graduate"),
         TEXT("Marine Biologist"), TEXT("Living Encyclopedia"), TEXT("Midnight Diver"), TEXT("Wreck Explorer"), TEXT("Mangrove Wanderer"),
         TEXT("Scar Slayer"), TEXT("Phantom Bane"), TEXT("Ironbreaker"), TEXT("Mangrove Regicide"), TEXT("Apex Emperor"),
-        TEXT("First Evolution"), TEXT("Mutant Awakened"), TEXT("Pearl Tycoon"), TEXT("Contract Pro"), TEXT("Reef Photographer")
+        TEXT("First Evolution"), TEXT("Mutant Awakened"), TEXT("Pearl Tycoon"), TEXT("Contract Pro"), TEXT("Reef Photographer"),
+        TEXT("Sky Diver"), TEXT("Porpoise Flow"), TEXT("Too Big for the Sea")
     };
-    static const TCHAR* NamesTh[30] = {
+    static const TCHAR* NamesTh[33] = {
         TEXT("เหยื่อรายแรก"), TEXT("นักล่าปะการัง"), TEXT("สุดยอดนักล่า"), TEXT("เจ้าสมุทรไร้พ่าย"), TEXT("เซียนคอมโบ"),
         TEXT("คลั่งไร้ขีดจำกัด"), TEXT("โหมดคลั่งต่อเนื่อง"), TEXT("เติบโตแข็งแกร่ง"), TEXT("เจ้าถิ่นแนวปะการัง"), TEXT("จุดสูงสุด Stage 4"),
         TEXT("ราชันย์ปลากะรัง"), TEXT("ผู้พิทักษ์ดอกไม้ทะเล"), TEXT("มัจจุราชซอกหิน"), TEXT("ผู้พิชิต 3 สายพันธุ์"), TEXT("จบหลักสูตรดำน้ำ"),
         TEXT("นักชีววิทยาทางทะเล"), TEXT("สารานุกรมสมบูรณ์"), TEXT("นักดำน้ำกลางคืน"), TEXT("นักสำรวจซากเรือจม"), TEXT("นักสำรวจป่าชายเลน"),
         TEXT("ผู้สยบไอ้แผลเป็น"), TEXT("ผู้ปราบเงามรณะ"), TEXT("ผู้ทำลายจอมเขี้ยวเหล็ก"), TEXT("ผู้โค่นราชันย์ชายเลน"), TEXT("จักรพรรดิ Apex"),
-        TEXT("วิวัฒนาการก้าวแรก"), TEXT("ปลุกพลังกลายพันธุ์"), TEXT("มหาเศรษฐีไข่มุก"), TEXT("มืออาชีพรับจ้าง"), TEXT("ช่างภาพใต้ทะเล")
+        TEXT("วิวัฒนาการก้าวแรก"), TEXT("ปลุกพลังกลายพันธุ์"), TEXT("มหาเศรษฐีไข่มุก"), TEXT("มืออาชีพรับจ้าง"), TEXT("ช่างภาพใต้ทะเล"),
+        TEXT("นักกระโดดแห่งอันดามัน"), TEXT("จังหวะโลมา"), TEXT("ใหญ่คับทะเลอันดามัน")
     };
-    const int32 Idx = FMath::Clamp(static_cast<int32>(Id), 0, 29);
+    const int32 Idx = FMath::Clamp(static_cast<int32>(Id), 0, static_cast<int32>(EAchievementId::Count) - 1);
     return bThai ? NamesTh[Idx] : NamesEn[Idx];
 }
 
 FString ANurseryPreviewMode::GetAchievementDesc(EAchievementId Id, bool bThai)
 {
-    static const TCHAR* DescEn[30] = {
+    static const TCHAR* DescEn[33] = {
         TEXT("Hunt your very first reef prey"), TEXT("Hunt 15 prey across dives"), TEXT("Hunt 50 prey across dives"),
         TEXT("Hunt 100 prey lifetime"), TEXT("Reach a x6 Bite Combo streak"),
         TEXT("Trigger Feeding Frenzy once"), TEXT("Trigger Feeding Frenzy 5 times"), TEXT("Reach Growth Stage 2"),
@@ -2687,9 +2895,11 @@ FString ANurseryPreviewMode::GetAchievementDesc(EAchievementId Id, bool bThai)
         TEXT("Slay Boss: Old Scar (Lagoon)"), TEXT("Slay Boss: Phantom (Abyss)"), TEXT("Slay Boss: Ironjaw (Shipwreck)"),
         TEXT("Slay Boss: Mangrove King"), TEXT("Slay all 4 Named Apex Bosses"),
         TEXT("Buy an Evolution Lab upgrade"), TEXT("Unlock & equip a Mutation Set"), TEXT("Earn 500 lifetime Pearls"),
-        TEXT("Complete 5 Dive Contracts"), TEXT("Capture a shot in Photo Mode")
+        TEXT("Complete 5 Dive Contracts"), TEXT("Capture a shot in Photo Mode"),
+        TEXT("Soar 2.8m+ above the waves in a single breach"), TEXT("Chain 3 consecutive Spear Dive breaches (x3)"),
+        TEXT("Outgrow the Andaman Sea (18m+ Kaiju Overgrowth)")
     };
-    static const TCHAR* DescTh[30] = {
+    static const TCHAR* DescTh[33] = {
         TEXT("ล่าเหยื่อในแนวปะการังตัวแรกสำเร็จ"), TEXT("ล่าเหยื่อสะสมครบ 15 ตัว"), TEXT("ล่าเหยื่อสะสมครบ 50 ตัว"),
         TEXT("ล่าเหยื่อตลอดชีวิตครบ 100 ตัว"), TEXT("ทำคอมโบกัดต่อเนื่องครบ x6"),
         TEXT("เข้าสู่โหมดคลั่ง Frenzy ครั้งแรก"), TEXT("เข้าโหมดคลั่งสะสมครบ 5 ครั้ง"), TEXT("เติบโตถึงระดับ Stage 2"),
@@ -2701,9 +2911,11 @@ FString ANurseryPreviewMode::GetAchievementDesc(EAchievementId Id, bool bThai)
         TEXT("สังหารบอสไอ้แผลเป็น (Lagoon)"), TEXT("สังหารบอสเงามรณะ (Abyss)"), TEXT("สังหารบอสเขี้ยวเหล็ก (Shipwreck)"),
         TEXT("สังหารบอสราชันย์ป่าชายเลน"), TEXT("สังหารบอสค่าหัวครบทั้ง 4 โซน"),
         TEXT("ซื้ออัปเกรดที่ศูนย์วิวัฒนาการ"), TEXT("ปลดล็อกและใส่ชุดกลายพันธุ์แรก"), TEXT("สะสมไข่มุกตลอดชีวิตครบ 500"),
-        TEXT("ทำภารกิจ Dive Contracts ครบ 5 ข้อ"), TEXT("ถ่ายภาพในโหมด Photo Mode")
+        TEXT("ทำภารกิจ Dive Contracts ครบ 5 ข้อ"), TEXT("ถ่ายภาพในโหมด Photo Mode"),
+        TEXT("กระโดดพุ่งทะลุผิวน้ำสูงเกิน 2.8 เมตรในครั้งเดียว"), TEXT("กระโดดพุ่งปักหัวลงน้ำต่อเนื่องครบ x3"),
+        TEXT("เติบโตจนใหญ่คับทะเลอันดามัน (ยาวเกิน 18 เมตร)")
     };
-    const int32 Idx = FMath::Clamp(static_cast<int32>(Id), 0, 29);
+    const int32 Idx = FMath::Clamp(static_cast<int32>(Id), 0, static_cast<int32>(EAchievementId::Count) - 1);
     return bThai ? DescTh[Idx] : DescEn[Idx];
 }
 
@@ -3054,31 +3266,119 @@ void ANurseryPreviewMode::ResetTutorial()
     SaveProgress();
 }
 
-void ANurseryPreviewMode::TogglePhotoMode(ANurserySwimmer* Player)
+// Note: Studio Photo Mode methods (TogglePhotoMode, TriggerPhotoCapture, SetPhotoFov, AdjustPhotoFov,
+// CyclePhotoTimeOfDay) are implemented in NurseryPhotoStudio.cpp (#179).
+
+// ============================================================================
+// Phase 6 (#178): Hilarious Leviathan Overgrowth Finale & Apex Rebirth Prestige
+// ============================================================================
+
+void ANurseryPreviewMode::TriggerOvergrowthFinale(ANurserySwimmer* Player)
 {
-    if (SessionState != ENurserySessionState::Playing && !bPhotoMode)
+    if (bOvergrowthFinaleActive)
         return;
-    bPhotoMode = !bPhotoMode;
-    bPhotoHideToolbar = false;
-    if (bPhotoMode && Player)
-        Player->ResetHubOrbit();
+
+    bOvergrowthFinaleActive = true;
+    if (bPhotoMode)
+    {
+        bPhotoMode = false;
+        if (bPhotoSavedPreTime)
+        {
+            TimeOfDayPreset = PrePhotoTimeOfDayPreset;
+            TimeOfDayPhase = PrePhotoTimeOfDayPhase;
+            bPhotoSavedPreTime = false;
+        }
+        if (GetWorld())
+            UGameplayStatics::SetGamePaused(GetWorld(), false);
+    }
+
+    const float FinalLen = Player
+        ? FMath::Max(NurseryRules::OvergrowthFinaleLengthMeters, Player->GetPlayerLengthMeters())
+        : NurseryRules::OvergrowthFinaleLengthMeters;
+    OvergrowthFinaleLengthMeters = FinalLen;
+    BestKaijuLengthMeters = FMath::Max(BestKaijuLengthMeters, FinalLen);
+    ++TotalOvergrowthEndings;
+
+    OvergrowthFinalePearls = 150 + ApexPrestigeLevel * 50;
+    Pearls += OvergrowthFinalePearls;
+    LifetimePearlsEarned += OvergrowthFinalePearls;
+
+    UnlockAchievement(EAchievementId::TooBigForTheSea);
+
+    if (Player)
+    {
+        const FVector Loc = Player->GetActorLocation();
+        const double WorldNow = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+        const double SurfZ = NurseryOcean::SampleWaterSurfaceZ(Loc.X, Loc.Y, WorldNow);
+        const FVector SurfacePt(Loc.X, Loc.Y, SurfZ);
+        const float KaijuScale = FMath::Max(4.0f, Player->GetCurrentScaleRatio());
+
+        SpawnSurfaceBreachVFX(SurfacePt, FVector(0.0, 0.0, 920.0), KaijuScale);
+        SpawnSplashReentryVFX(SurfacePt, 1150.f, KaijuScale, false);
+        Player->TriggerImpactShake(1.85f);
+        NurseryAudio::SetPlayerScaleRatio(KaijuScale);
+        NurseryAudio::PlayWaterSplashReentry(GetWorld(), false, KaijuScale);
+        NurseryAudio::PlayFrenzyStart(GetWorld());
+        UpdateUnderwaterAtmosphere(Player);
+        PushDirectionalSubtitle(
+            FString::Printf(TEXT("TOO BIG FOR THE ANDAMAN SEA! (%.1fm Kaiju!)"), FinalLen),
+            FString::Printf(TEXT("ใหญ่คับทะเลอันดามันแล้ว! (ไคจูยาว %.1f ม.!)"), FinalLen),
+            Loc, Player, FLinearColor(1.0f, 0.86f, 0.45f, 1.f));
+    }
+
+    TriggerGamepadHaptics(1.0f, 0.48f, true);
+    SaveProgress();
     ApplyCursorModeForSession();
 }
 
-void ANurseryPreviewMode::TriggerPhotoCapture()
+void ANurseryPreviewMode::TriggerApexRebirth(ANurserySwimmer* Player)
 {
-    if (!bPhotoMode || !GetWorld())
-        return;
-    PhotoFlashAlpha = bReducedMotion ? 0.f : 0.85f;
-    PhotoSavedToastTime = 3.2f;
-    ++LifetimePhotosTaken;
-    UnlockAchievement(EAchievementId::DeepPhotographer);
-    NurseryAudio::PlayPhotoShutter(GetWorld());
-    if (!FParse::Param(FCommandLine::Get(), TEXT("NurserySmoke")))
+    ++ApexPrestigeLevel;
+    ActiveBossTier = 1 + ApexPrestigeLevel;
+    bOvergrowthFinaleActive = false;
+    OvergrowthFinaleLengthMeters = 0.f;
+    OvergrowthFinalePearls = 0;
+    BossRespawnTimer = 0.f;
+    bPlayerDead = false;
+    bRoundWon = false;
+    bRoundLost = false;
+    bPhotoMode = false;
+    if (GetWorld())
+        UGameplayStatics::SetGamePaused(GetWorld(), false);
+    SessionState = ENurserySessionState::Playing;
+
+    SaveProgress();
+
+    // Repopulate the living reef & respawn the biome Apex Boss at the upgraded ActiveBossTier!
+    PopulateCreatures();
+    if (Player)
     {
-        if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
-            PC->ConsoleCommand(TEXT("HighResShot 1920x1080"));
+        const FVector OpenWaterStart = GetStartLocationFor(ActiveSpecies);
+        Player->ResetToStart(OpenWaterStart, ActiveSpecies);
+        NurseryAudio::SetPlayerScaleRatio(Player->GetCurrentScaleRatio());
+        UpdateUnderwaterAtmosphere(Player);
+        UpdateBeacons(Player);
+        for (int32 i = 0; i < 12; ++i)
+        {
+            SpawnSprintBubble(OpenWaterStart + FVector(
+                FMath::FRandRange(-42.f, 42.f),
+                FMath::FRandRange(-42.f, 42.f),
+                FMath::FRandRange(-20.f, 20.f)));
+        }
+        const bool bThai = IsThai();
+        BossBannerText = bThai
+            ? FString::Printf(TEXT("จุติราชาทะเล ★ เกียรติยศ %d · บอสระดับ Tier %d ปรากฏตัว!"), ApexPrestigeLevel, ActiveBossTier)
+            : FString::Printf(TEXT("APEX REBIRTH ★ PRESTIGE %d · TIER %d BOSS AWAKENS!"), ApexPrestigeLevel, ActiveBossTier);
+        BossBannerTime = 5.5f;
+        PushDirectionalSubtitle(
+            FString::Printf(TEXT("Apex Rebirth! Prestige %d — Boss Tier %d"), ApexPrestigeLevel, ActiveBossTier),
+            FString::Printf(TEXT("จุติราชาทะเล! เกียรติยศ %d — บอสระดับ Tier %d"), ApexPrestigeLevel, ActiveBossTier),
+            OpenWaterStart, Player, FLinearColor(1.0f, 0.88f, 0.52f, 1.f));
     }
+
+    NurseryAudio::PlayGrowth(GetWorld());
+    NurseryAudio::PlayDivePlunge(GetWorld());
+    ApplyCursorModeForSession();
 }
 
 // ============================================================================
@@ -4608,6 +4908,8 @@ bool ANurseryPreviewMode::TryBiteMassBoid(ANurserySwimmer* Player, const FVector
     const int32 BiteDmg = Player->GetBiteDamage();
     const float NutritionGain = (Player->IsClownfish() ? 0.04f : 0.07f) * CaughtCount;
     Player->AddToGut(NutritionGain);
+    if (DiveMode == ENurseryDiveMode::FreeSwim && Player->GetStage() >= 4)
+        Player->AdvanceOvergrowth(0.08f * static_cast<float>(CaughtCount));
     Player->RestoreStamina(6.0f * CaughtCount);
     Player->AddBiomass(15 * CaughtCount);
     Player->RegisterKill();
@@ -4792,14 +5094,18 @@ bool ANurseryPreviewMode::ResolvePlayerBite(ANurserySwimmer* Player, const FVect
             AdvanceContract(EContractKind::HuntPredator, 1, false);
         }
 
-        // #146 Named Apex Boss Slain Celebration & Permanent Bounty Unlock!
+        // #146 Named Apex Boss Slain Celebration & Permanent Bounty Unlock + #181 Boss Tier Respawn!
         if (Target.bApexBoss && Target.BossId != EApexBossId::None)
         {
             const bool bFirstClear = !IsBossDefeatedEver(Target.BossId);
-            const int32 BountyReward = bFirstClear ? 250 : 150;
+            const int32 TierBountyBonus = FMath::Max(0, ActiveBossTier - 1) * 75;
+            const int32 BountyReward = (bFirstClear ? 250 : 150) + TierBountyBonus;
             DefeatedBossesMask |= NurseryRules::BossBitMask(Target.BossId);
+            HighestBossTierSlain = FMath::Max(HighestBossTierSlain, ActiveBossTier);
             ++DiveBossesSlain;
             DiveBountyPearls += BountyReward;
+            if (DiveMode == ENurseryDiveMode::FreeSwim)
+                BossRespawnTimer = 95.f;
             SaveProgress();
             AdvanceContract(EContractKind::SlayApexBoss, 1, false);
             EvaluateCareerAchievements(Player);
@@ -4819,6 +5125,14 @@ bool ANurseryPreviewMode::ResolvePlayerBite(ANurserySwimmer* Player, const FVect
             : (Target.Species == ENurserySpecies::Barracuda ? 95
             : (Target.Species == ENurserySpecies::JuvenileChromis ? 15 : 30)));
         Player->AddBiomass(KillReward);
+        if (DiveMode == ENurseryDiveMode::FreeSwim && Player->GetStage() >= 4)
+        {
+            const float OvergrowthKillDelta = Target.bApexBoss ? 0.90f
+                : (Target.Species == ENurserySpecies::ReefShark ? 0.48f
+                : (Target.Species == ENurserySpecies::RivalPredator || Target.Species == ENurserySpecies::Moray
+                    || Target.Species == ENurserySpecies::Barracuda ? 0.30f : 0.14f));
+            Player->AdvanceOvergrowth(OvergrowthKillDelta);
+        }
         if (Player->IsMoray())
             Player->RestoreStamina(18.f);
         SpawnKillBurst(BestContact);
@@ -4864,22 +5178,33 @@ bool ANurseryPreviewMode::ResolvePlayerBite(ANurserySwimmer* Player, const FVect
 bool ANurseryPreviewMode::CanSwallowWhole(const ANurserySwimmer* Player, const FReefFish& Target, float& OutDistSq) const
 {
     OutDistSq = FLT_MAX;
-    if (!Player || Player->IsClownfish() || Target.bRemoved || !Target.Actor.IsValid())
+    if (!Player || Target.bRemoved || !Target.Actor.IsValid())
+        return false;
+    if (Player->IsClownfish() && !Player->IsOvergrowthActive())
         return false;
 
     const FSpeciesProfile& Profile = NurseryRules::GetProfile(Target.Species);
-    if (Profile.MinSwallowStage == 0 || Player->GetStage() < Profile.MinSwallowStage)
+    const bool bKaijuGulp = Player->IsOvergrowthActive() && !Target.bApexBoss
+        && Profile.SpawnScale <= Player->GetCurrentScale() * 0.45f;
+    if (!bKaijuGulp)
+    {
+        if (Profile.MinSwallowStage == 0 || Player->GetStage() < Profile.MinSwallowStage)
+            return false;
+        if (Target.bDead != Profile.bSwallowAfterDeath)
+            return false;
+        if (Target.bDead && Target.Portions <= 0)
+            return false;
+        if (Profile.SpawnScale > Player->GetCurrentScale() * NurseryRules::MaxWholePreyScaleRatio)
+            return false;
+    }
+    else if (Target.bDead && Target.Portions <= 0)
+    {
         return false;
-    if (Target.bDead != Profile.bSwallowAfterDeath)
-        return false;
-    if (Target.bDead && Target.Portions <= 0)
-        return false;
-    if (Profile.SpawnScale > Player->GetCurrentScale() * NurseryRules::MaxWholePreyScaleRatio)
-        return false;
+    }
 
     const FVector Mouth = Player->GetMouthLocation();
     const FVector TargetPos = Target.Actor->GetActorLocation();
-    const float Reach = 128.f * (Player->GetCurrentScale() / NurseryRules::StageScale(1)) + Profile.BodyWidthCm;
+    const float Reach = 128.f * (Player->GetCurrentScale() / NurseryRules::StageScale(1, Player->GetPlayerSpecies())) + Profile.BodyWidthCm;
     const FVector Offset = TargetPos - Mouth;
     const float DistSq = Offset.SizeSquared();
     if (DistSq > FMath::Square(Reach))
@@ -4905,8 +5230,9 @@ int32 ANurseryPreviewMode::FindReachableMorsel(const ANurserySwimmer* Player) co
         return INDEX_NONE;
 
     const EFoodKind DesiredFood = Player->IsClownfish() ? EFoodKind::Plankton : EFoodKind::Flesh;
+    const float ScaleReachMult = FMath::Clamp(Player->GetCurrentScaleRatio(), 1.f, 8.f);
     int32 BestIndex = INDEX_NONE;
-    float BestDistSq = FMath::Square((Player->HasAmbushLunge() || Player->HasCoilStrike()) ? 215.f : 135.f);
+    float BestDistSq = FMath::Square(((Player->HasAmbushLunge() || Player->HasCoilStrike()) ? 215.f : 135.f) * ScaleReachMult);
 
     for (int32 Index = 0; Index < Morsels.Num(); ++Index)
     {
@@ -4950,8 +5276,9 @@ FMealPrompt ANurseryPreviewMode::QueryPlayerMeal(const ANurserySwimmer* Player) 
     if (!Player)
         return Result;
 
+    const bool bFreeSwimOvergrowth = DiveMode == ENurseryDiveMode::FreeSwim && Player->GetStage() >= 4;
     const int32 MorselIdx = FindReachableMorsel(Player);
-    if (MorselIdx != INDEX_NONE && Player->CanStoreNutrition(Morsels[MorselIdx].Nutrition))
+    if (MorselIdx != INDEX_NONE && (bFreeSwimOvergrowth || Player->CanStoreNutrition(Morsels[MorselIdx].Nutrition)))
     {
         Result.bAvailable = true;
         Result.bWholePrey = false;
@@ -4965,7 +5292,7 @@ FMealPrompt ANurseryPreviewMode::QueryPlayerMeal(const ANurserySwimmer* Player) 
     if (PreyIdx != INDEX_NONE)
     {
         const FSpeciesProfile& Profile = NurseryRules::GetProfile(ReefFish[PreyIdx].Species);
-        if (Player->CanStoreNutrition(Profile.WholePreyNutrition))
+        if (bFreeSwimOvergrowth || Player->CanStoreNutrition(Profile.WholePreyNutrition))
         {
             Result.bAvailable = true;
             Result.bWholePrey = true;
@@ -4980,6 +5307,8 @@ bool ANurseryPreviewMode::TryPlayerSwallow(ANurserySwimmer* Player)
     if (!Player)
         return false;
 
+    const bool bFreeSwimOvergrowth = DiveMode == ENurseryDiveMode::FreeSwim && Player->GetStage() >= 4;
+
     // If holding prey in mouth, RMB swallows it immediately (if swallowable) or tears/eats a bite!
     if (IsHoldingPrey() && !Player->IsClownfish())
     {
@@ -4989,7 +5318,7 @@ bool ANurseryPreviewMode::TryPlayerSwallow(ANurserySwimmer* Player)
             && Player->GetStage() >= Profile.MinSwallowStage
             && Held.bDead == Profile.bSwallowAfterDeath
             && Profile.SpawnScale <= Player->GetCurrentScale() * NurseryRules::MaxWholePreyScaleRatio;
-        if (bCanSwallowHeld && Player->AddToGut(Profile.WholePreyNutrition))
+        if (bCanSwallowHeld && (Player->AddToGut(Profile.WholePreyNutrition) || bFreeSwimOvergrowth))
         {
             if (!Held.bDead)
             {
@@ -4999,13 +5328,17 @@ bool ANurseryPreviewMode::TryPlayerSwallow(ANurserySwimmer* Player)
                 AdvanceContract(EContractKind::HuntPrey, 1, false);
             }
             Player->AddBiomass(25);
+            if (bFreeSwimOvergrowth)
+                Player->AdvanceOvergrowth(Profile.WholePreyNutrition * 1.15f);
             RemoveFish(HeldFishIndex);
             return true;
         }
-        if (Held.bDead && Held.Portions > 0 && Player->AddToGut(NurseryRules::FleshPortionNutrition))
+        if (Held.bDead && Held.Portions > 0 && (Player->AddToGut(NurseryRules::FleshPortionNutrition) || bFreeSwimOvergrowth))
         {
             --Held.Portions;
             Player->AddBiomass(12);
+            if (bFreeSwimOvergrowth)
+                Player->AdvanceOvergrowth(NurseryRules::FleshPortionNutrition * 1.15f);
             if (Held.Portions <= 0)
                 RemoveFish(HeldFishIndex);
             return true;
@@ -5016,12 +5349,14 @@ bool ANurseryPreviewMode::TryPlayerSwallow(ANurserySwimmer* Player)
     if (MorselIdx != INDEX_NONE)
     {
         const float Nutrition = Morsels[MorselIdx].Nutrition;
-        if (!Player->AddToGut(Nutrition))
+        if (!Player->AddToGut(Nutrition) && !bFreeSwimOvergrowth)
             return false;
 
         const int32 SourceIdx = Morsels[MorselIdx].SourceFishIndex;
         const EFoodKind Kind = Morsels[MorselIdx].Kind;
         Player->AddBiomass(Kind == EFoodKind::Plankton ? 8 : 12);
+        if (bFreeSwimOvergrowth)
+            Player->AdvanceOvergrowth(Nutrition * 1.20f);
         if (AStaticMeshActor* Actor = Morsels[MorselIdx].Actor.Get())
             Actor->Destroy();
         Morsels.RemoveAtSwap(MorselIdx);
@@ -5048,7 +5383,7 @@ bool ANurseryPreviewMode::TryPlayerSwallow(ANurserySwimmer* Player)
     if (PreyIdx != INDEX_NONE)
     {
         const FSpeciesProfile& Profile = NurseryRules::GetProfile(ReefFish[PreyIdx].Species);
-        if (!Player->AddToGut(Profile.WholePreyNutrition))
+        if (!Player->AddToGut(Profile.WholePreyNutrition) && !bFreeSwimOvergrowth)
             return false;
         if (!ReefFish[PreyIdx].bDead)
         {
@@ -5057,6 +5392,8 @@ bool ANurseryPreviewMode::TryPlayerSwallow(ANurserySwimmer* Player)
             Player->RegisterComboHit(true);
             AdvanceContract(EContractKind::HuntPrey, 1, false);
         }
+        if (bFreeSwimOvergrowth)
+            Player->AdvanceOvergrowth(Profile.WholePreyNutrition * 1.25f);
         RemoveFish(PreyIdx);
         return true;
     }
@@ -5355,13 +5692,21 @@ void ANurseryPreviewMode::LoadProgress()
             bReducedMotion = Save->bReducedMotion;
             bAudioSubtitles = Save->bAudioSubtitles;
             bGamepadHaptics = Save->bGamepadHaptics;
-            UnlockedAchievementsMask = Save->UnlockedAchievementsMask;
+            UnlockedAchievementsMask = Save->UnlockedAchievementsMask64 | static_cast<uint64>(Save->UnlockedAchievementsMask);
             LifetimeDiveSeconds = FMath::Max(0.f, Save->LifetimeDiveSeconds);
             LifetimeFrenzies = FMath::Max(0, Save->LifetimeFrenzies);
             LifetimeContractsDone = FMath::Max(0, Save->LifetimeContractsDone);
             LifetimePearlsEarned = FMath::Max(0, Save->LifetimePearlsEarned);
             LifetimePhotosTaken = FMath::Max(0, Save->LifetimePhotosTaken);
         }
+        if (Save->bOvergrowthInitialized)
+        {
+            ApexPrestigeLevel = FMath::Max(0, Save->ApexPrestigeLevel);
+            BestKaijuLengthMeters = FMath::Max(0.f, Save->BestKaijuLengthMeters);
+            TotalOvergrowthEndings = FMath::Max(0, Save->TotalOvergrowthEndings);
+            HighestBossTierSlain = FMath::Max(0, Save->HighestBossTierSlain);
+        }
+        ActiveBossTier = FMath::Max(1, 1 + ApexPrestigeLevel);
     }
     ApplyAudioSettings();
 }
@@ -5373,7 +5718,7 @@ void ANurseryPreviewMode::SaveProgress()
     UNurserySaveGame* Save = Cast<UNurserySaveGame>(UGameplayStatics::CreateSaveGameObject(UNurserySaveGame::StaticClass()));
     if (!Save)
         return;
-    Save->SaveSchemaVersion = 4;
+    Save->SaveSchemaVersion = 5;
     Save->BestTimedScore = BestTimedScore;
     Save->bCoralHindCleared = bCoralHindCleared;
     Save->bClownfishCleared = bClownfishCleared;
@@ -5422,12 +5767,18 @@ void ANurseryPreviewMode::SaveProgress()
     Save->bReducedMotion = bReducedMotion;
     Save->bAudioSubtitles = bAudioSubtitles;
     Save->bGamepadHaptics = bGamepadHaptics;
-    Save->UnlockedAchievementsMask = UnlockedAchievementsMask;
+    Save->UnlockedAchievementsMask = static_cast<uint32>(UnlockedAchievementsMask & 0xFFFFFFFFULL);
+    Save->UnlockedAchievementsMask64 = UnlockedAchievementsMask;
     Save->LifetimeDiveSeconds = LifetimeDiveSeconds;
     Save->LifetimeFrenzies = LifetimeFrenzies;
     Save->LifetimeContractsDone = LifetimeContractsDone;
     Save->LifetimePearlsEarned = LifetimePearlsEarned;
     Save->LifetimePhotosTaken = LifetimePhotosTaken;
+    Save->bOvergrowthInitialized = true;
+    Save->ApexPrestigeLevel = ApexPrestigeLevel;
+    Save->BestKaijuLengthMeters = BestKaijuLengthMeters;
+    Save->TotalOvergrowthEndings = TotalOvergrowthEndings;
+    Save->HighestBossTierSlain = HighestBossTierSlain;
     // Write both primary & redundant auto-backup slot (#47)!
     UGameplayStatics::SaveGameToSlot(Save, TEXT("NurseryProfile"), 0);
     UGameplayStatics::SaveGameToSlot(Save, TEXT("NurseryProfile_Backup"), 0);
@@ -5439,8 +5790,15 @@ void ANurseryPreviewMode::StartDive(ANurserySwimmer* Player)
     DeathElapsedSeconds = 0.f;
     DeathKillerEn.Reset();
     DeathKillerTh.Reset();
+    bOvergrowthFinaleActive = false;
+    OvergrowthFinaleLengthMeters = 0.f;
+    OvergrowthFinalePearls = 0;
+    BossRespawnTimer = 0.f;
+    ActiveBossTier = FMath::Max(1, 1 + ApexPrestigeLevel);
     bShowKeybinds = false;
     bPhotoMode = false;
+    if (GetWorld())
+        UGameplayStatics::SetGamePaused(GetWorld(), false);
     RebindingActionIndex = INDEX_NONE;
     HubView = ENurseryHubView::Home;
     SessionState = ENurserySessionState::Playing;
@@ -5497,17 +5855,28 @@ void ANurseryPreviewMode::TogglePauseState()
 void ANurseryPreviewMode::ReturnToTitle(ANurserySwimmer* Player)
 {
     const bool bWasDead = bPlayerDead;
+    const bool bWasFinale = bOvergrowthFinaleActive;
     const bool bHadRealDive = (SessionState == ENurserySessionState::Playing || SessionState == ENurserySessionState::Paused)
         && (DiveElapsedSeconds >= 5.f || DiveAccumulatedKills > 0 || DiveContractPearls > 0
-            || DiveDiscoveryPearls > 0 || DiveTutorialPearls > 0 || bRoundWon || bRoundLost || bWasDead);
+            || DiveDiscoveryPearls > 0 || DiveTutorialPearls > 0 || bRoundWon || bRoundLost || bWasDead || bWasFinale);
     bPlayerDead = false;
     DeathElapsedSeconds = 0.f;
+    bOvergrowthFinaleActive = false;
+    BossRespawnTimer = 0.f;
+    if (bPhotoMode && bPhotoSavedPreTime)
+    {
+        TimeOfDayPreset = PrePhotoTimeOfDayPreset;
+        TimeOfDayPhase = PrePhotoTimeOfDayPhase;
+        bPhotoSavedPreTime = false;
+    }
     bPhotoMode = false;
+    if (GetWorld())
+        UGameplayStatics::SetGamePaused(GetWorld(), false);
     bShowKeybinds = false;
     RebindingActionIndex = INDEX_NONE;
     if (bHadRealDive)
     {
-        BankAndBuildDiveReport(Player, bRoundWon, bRoundLost || bWasDead);
+        BankAndBuildDiveReport(Player, bRoundWon || bWasFinale, bRoundLost || bWasDead);
         HubView = ENurseryHubView::DiveReport;
     }
     else
@@ -6292,7 +6661,9 @@ void ANurseryPreviewMode::PopulateCreatures()
     SurvivalElapsed = 0.f;
     ActiveOceanEvent = EOceanEventKind::None;
     OceanEventBannerTime = 0.f;
-    OceanEventTimer = 145.f;
+    OceanEventTimer = (DiveMode == ENurseryDiveMode::FreeSwim) ? 85.f : 115.f;
+    BossRespawnTimer = 0.f;
+    ActiveBossTier = FMath::Max(1, ActiveBossTier);
     if (GetWorld())
         UGameplayStatics::SetGlobalTimeDilation(GetWorld(), 1.0f);
     HitStopRemaining = 0.f;
@@ -6451,6 +6822,15 @@ void ANurseryPreviewMode::SpawnBiomeApexBoss()
         BossMat = BossMangroveKingMatPath;
     }
 
+    // #181 Living Ocean Boss Tier scaling (Tier 1 = baseline; Tier 2+ boosts HP & imposing silhouette!)
+    const int32 TierStep = FMath::Max(0, ActiveBossTier - 1);
+    if (TierStep > 0)
+    {
+        const float TierHpMult = 1.0f + 0.35f * static_cast<float>(TierStep);
+        BossHP = FMath::RoundToInt(static_cast<float>(BossHP) * TierHpMult);
+        ScaleMult += FMath::Min(0.45f, 0.08f * static_cast<float>(TierStep));
+    }
+
     Boss.MaxHealth = BossHP;
     Boss.Health = BossHP;
     Boss.Portions = 10;
@@ -6474,12 +6854,70 @@ void ANurseryPreviewMode::SpawnBiomeApexBoss()
     }
 }
 
+void ANurseryPreviewMode::RespawnBiomeApexBoss(const ANurserySwimmer* Player)
+{
+    if (ReefFish.IsValidIndex(ActiveBossIndex) && ReefFish[ActiveBossIndex].bDead && !ReefFish[ActiveBossIndex].bRemoved)
+        RemoveFish(ActiveBossIndex);
+
+    ENurserySpecies BossSpec = ENurserySpecies::ReefShark;
+    FVector SpawnLoc(2720.0, -280.0, -490.0);
+    if (ActiveMap == ENurseryMap::AbyssalDropOff)
+    {
+        BossSpec = ENurserySpecies::Moray;
+        SpawnLoc = FVector(650.0, 1180.0, Seabed(650.0, 1180.0) + 170.0);
+    }
+    else if (ActiveMap == ENurseryMap::SunkenShipwreck)
+    {
+        BossSpec = ENurserySpecies::Barracuda;
+        SpawnLoc = FVector(620.0, -140.0, -390.0);
+    }
+    else if (ActiveMap == ENurseryMap::MangroveNursery)
+    {
+        BossSpec = ENurserySpecies::RivalPredator;
+        SpawnLoc = FVector(880.0, 420.0, -365.0);
+    }
+
+    // Keep respawn clear of player's immediate position so the boss enters dramatically from the deep!
+    if (Player && FVector::DistSquared(SpawnLoc, Player->GetActorLocation()) < FMath::Square(900.0))
+    {
+        const FVector Away = (SpawnLoc - Player->GetActorLocation()).GetSafeNormal2D(UE_SMALL_NUMBER, FVector::ForwardVector);
+        SpawnLoc = Player->GetActorLocation() + Away * 1150.0;
+        SpawnLoc.Z = FMath::Clamp(SpawnLoc.Z, Seabed(SpawnLoc.X, SpawnLoc.Y) + 140.0, -140.0);
+    }
+
+    ActiveBossIndex = SpawnFish(BossSpec, SpawnLoc, SpawnLoc, 120 + ActiveBossTier, 0.9f);
+    SpawnBiomeApexBoss();
+
+    const EApexBossId BossId = NurseryRules::BossForMap(ActiveMap);
+    const bool bThai = IsThai();
+    const FString BNameEn = GetBossName(BossId, false);
+    const FString BNameTh = GetBossName(BossId, true);
+    BossBannerText = bThai
+        ? FString::Printf(TEXT("บอสระดับ Tier %d: %s กลับคืนสู่อ่าว!"), ActiveBossTier, *BNameTh)
+        : FString::Printf(TEXT("TIER %d APEX BOSS RETURNS: %s!"), ActiveBossTier, *BNameEn);
+    BossBannerTime = 5.0f;
+    if (Player)
+    {
+        PushDirectionalSubtitle(
+            FString::Printf(TEXT("Tier %d Apex Boss %s has entered the waters!"), ActiveBossTier, *BNameEn),
+            FString::Printf(TEXT("บอสระดับ Tier %d %s ปรากฏตัวในน่านน้ำ!"), ActiveBossTier, *BNameTh),
+            SpawnLoc, Player, FLinearColor(1.0f, 0.64f, 0.28f, 1.f));
+        const FVector RightVec = FVector::CrossProduct(FVector::UpVector, Player->GetAimDirection()).GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector);
+        NurseryAudio::PlaySpatialBossRoar(GetWorld(), SpawnLoc, Player->GetActorLocation(), RightVec, false);
+    }
+}
+
 void ANurseryPreviewMode::RestartRound(ANurserySwimmer* Player)
 {
     bPlayerDead = false;
     DeathElapsedSeconds = 0.f;
     DeathKillerEn.Reset();
     DeathKillerTh.Reset();
+    bOvergrowthFinaleActive = false;
+    BossRespawnTimer = 0.f;
+    ActiveBossTier = FMath::Max(1, 1 + ApexPrestigeLevel);
+    if (GetWorld())
+        UGameplayStatics::SetGamePaused(GetWorld(), false);
     PopulateCreatures();
     if (Player)
     {
@@ -6601,7 +7039,7 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
             }
             else if (FParse::Param(FCommandLine::Get(), TEXT("NurseryCaptureTrophies")))
             {
-                UnlockedAchievementsMask = 0x001307BFu;
+                UnlockedAchievementsMask = 0x001307BFULL;
                 LifetimeDiveSeconds = 1842.f;
                 SavedTotalKills = 64;
                 LifetimeFrenzies = 9;
@@ -6917,6 +7355,15 @@ void ANurseryPreviewMode::Tick(float DeltaSeconds)
         DeathElapsedSeconds += Dt;
         AdvanceSchool(Dt, Player);
         AdvanceMorsels(Dt);
+        AdvanceBloodPlumes(Dt);
+        AdvancePopups(Dt);
+        AdvanceMarineSnow(Dt, Player);
+        return;
+    }
+
+    if (bOvergrowthFinaleActive)
+    {
+        AdvanceSchool(Dt, Player);
         AdvanceBloodPlumes(Dt);
         AdvancePopups(Dt);
         AdvanceMarineSnow(Dt, Player);
@@ -7874,7 +8321,7 @@ void ANurseryPreviewMode::AdvanceSchool(float DeltaSeconds, ANurserySwimmer* Pla
     bPlayerThreatened = false;
     ActivePlayerStrikersThisFrame = 0;
     const float Time = GetWorld()->GetTimeSeconds();
-    const bool bPlayerIsPredator = Player && !Player->IsClownfish();
+    const bool bPlayerIsPredator = Player && (!Player->IsClownfish() || Player->IsOvergrowthActive());
     const FVector PlayerLocation = bPlayerIsPredator ? Player->GetActorLocation() : FVector::ZeroVector;
 
     // Read schoolmates and predators from the same frame, independent of update order.
@@ -8661,7 +9108,7 @@ void ANurseryPreviewMode::RunSmokeTest()
         && TestPlayer->GetFrenzyCountThisDive() >= 1;
 
     FMemory::Memzero(EvolutionLevels, sizeof(EvolutionLevels));
-    UnlockedAchievementsMask |= (1u << static_cast<uint8>(EAchievementId::FirstEvolution));
+    UnlockedAchievementsMask |= (1ULL << static_cast<uint8>(EAchievementId::FirstEvolution));
     Pearls = 120;
     const bool bBuyVit = PurchaseEvolution(EPlayerSpecies::CoralHind, EEvolutionStat::Vitality, TestPlayer);
     const bool bBuyJaw = PurchaseEvolution(EPlayerSpecies::CoralHind, EEvolutionStat::Jaw, TestPlayer);

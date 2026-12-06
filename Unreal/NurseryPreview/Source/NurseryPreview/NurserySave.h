@@ -52,7 +52,7 @@ public:
     UPROPERTY() uint8 DefeatedBossesMask = 0;
 
     // AAA Phase D Polish & Platform (#47 Versioned Backup, #150 Haptics, #151 Accessibility, #152 30 Achievements & Lifetime Stats)
-    UPROPERTY() int32 SaveSchemaVersion = 4;
+    UPROPERTY() int32 SaveSchemaVersion = 5;
     UPROPERTY() bool bPlatformInitialized = false;
     UPROPERTY() uint8 ColorblindMode = 0;
     UPROPERTY() uint8 UiTextScale = 1;
@@ -65,4 +65,12 @@ public:
     UPROPERTY() int32 LifetimeContractsDone = 0;
     UPROPERTY() int32 LifetimePearlsEarned = 0;
     UPROPERTY() int32 LifetimePhotosTaken = 0;
+
+    // Phase 6 (#178, #181): Endless Leviathan Overgrowth, Prestige & 64-bit Achievement Mask
+    UPROPERTY() bool bOvergrowthInitialized = false;
+    UPROPERTY() uint64 UnlockedAchievementsMask64 = 0;
+    UPROPERTY() int32 ApexPrestigeLevel = 0;
+    UPROPERTY() float BestKaijuLengthMeters = 0.f;
+    UPROPERTY() int32 TotalOvergrowthEndings = 0;
+    UPROPERTY() int32 HighestBossTierSlain = 0;
 };

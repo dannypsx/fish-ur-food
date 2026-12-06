@@ -221,16 +221,33 @@ public:
     void SkipTutorial();
     void ResetTutorial();
 
-    // #139 Photo Mode (freeze, 360 orbit, DOF, hide HUD, HighResShot)
+    // #139 / #179 Studio Photo Mode (freeze, 360 orbit, live FOV, live lighting cycle, DOF, hide HUD, HighResShot)
     bool IsPhotoModeActive() const { return bPhotoMode; }
     bool IsPhotoToolbarHidden() const { return bPhotoHideToolbar; }
     bool IsPhotoDofEnabled() const { return bPhotoDofEnabled; }
     float GetPhotoFlashAlpha() const { return PhotoFlashAlpha; }
     float GetPhotoSavedToastTime() const { return PhotoSavedToastTime; }
+    float GetPhotoFov() const { return PhotoFov; }
+    void SetPhotoFov(float NewFov);
+    void AdjustPhotoFov(float DeltaDeg);
+    void CyclePhotoTimeOfDay(ANurserySwimmer* Player);
+    ETimeOfDayPreset GetPhotoLightingPreset() const { return TimeOfDayPreset; }
     void TogglePhotoMode(ANurserySwimmer* Player);
     void TogglePhotoToolbar() { bPhotoHideToolbar = !bPhotoHideToolbar; }
     void TogglePhotoDof() { bPhotoDofEnabled = !bPhotoDofEnabled; }
     void TriggerPhotoCapture();
+
+    // Phase 6 (#178, #181): Endless Leviathan Overgrowth, Prestige Rebirth & Living Ocean Boss Tiers
+    bool IsOvergrowthFinaleActive() const { return bOvergrowthFinaleActive; }
+    float GetOvergrowthFinaleLengthMeters() const { return OvergrowthFinaleLengthMeters; }
+    int32 GetOvergrowthFinalePearls() const { return OvergrowthFinalePearls; }
+    float GetBestKaijuLengthMeters() const { return BestKaijuLengthMeters; }
+    int32 GetApexPrestigeLevel() const { return ApexPrestigeLevel; }
+    int32 GetActiveBossTier() const { return ActiveBossTier; }
+    int32 GetHighestBossTierSlain() const { return HighestBossTierSlain; }
+    void TriggerOvergrowthFinale(ANurserySwimmer* Player);
+    void TriggerApexRebirth(ANurserySwimmer* Player);
+    void UpdateUnderwaterAtmosphere(const ANurserySwimmer* Player);
 
     // ========================================================================
     // AAA Phase B Visual Overhaul (#140-#145): Seabed, Anemones, 800-Boids, Day/Night Bioluminescence
@@ -311,7 +328,7 @@ public:
     int32 GetTrophyTab() const { return TrophyTab; }
     void SetTrophyTab(int32 Tab) { TrophyTab = FMath::Clamp(Tab, 0, 1); }
     int32 GetTrophyPage() const { return TrophyPage; }
-    void SetTrophyPage(int32 Page) { TrophyPage = FMath::Clamp(Page, 0, 2); }
+    void SetTrophyPage(int32 Page) { TrophyPage = FMath::Clamp(Page, 0, 3); }
     float GetLifetimeDiveSeconds() const { return LifetimeDiveSeconds; }
     int32 GetLifetimeFrenzies() const { return LifetimeFrenzies; }
     int32 GetLifetimeContractsDone() const { return LifetimeContractsDone; }
@@ -367,6 +384,7 @@ private:
     void AdvanceOpenPredator(FReefFish& Hunter, float DeltaSeconds, ANurserySwimmer* Player);
     void AdvanceApexBoss(FReefFish& Boss, float DeltaSeconds, ANurserySwimmer* Player);
     void SpawnBiomeApexBoss();
+    void RespawnBiomeApexBoss(const ANurserySwimmer* Player);
     void AdvanceDenGuard(FReefFish& Guard, float DeltaSeconds, ANurserySwimmer* Player);
     void AdvanceDen(float DeltaSeconds, ANurserySwimmer* Player);
     void AdvanceBrood(float DeltaSeconds, ANurserySwimmer* Player);
@@ -398,7 +416,6 @@ private:
     void AdvanceMarineSnow(float DeltaSeconds, const ANurserySwimmer* Player);
     void AdvanceHeldPrey(float DeltaSeconds, ANurserySwimmer* Player);
     void PullSuctionFood(float DeltaSeconds, const ANurserySwimmer* Player);
-    void UpdateUnderwaterAtmosphere(const ANurserySwimmer* Player);
     void RefillPreyIfLow(float DeltaSeconds);
     void UpdateBeacons(const ANurserySwimmer* Player);
     void LoadProgress();
@@ -561,6 +578,21 @@ private:
     bool bPhotoDofEnabled = true;
     float PhotoFlashAlpha = 0.f;
     float PhotoSavedToastTime = 0.f;
+    float PhotoFov = 56.f;
+    ETimeOfDayPreset PrePhotoTimeOfDayPreset = ETimeOfDayPreset::DynamicCycle;
+    float PrePhotoTimeOfDayPhase = 0.22f;
+    bool bPhotoSavedPreTime = false;
+
+    // Phase 6 (#178, #181): Endless Leviathan Overgrowth, Prestige & Boss Tier Respawn
+    bool bOvergrowthFinaleActive = false;
+    float OvergrowthFinaleLengthMeters = 0.f;
+    int32 OvergrowthFinalePearls = 0;
+    float BestKaijuLengthMeters = 0.f;
+    int32 ApexPrestigeLevel = 0;
+    int32 TotalOvergrowthEndings = 0;
+    int32 ActiveBossTier = 1;
+    float BossRespawnTimer = 0.f;
+    int32 HighestBossTierSlain = 0;
 
     // AAA Phase B Visual Overhaul state (#140-#145)
     UPROPERTY(Transient) TObjectPtr<UMaterialParameterCollection> EnvMpc = nullptr;
@@ -601,7 +633,7 @@ private:
     bool bReducedMotion = false;
     bool bAudioSubtitles = true;
     TArray<FAudioSubtitleEntry> ActiveSubtitles;
-    uint32 UnlockedAchievementsMask = 0;
+    uint64 UnlockedAchievementsMask = 0;
     float LifetimeDiveSeconds = 0.f;
     int32 LifetimeFrenzies = 0;
     int32 LifetimeContractsDone = 0;
