@@ -73,6 +73,7 @@ public:
     void TriggerLeviathanDeflect() { LeviathanDeflectTime = 1.9f; BitePunch = 0.70f; }
     float GetCapsuleRadius() const;
     bool IsUsingSkeletalMesh() const { return bUsingSkeletalMesh; }
+    bool IsUsingSmoothSkeletalBlend() const;
     int32 GetLoadedSkeletalClipCount() const
     {
         return (AnimIdleHover ? 1 : 0) + (AnimSwimSlow ? 1 : 0) + (AnimSwimFast ? 1 : 0)
@@ -195,6 +196,7 @@ private:
     float BaseMeshYaw = 0.f;
     float SwimPace = 0.f;
     float SwimPhase = 0.f;
+    float BurstCoastPhase = 0.f;
     float HoverTime = 0.f;
     float TurnBend = 0.f;
     float VisualPitch = 0.f;

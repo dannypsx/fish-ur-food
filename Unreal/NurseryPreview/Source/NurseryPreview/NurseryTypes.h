@@ -128,6 +128,20 @@ struct FMassBoid
     float Scale = 0.34f;
     float Phase = 0.f;
     float SpeedMult = 1.f;
+    // Phase 1 (#155): Biteable MassBoids respawn & panic scatter burst
+    float RespawnTimer = 0.f;
+    float ScatterTimer = 0.f;
+    FVector ScatterImpulse = FVector::ZeroVector;
+};
+
+// Phase 1 (#157): Marine-Biology Fish AI State Machine
+enum class EFishAIState : uint8
+{
+    ForageCoral = 0,
+    SchoolCruise = 1,
+    AlertFreeze = 2,
+    SeekCoralCover = 3,
+    HuntPrey = 4
 };
 
 enum class ENurserySessionState : uint8
@@ -331,12 +345,17 @@ struct FReefFish
     int32 BossComboLeft = 0;
     bool bBossEnraged = false;
     float CarcassRoll = 0.f;
-    // Biological swimming kinematics (continuous phase, spine C-curve, banking roll, kick-and-glide cycle).
+    // Biological swimming kinematics (continuous phase, spine C-curve, banking roll, synchronized Burst-and-Coast).
     float SwimPhase = 0.f;
     float TurnBend = 0.f;
     float BankRoll = 0.f;
     float KickCycle = 0.f;
     float SmoothedSpeed = 0.f;
+    // Phase 1 (#157/#158): Marine-Biology AI state machine & AI-vs-AI prey targeting
+    EFishAIState AIState = EFishAIState::SchoolCruise;
+    float StateTimer = 0.f;
+    FVector ForageSpot = FVector::ZeroVector;
+    int32 HuntTargetIndex = INDEX_NONE;
 };
 
 struct FBloodPlume
@@ -379,8 +398,8 @@ namespace NurseryRules
     constexpr float BiteStaminaCost = 10.f;
     constexpr float BiteCooldownSeconds = 0.55f;
     constexpr float SwallowCooldownSeconds = 0.35f;
-    constexpr float DigestionPerSecond = 0.04f;
-    constexpr float ClownfishDigestionPerSecond = 0.09f;
+    constexpr float DigestionPerSecond = 0.048f;
+    constexpr float ClownfishDigestionPerSecond = 0.095f;
     constexpr float MaxWholePreyScaleRatio = 0.50f;
     constexpr float HideoutRadiusCm = 220.f;
     constexpr float DenRadiusCm = 240.f;
@@ -521,9 +540,9 @@ namespace NurseryRules
             switch (Stage)
             {
             case 1:  return 0.00f;
-            case 2:  return 0.75f;
-            case 3:  return 1.30f;
-            default: return 1.95f;
+            case 2:  return 0.64f;
+            case 3:  return 1.20f;
+            default: return 1.82f;
             }
         }
         if (Species == EPlayerSpecies::MorayEel)
@@ -531,17 +550,17 @@ namespace NurseryRules
             switch (Stage)
             {
             case 1:  return 0.00f;
-            case 2:  return 0.55f;
-            case 3:  return 1.25f;
-            default: return 2.15f;
+            case 2:  return 0.48f;
+            case 3:  return 1.14f;
+            default: return 1.96f;
             }
         }
         switch (Stage)
         {
         case 1:  return 0.00f;
-        case 2:  return 0.50f;
-        case 3:  return 1.10f;
-        default: return 1.90f;
+        case 2:  return 0.44f;
+        case 3:  return 1.02f;
+        default: return 1.78f;
         }
     }
 

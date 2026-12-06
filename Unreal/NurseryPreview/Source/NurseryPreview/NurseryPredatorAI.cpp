@@ -35,6 +35,109 @@ namespace
     }
 }
 
+int32 ANurseryPreviewMode::GetMaxSimultaneousPredatorStrikers(const ANurserySwimmer* Player) const
+{
+    if (!Player)
+        return 1;
+    // Stage 1 fairness: at most 1 non-boss predator winds up / lunges at a time (no unfair Stage-1 dogpiling!).
+    return Player->GetStage() <= 1 ? 1 : 2;
+}
+
+bool ANurseryPreviewMode::AdvancePredatorHuntAI(FReefFish& Predator, float DeltaSeconds,
+    double SearchRange, FVector& Target, float& Speed)
+{
+    // Phase 1 (#158): Living AI-vs-AI Food Chain — open predators stalk & hunt ambient prey schools!
+    // Never deplete the reef below PreyRefillFloor and never interfere with the scripted FirstCatchIndex.
+    if (Predator.bDead || Predator.bRemoved || Predator.bContesting || Predator.bDenGuard || !Predator.Actor.IsValid())
+        return false;
+
+    int32 LivingPreyCount = 0;
+    for (const FReefFish& F : ReefFish)
+    {
+        if (!F.bDead && !F.bRemoved && (F.Species == ENurserySpecies::Chromis || F.Species == ENurserySpecies::JuvenileChromis))
+            ++LivingPreyCount;
+    }
+    if (LivingPreyCount <= NurseryRules::PreyRefillFloor)
+    {
+        Predator.HuntTargetIndex = INDEX_NONE;
+        return false;
+    }
+
+    const FSpeciesProfile& Profile = NurseryRules::GetProfile(Predator.Species);
+    const FVector Position = Predator.Actor->GetActorLocation();
+
+    auto IsValidPrey = [&](int32 Idx) -> bool
+    {
+        if (!ReefFish.IsValidIndex(Idx) || Idx == FirstCatchIndex)
+            return false;
+        const FReefFish& P = ReefFish[Idx];
+        if (P.bDead || P.bRemoved || P.bHeldByPlayer || !P.Actor.IsValid())
+            return false;
+        if (P.Species != ENurserySpecies::Chromis && P.Species != ENurserySpecies::JuvenileChromis)
+            return false;
+        const FVector PPos = P.Actor->GetActorLocation();
+        return FVector::DistSquared(Position, PPos) <= FMath::Square(SearchRange * 1.25) && !BlocksSight(Position, PPos);
+    };
+
+    if (!IsValidPrey(Predator.HuntTargetIndex))
+    {
+        Predator.HuntTargetIndex = INDEX_NONE;
+        double BestSq = FMath::Square(SearchRange);
+        for (int32 i = 0; i < ReefFish.Num(); ++i)
+        {
+            if (i == FirstCatchIndex)
+                continue;
+            const FReefFish& P = ReefFish[i];
+            if (P.bDead || P.bRemoved || P.bHeldByPlayer || !P.Actor.IsValid())
+                continue;
+            if (P.Species != ENurserySpecies::Chromis && P.Species != ENurserySpecies::JuvenileChromis)
+                continue;
+            const FVector PPos = P.Actor->GetActorLocation();
+            const double DSq = FVector::DistSquared(Position, PPos);
+            if (DSq < BestSq && !BlocksSight(Position, PPos))
+            {
+                BestSq = DSq;
+                Predator.HuntTargetIndex = i;
+            }
+        }
+    }
+
+    if (Predator.HuntTargetIndex == INDEX_NONE)
+        return false;
+
+    FReefFish& Prey = ReefFish[Predator.HuntTargetIndex];
+    const FVector PreyPos = Prey.Actor->GetActorLocation();
+    const double DistSq = FVector::DistSquared(Position, PreyPos);
+
+    Predator.AIState = EFishAIState::HuntPrey;
+    Target = PreyPos;
+    Speed = Profile.ChaseSpeedCm * 0.84f;
+
+    if (Predator.AttackCooldown <= 0.f && DistSq <= FMath::Square(125.0))
+    {
+        Predator.AttackCooldown = 2.6f;
+        Predator.StrikeTime = 0.22f;
+        Predator.StrikeDirection = (PreyPos - Position).GetSafeNormal();
+        const int32 BiteDmg = 24;
+        Prey.Health = FMath::Max(0, Prey.Health - BiteDmg);
+        Prey.Fear = 5.f;
+        Prey.LastThreatPosition = Position;
+        Prey.Recoil = Predator.StrikeDirection * 140.f;
+        SpawnBloodPlume(PreyPos);
+        SchoolAlarmOrigin = PreyPos;
+        SchoolAlarmTime = 2.4f;
+        if (Prey.Health <= 0)
+        {
+            Prey.bDead = true;
+            Prey.CarcassLife = 65.f;
+            if (AStaticMeshActor* DeadActor = Prey.Actor.Get())
+                DeadActor->GetStaticMeshComponent()->SetScalarParameterValueOnMaterials(TEXT("SwimRate"), 0.f);
+            Predator.HuntTargetIndex = INDEX_NONE;
+        }
+    }
+    return true;
+}
+
 bool ANurseryPreviewMode::AdvancePredatorHunt(FReefFish& Predator, float DeltaSeconds,
     ANurserySwimmer* Player, double DetectionRange, FVector& Target, float& Speed)
 {
@@ -66,6 +169,7 @@ bool ANurseryPreviewMode::AdvancePredatorHunt(FReefFish& Predator, float DeltaSe
 
     if (Predator.StrikeTime > 0.f)
     {
+        ++ActivePlayerStrikersThisFrame;
         const FVector ToPlayer = (PlayerPos - Position).GetSafeNormal();
         Predator.StrikeTime = FMath::Max(0.f, Predator.StrikeTime - DeltaSeconds);
         Target = Position + Predator.StrikeDirection * 800.0;
@@ -102,8 +206,10 @@ bool ANurseryPreviewMode::AdvancePredatorHunt(FReefFish& Predator, float DeltaSe
         Predator.PursuitMemory = 0.85f;
         Target = PlayerPos;
         Speed = Profile.ChaseSpeedCm * (bCruiser ? 0.82f : 0.66f) * DiffSpeed;
+        const int32 MaxStrikers = GetMaxSimultaneousPredatorStrikers(Player);
         if (Predator.StrikeWindup > 0.f)
         {
+            ++ActivePlayerStrikersThisFrame;
             Predator.StrikeWindup = FMath::Max(0.f, Predator.StrikeWindup - DeltaSeconds);
             // Obligate cruisers (Sharks & Barracudas) NEVER stop dead in mid-water: they glide sleekly forward!
             Speed = bCruiser ? (Profile.SwimSpeedCm * 0.88f) : (Profile.SwimSpeedCm * 0.25f);
@@ -115,15 +221,27 @@ bool ANurseryPreviewMode::AdvancePredatorHunt(FReefFish& Predator, float DeltaSe
         }
         else if (Predator.AttackCooldown <= 0.f && DistanceSq <= FMath::Square(bCruiser ? 290.0 : WindupRange))
         {
-            Predator.StrikeWindup = WindupSeconds;
-            Predator.StrikeDirection = (PlayerPos - Position).GetSafeNormal();
-            Speed = bCruiser ? (Profile.SwimSpeedCm * 0.88f) : (Profile.SwimSpeedCm * 0.25f);
-            const FVector RightVec = FVector::CrossProduct(FVector::UpVector, Player->GetAimDirection()).GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector);
-            NurseryAudio::PlaySpatialRivalCue(GetWorld(), Position, PlayerPos, RightVec);
-            PushDirectionalSubtitle(
-                bCruiser ? TEXT("Predator surging to strike!") : TEXT("Rival predator lunging!"),
-                bCruiser ? TEXT("นักล่ากำลังพุ่งเข้าจู่โจม!") : TEXT("ปลานักล่าเจ้าถิ่นกำลังพุ่งกัด!"),
-                Position, Player, FLinearColor(1.0f, 0.72f, 0.20f, 1.f));
+            if (ActivePlayerStrikersThisFrame < MaxStrikers)
+            {
+                ++ActivePlayerStrikersThisFrame;
+                Predator.StrikeWindup = WindupSeconds;
+                Predator.StrikeDirection = (PlayerPos - Position).GetSafeNormal();
+                Speed = bCruiser ? (Profile.SwimSpeedCm * 0.88f) : (Profile.SwimSpeedCm * 0.25f);
+                const FVector RightVec = FVector::CrossProduct(FVector::UpVector, Player->GetAimDirection()).GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector);
+                NurseryAudio::PlaySpatialRivalCue(GetWorld(), Position, PlayerPos, RightVec);
+                PushDirectionalSubtitle(
+                    bCruiser ? TEXT("Predator surging to strike!") : TEXT("Rival predator lunging!"),
+                    bCruiser ? TEXT("นักล่ากำลังพุ่งเข้าจู่โจม!") : TEXT("ปลานักล่าเจ้าถิ่นกำลังพุ่งกัด!"),
+                    Position, Player, FLinearColor(1.0f, 0.72f, 0.20f, 1.f));
+            }
+            else
+            {
+                // Anti-Gank Predator Token: another predator is already lunging -> circle & flank menacingly at standoff range!
+                const FVector Radial = (Position - PlayerPos).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+                const FVector Tangent = FVector::CrossProduct(FVector::UpVector, Radial).GetSafeNormal();
+                Target = PlayerPos + (Radial * 385.0 + Tangent * 320.0);
+                Speed = Profile.SwimSpeedCm * 1.10f;
+            }
         }
         else if (Predator.AttackCooldown > 0.f && DistanceSq < FMath::Square(bCruiser ? 380.0 : ContactRange))
         {
@@ -254,16 +372,23 @@ void ANurseryPreviewMode::AdvanceScavenger(FReefFish& Rival, float DeltaSeconds,
             Speed = Profile.ChaseSpeedCm * 0.66f;
         }
     }
+    else if (!bHunting)
+    {
+        AdvancePredatorHuntAI(Rival, DeltaSeconds, 560.0, Target, Speed);
+    }
 
     Actor->GetStaticMeshComponent()->SetScalarParameterValueOnMaterials(TEXT("JawOpen"),
         Rival.StrikeTime > 0.f ? 1.f : (Rival.StrikeWindup > 0.f ? 0.42f : 0.f));
+    // Marine-biology depth band: Coral Hind / Rival Grouper patrols mid-reef ledges!
     MoveReefFish(Rival, (Target - Position).GetSafeNormal(), Speed,
-        DeltaSeconds, Speed > Profile.SwimSpeedCm ? 5.f : 3.5f, 20.f, 75.0, -95.0, 5.f);
+        DeltaSeconds, Speed > Profile.SwimSpeedCm ? 5.f : 3.5f, 20.f, 68.0, -140.0, 5.f);
 }
 
 void ANurseryPreviewMode::AdvanceOpenPredator(FReefFish& Hunter, float DeltaSeconds, ANurserySwimmer* Player)
 {
-    // Open-water Apex AI for Great Barracuda (fast burst hunter) & Blacktip Reef Shark (wide cruiser + blood frenzy).
+    // Marine-Biology Open-Water Apex AI:
+    // - Great Barracuda: sunlit upper pelagic cruiser (-28..-240 cm) stalking surface-layer shoals
+    // - Blacktip Reef Shark: wide outer drop-off cruiser rising aggressively toward blood scent
     const FSpeciesProfile& Profile = NurseryRules::GetProfile(Hunter.Species);
     AStaticMeshActor* Actor = Hunter.Actor.Get();
     const FVector Position = Actor->GetActorLocation();
@@ -271,17 +396,18 @@ void ANurseryPreviewMode::AdvanceOpenPredator(FReefFish& Hunter, float DeltaSeco
     const bool bShark = Hunter.Species == ENurserySpecies::ReefShark;
     const double PatrolR = bShark ? 880.0 : 580.0;
     const double OrbitRate = bShark ? 0.19 : 0.34;
+    const double HabitatBaseZ = bShark ? Hunter.Home.Z : FMath::Clamp(Hunter.Home.Z, -210.0, -75.0);
 
-    FVector Target = Hunter.Home + FVector(
-        PatrolR * FMath::Cos(Time * OrbitRate + Hunter.Phase),
-        PatrolR * 0.72 * FMath::Sin(Time * OrbitRate + Hunter.Phase),
-        45.0 * FMath::Sin(Time * 0.45 + Hunter.Phase));
+    FVector Target(
+        Hunter.Home.X + PatrolR * FMath::Cos(Time * OrbitRate + Hunter.Phase),
+        Hunter.Home.Y + PatrolR * 0.72 * FMath::Sin(Time * OrbitRate + Hunter.Phase),
+        HabitatBaseZ + (bShark ? 45.0 : 28.0) * FMath::Sin(Time * 0.45 + Hunter.Phase));
     float Speed = Profile.SwimSpeedCm;
 
     const double DetectRange = bShark ? 980.0 : 760.0;
     const bool bHunting = AdvancePredatorHunt(Hunter, DeltaSeconds, Player, DetectRange, Target, Speed);
 
-    // Sharks & Barracudas surge straight toward fresh blood plumes from long range!
+    // Sharks & Barracudas surge straight toward fresh blood plumes from long range, or hunt ambient prey schools!
     const double FrenzyRange = bShark ? 1650.0 : 1050.0;
     if (!bHunting && BloodScentTime > 0.f
         && FVector::DistSquared(Position, BloodScentOrigin) <= FMath::Square(FrenzyRange)
@@ -290,13 +416,19 @@ void ANurseryPreviewMode::AdvanceOpenPredator(FReefFish& Hunter, float DeltaSeco
         Target = BloodScentOrigin;
         Speed = Profile.ChaseSpeedCm * 0.85f;
     }
+    else if (!bHunting)
+    {
+        AdvancePredatorHuntAI(Hunter, DeltaSeconds, bShark ? 820.0 : 680.0, Target, Speed);
+    }
 
     Actor->GetStaticMeshComponent()->SetScalarParameterValueOnMaterials(TEXT("JawOpen"),
         Hunter.StrikeTime > 0.f ? 1.f : (Hunter.StrikeWindup > 0.f ? 0.48f : 0.f));
-    // Smooth natural wide turning arcs for sharks (never snapping 180 deg in place!)
+    // Smooth natural wide turning arcs for sharks; sunlit upper-water band for Barracuda (-28cm ceiling)!
     const float TurnRate = bShark ? 2.15f : 3.6f;
+    const double CeilingZ = bShark ? -110.0 : -28.0;
+    const double FloorClear = bShark ? 120.0 : 95.0;
     MoveReefFish(Hunter, (Target - Position).GetSafeNormal(), FMath::Max(Speed, bShark ? 180.f : 160.f),
-        DeltaSeconds, TurnRate, bShark ? 34.f : 18.f, bShark ? 120.0 : 80.0, -110.0, 4.5f,
+        DeltaSeconds, TurnRate, bShark ? 34.f : 18.f, FloorClear, CeilingZ, 4.5f,
         Hunter.StrikeTime > 0.f ? Player : nullptr);
 }
 
@@ -475,6 +607,7 @@ bool ANurseryPreviewMode::RunPredatorSmokeTest(ANurserySwimmer* Player)
         Rival.Heading = FVector::ForwardVector;
         Rival.Actor->SetActorLocation(OpenWater);
         BloodScentTime = 0.f;
+        ActivePlayerStrikersThisFrame = 0;
         Player->ResetToStart(Nearby, EPlayerSpecies::CoralHind);
     };
 
@@ -592,8 +725,10 @@ void ANurseryPreviewMode::AdvanceMoray(FReefFish& Eel, float DeltaSeconds, ANurs
     }
 
     bPlayerThreatened |= bCanAmbush && (Eel.StrikeWindup > 0.f || Eel.StrikeTime > 0.f || bRushThisFrame);
+    // Marine-biology depth band: Giant Moray hugs rocky seabed crevices!
+    const double MorayCeiling = FMath::Min(-160.0, Eel.Home.Z + 175.0);
     MoveReefFish(Eel, (Target - Position).GetSafeNormal(), Speed,
-        DeltaSeconds, 6.f, 17.f, 75.0, -95.0, 5.f, bRushThisFrame ? Player : nullptr);
+        DeltaSeconds, 6.f, 17.f, 36.0, MorayCeiling, 5.f, bRushThisFrame ? Player : nullptr);
 
     if (bRushThisFrame && bCanAmbush)
     {

@@ -1,5 +1,6 @@
 #include "NurseryPreviewMode.h"
 #include "NurseryAudio.h"
+#include "NurseryFishAnimInstance.h"
 #include "NurseryHUD.h"
 #include "NurserySave.h"
 #include "Kismet/GameplayStatics.h"
@@ -437,6 +438,14 @@ void ANurserySwimmer::ApplySpeciesAppearance()
             AnimTurnR = LoadObject<UAnimSequence>(nullptr, CoralHindAnimTurnRPath);
             AnimBite = LoadObject<UAnimSequence>(nullptr, CoralHindAnimBitePath);
 
+            // Phase 1 (#156): Pure-C++ multi-clip blended AnimInstance (ZERO hard PlayAnimation cuts!)
+            SkeletalFish->SetAnimationMode(EAnimationMode::AnimationBlueprint);
+            SkeletalFish->SetAnimInstanceClass(UNurseryFishAnimInstance::StaticClass());
+            if (UNurseryFishAnimInstance* FishAnim = Cast<UNurseryFishAnimInstance>(SkeletalFish->GetAnimInstance()))
+            {
+                FishAnim->SetSwimClips(AnimIdleHover, AnimSwimSlow, AnimSwimFast, AnimTurnL, AnimTurnR, AnimBite);
+            }
+
             // Compensate for Blender->FBX meter-vs-cm root bone animation scale (RefPose 100x vs AnimTrack 1x)!
             const FReferenceSkeleton& RefSkel = SkelMesh->GetRefSkeleton();
             const int32 HeadIdx = RefSkel.FindBoneIndex(TEXT("Head"));
@@ -478,52 +487,46 @@ void ANurserySwimmer::ApplyGrowthScale()
     Body->SetCapsuleSize(CapsuleRadius, CapsuleRadius * 1.25f, true);
 }
 
+bool ANurserySwimmer::IsUsingSmoothSkeletalBlend() const
+{
+    if (!bUsingSkeletalMesh || !SkeletalFish)
+        return false;
+    const UNurseryFishAnimInstance* FishAnim = Cast<UNurseryFishAnimInstance>(SkeletalFish->GetAnimInstance());
+    return FishAnim && FishAnim->HasValidClips();
+}
+
 void ANurserySwimmer::UpdateSkeletalAnimation(bool bTitle, float SpeedFrac, bool bFastSwim)
 {
     if (!bUsingSkeletalMesh || !SkeletalFish)
         return;
 
-    UAnimSequence* Desired = AnimSwimSlow.Get();
-    bool bLoop = true;
-    float PlayRate = 1.f;
+    // Phase 1 (#156): Drive smooth continuous multi-clip crossfade (Idle/Slow/Fast/TurnL/TurnR/Bite)
+    // with synchronized Burst-and-Coast tail cadence — ZERO hard PlayAnimation() snap cuts!
+    if (UNurseryFishAnimInstance* FishAnim = Cast<UNurseryFishAnimInstance>(SkeletalFish->GetAnimInstance()))
+    {
+        if (!FishAnim->HasValidClips())
+            FishAnim->SetSwimClips(AnimIdleHover, AnimSwimSlow, AnimSwimFast, AnimTurnL, AnimTurnR, AnimBite);
 
-    if (BiteElapsed >= 0.f && AnimBite)
-    {
-        Desired = AnimBite.Get();
-        bLoop = false;
-        PlayRate = 1.25f;
-    }
-    else if ((bTitle || SpeedFrac < 0.14f) && AnimIdleHover)
-    {
-        Desired = AnimIdleHover.Get();
-        bLoop = true;
-        PlayRate = 1.0f;
-    }
-    else if ((bFastSwim || HasAmbushLunge() || SpeedFrac > 0.70f) && AnimSwimFast)
-    {
-        Desired = AnimSwimFast.Get();
-        bLoop = true;
-        PlayRate = FMath::Lerp(0.85f, 1.35f, SpeedFrac);
-    }
-    else if (FMath::Abs(TurnBend) > 0.45f && AnimTurnL && AnimTurnR)
-    {
-        Desired = TurnBend > 0.f ? AnimTurnR.Get() : AnimTurnL.Get();
-        bLoop = true;
-        PlayRate = 1.0f;
-    }
-    else if (AnimSwimSlow)
-    {
-        Desired = AnimSwimSlow.Get();
-        bLoop = true;
-        PlayRate = FMath::Lerp(0.75f, 1.35f, SpeedFrac);
+        const float BurstFactor = (bFastSwim || HasAmbushLunge())
+            ? 1.0f
+            : FMath::Pow(0.5f + 0.5f * FMath::Sin(BurstCoastPhase), 1.6f);
+        FishAnim->SetSwimParameters(
+            bTitle,
+            SpeedFrac,
+            bFastSwim || HasAmbushLunge(),
+            TurnBend,
+            BurstFactor,
+            BiteElapsed);
+        return;
     }
 
-    if (Desired && (Desired != ActiveSkelAnim.Get() || (Desired == AnimBite.Get() && BiteElapsed < 0.035f)))
+    // Fallback safety if AnimInstance was not yet initialized
+    UAnimSequence* Desired = (bTitle || SpeedFrac < 0.14f) ? AnimIdleHover.Get() : AnimSwimSlow.Get();
+    if (Desired && Desired != ActiveSkelAnim.Get())
     {
-        SkeletalFish->PlayAnimation(Desired, bLoop);
+        SkeletalFish->PlayAnimation(Desired, true);
         ActiveSkelAnim = Desired;
     }
-    SkeletalFish->SetPlayRate(PlayRate);
 }
 
 void ANurserySwimmer::AdvanceSwimPhase(float DeltaSeconds, float Rate)
@@ -1164,13 +1167,33 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
     // Accelerating into water uses tail thrust; releasing W glides smoothly under hydrodynamic drag!
     const float AccelRate = FMath::Abs(TargetPace) > FMath::Abs(SwimPace) ? 6.2f : 2.85f;
     SwimPace = FMath::FInterpTo(SwimPace, TargetPace, DeltaSeconds, AccelRate);
-    // Subtle biological kick-stroke modulation while actively cruising forward (never sterile robotic constant speed!).
-    const float KickPulse = SwimInput.X > 0.05f
-        ? (1.0f + (IsClownfish() ? 0.13f : 0.09f) * FMath::Sin(SwimPhase * 2.0f))
+
+    // Phase 1 (#156): Synchronized Burst-and-Coast biological cadence (2-3 crisp tail kicks -> sleek glide!)
+    const bool bActivelyPropelling = SwimInput.X > 0.05f || bActiveSprint || IsAbilityActive() || IsBiteActive();
+    const float BurstCycleRate = bActiveSprint ? 3.2f : (IsClownfish() ? 2.1f : 1.45f);
+    BurstCoastPhase = FMath::Fmod(BurstCoastPhase + DeltaSeconds * BurstCycleRate, UE_TWO_PI);
+    const float BurstWave = (bActiveSprint || IsAbilityActive() || IsBiteActive())
+        ? 1.0f
+        : (bActivelyPropelling ? FMath::Pow(0.5f + 0.5f * FMath::Sin(BurstCoastPhase), 1.6f) : 0.12f);
+    const float KickPulse = bActivelyPropelling
+        ? FMath::Lerp(0.91f, IsClownfish() ? 1.14f : 1.10f, BurstWave)
         : 1.0f;
+
+    // Phase 1 (#155): Soft Magnetic Bite Aim-Assist during 0.14s bite lunge windup so close prey never feels slippery!
+    FVector LungeDir = SwimForward;
+    if (LungeSpeed > 1.f && Mode)
+    {
+        FVector AssistTarget = FVector::ZeroVector;
+        if (Mode->TryFindBiteAssistTarget(this, AssistTarget))
+        {
+            const FVector ToAssist = (AssistTarget - GetMouthLocation()).GetSafeNormal(UE_SMALL_NUMBER, SwimForward);
+            LungeDir = FMath::Lerp(SwimForward, ToAssist, 0.44f).GetSafeNormal(UE_SMALL_NUMBER, SwimForward);
+        }
+    }
+
     const FVector AbilityMove = AdvanceAbility(DeltaSeconds);
     const FVector VerticalMove(0.0, 0.0, VerticalInput * (bActiveSprint ? 260.f : 185.f) * FinsMult);
-    const FVector Velocity = SwimForward * (SwimPace * KickPulse + LungeSpeed) + VerticalMove;
+    const FVector Velocity = SwimForward * (SwimPace * KickPulse) + LungeDir * LungeSpeed + VerticalMove;
 
     FVector Move = Velocity * DeltaSeconds + AbilityMove;
     const FVector Position = GetActorLocation();
@@ -1223,22 +1246,21 @@ void ANurserySwimmer::Tick(float DeltaSeconds)
 
     const ANurseryPreviewMode* ModeForJaw = Cast<ANurseryPreviewMode>(GetWorld()->GetAuthGameMode());
     const float VisualJaw = (ModeForJaw && ModeForJaw->IsHoldingPrey()) ? FMath::Max(BiteOpening, 0.48f) : BiteOpening;
-    // Biological per-species cadence:
-    // - Clownfish: lively Labriform pectoral sculling (high PecRow when hovering) + quick tail flutter
-    // - Coral Hind: calm hovering fin feathering -> deep powerful Subcarangiform strokes when lunging
-    // - Moray Eel: hypnotic continuous Anguilliform S-wave
-    const float TurnBoost = FMath::Abs(TurnBend) * 0.35f;
+    // Phase 1 (#156): True biological per-species tail-beat frequencies synced with Burst-and-Coast (motion_spec.json):
+    // - When coasting (W released), tail relaxes smoothly while pectoral fins feather to stabilize!
+    const float TurnBoost = FMath::Abs(TurnBend) * 0.34f;
+    const float CoastRelax = bActivelyPropelling ? FMath::Lerp(0.58f, 1.0f, BurstWave) : 0.32f;
     const float TailAmp = IsClownfish()
-        ? (bActiveSprint ? 1.38f : FMath::Lerp(0.38f, 1.05f, SpeedFrac) + TurnBoost)
-        : (IsMoray() ? FMath::Lerp(0.42f, 1.35f, SpeedFrac) + TurnBoost
-                     : (bActiveSprint ? 1.15f : FMath::Lerp(0.28f, 0.85f, SpeedFrac) + TurnBoost));
+        ? ((bActiveSprint ? 1.18f : FMath::Lerp(0.28f, 0.92f, SpeedFrac) * CoastRelax) + TurnBoost)
+        : (IsMoray() ? (FMath::Lerp(0.36f, 1.18f, SpeedFrac) * FMath::Lerp(0.70f, 1.0f, BurstWave) + TurnBoost)
+                     : ((bActiveSprint ? 1.08f : FMath::Lerp(0.22f, 0.82f, SpeedFrac) * CoastRelax) + TurnBoost));
     const float TailRate = IsClownfish()
-        ? (bActiveSprint ? 14.5f : FMath::Lerp(4.2f, 10.8f, SpeedFrac))
-        : (IsMoray() ? FMath::Lerp(3.2f, 9.8f, SpeedFrac)
-                     : (bActiveSprint ? 10.2f : FMath::Lerp(2.9f, 7.6f, SpeedFrac)));
+        ? (bActiveSprint ? 10.8f : FMath::Lerp(3.6f, 8.2f, SpeedFrac) * FMath::Lerp(0.80f, 1.16f, BurstWave))
+        : (IsMoray() ? FMath::Lerp(2.8f, 7.6f, SpeedFrac)
+                     : (bActiveSprint ? 9.4f : FMath::Lerp(2.6f, 6.4f, SpeedFrac) * FMath::Lerp(0.76f, 1.18f, BurstWave)));
     const float PecRow = IsClownfish()
         ? FMath::Lerp(1.05f, 0.30f, SpeedFrac)
-        : (IsMoray() ? 0.f : FMath::Lerp(0.75f, 0.15f, SpeedFrac));
+        : (IsMoray() ? 0.f : FMath::Lerp(0.85f, 0.18f, SpeedFrac) * (bActivelyPropelling ? 1.0f : 1.18f));
     Fish->SetScalarParameterValueOnMaterials(TEXT("JawOpen"), VisualJaw);
     Fish->SetScalarParameterValueOnMaterials(TEXT("TurnBend"), TurnBend);
     Fish->SetScalarParameterValueOnMaterials(TEXT("SwimAmp"), TailAmp);
@@ -2880,6 +2902,29 @@ void ANurseryPreviewMode::AdvanceMassBoidsSchools(float DeltaSeconds, const ANur
         FMassBoid& B = MassBoids[i];
         const int32 S = B.SchoolId;
 
+        // Phase 1 (#155): Consumed boids stay hidden while respawning cleanly at the outer school perimeter!
+        if (B.RespawnTimer > 0.f)
+        {
+            B.RespawnTimer -= DeltaSeconds;
+            if (B.RespawnTimer <= 0.f)
+            {
+                B.RespawnTimer = 0.f;
+                const FVector SpawnOff = SchoolFwd[S] * (B.CloudOffset.X * 1.15f)
+                    + SchoolRight[S] * (B.CloudOffset.Y * 1.15f)
+                    + FVector(0.0, 0.0, B.CloudOffset.Z);
+                B.Position = SchoolCenter[S] + SpawnOff;
+                B.Position.Z = FMath::Clamp(B.Position.Z, Seabed(B.Position.X, B.Position.Y) + 75.0, -64.0);
+                B.Velocity = SchoolFwd[S] * (165.f * B.SpeedMult);
+                B.ScatterTimer = 0.f;
+                B.ScatterImpulse = FVector::ZeroVector;
+            }
+            else
+            {
+                MassBoidTransforms[i] = FTransform(FQuat::Identity, FVector(0.0, 0.0, -4000.0), FVector(0.001f));
+                continue;
+            }
+        }
+
         // 1. Personal 3D slot inside the billowing volumetric cloud + independent organic per-fish meander
         const float Breath = SchoolBreath[S];
         const FVector WorldCloudOff = SchoolFwd[S] * (B.CloudOffset.X * Breath)
@@ -2904,7 +2949,7 @@ void ANurseryPreviewMode::AdvanceMassBoidsSchools(float DeltaSeconds, const ANur
         for (int32 k = 0; k < 3; ++k)
         {
             const int32 OtherIdx = (i + SepOffsets[k]) % ActiveCount;
-            if (MassBoids[OtherIdx].SchoolId != S)
+            if (MassBoids[OtherIdx].SchoolId != S || MassBoids[OtherIdx].RespawnTimer > 0.f)
                 continue;
             const FVector Diff = B.Position - MassBoids[OtherIdx].Position;
             const double DSq = Diff.SizeSquared();
@@ -2915,7 +2960,12 @@ void ANurseryPreviewMode::AdvanceMassBoidsSchools(float DeltaSeconds, const ANur
             }
         }
 
-        // 4. Dynamic ABZU parting swirl around Player & Predators!
+        // 4. Dynamic ABZU parting swirl around Player & Predators + explosive panic scatter when bitten!
+        if (B.ScatterTimer > 0.f)
+        {
+            B.ScatterTimer = FMath::Max(0.f, B.ScatterTimer - DeltaSeconds);
+            Desired += B.ScatterImpulse * (B.ScatterTimer / 1.35f);
+        }
         for (const FVector& ThreatPos : Threats)
         {
             const FVector Away = B.Position - ThreatPos;
@@ -2930,16 +2980,17 @@ void ANurseryPreviewMode::AdvanceMassBoidsSchools(float DeltaSeconds, const ANur
             }
         }
 
-        B.Velocity = FMath::VInterpTo(B.Velocity, Desired, DeltaSeconds, 2.8f);
-        const float Speed = FMath::Clamp(static_cast<float>(B.Velocity.Size()), 110.f, 380.f);
+        B.Velocity = FMath::VInterpTo(B.Velocity, Desired, DeltaSeconds, B.ScatterTimer > 0.f ? 5.2f : 2.8f);
+        const float MaxBoidSpeed = B.ScatterTimer > 0.f ? 520.f : 380.f;
+        const float Speed = FMath::Clamp(static_cast<float>(B.Velocity.Size()), 110.f, MaxBoidSpeed);
         const FVector Heading = B.Velocity.GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
         B.Velocity = Heading * Speed;
         B.Position += B.Velocity * DeltaSeconds;
 
-        // Keep smoothly above seabed and below Snell's Window water surface
-        const double FloorZ = Seabed(B.Position.X, B.Position.Y) + 78.0;
+        // Keep smoothly above seabed and inside sunlit shallow reef layer
+        const double FloorZ = Seabed(B.Position.X, B.Position.Y) + 68.0;
         if (B.Position.Z < FloorZ)      { B.Position.Z = FloorZ; B.Velocity.Z = FMath::Abs(B.Velocity.Z) + 40.f; }
-        else if (B.Position.Z > -76.0)  { B.Position.Z = -76.0;  B.Velocity.Z = -FMath::Abs(B.Velocity.Z) - 40.f; }
+        else if (B.Position.Z > -58.0)  { B.Position.Z = -58.0;  B.Velocity.Z = -FMath::Abs(B.Velocity.Z) - 40.f; }
 
         const FRotator SwimRot = Heading.Rotation();
         const float Bank = FMath::Clamp(static_cast<float>(FVector::CrossProduct(Heading, Desired.GetSafeNormal()).Z) * 24.f, -24.f, 24.f);
@@ -3334,6 +3385,182 @@ void ANurseryPreviewMode::UpdateUnderwaterAtmosphere(const ANurserySwimmer* Play
     }
 }
 
+bool ANurseryPreviewMode::TryFindBiteAssistTarget(const ANurserySwimmer* Player, FVector& OutTargetPos) const
+{
+    if (!Player)
+        return false;
+
+    const FVector MouthPos = Player->GetMouthLocation();
+    const FVector AimDir = Player->GetAimDirection();
+    const float PlayerRatio = Player->GetCurrentScale() / NurseryRules::StageScale(1, Player->GetPlayerSpecies());
+    const float MaxAssistRange = 225.f * PlayerRatio;
+    const float MaxAssistSq = FMath::Square(MaxAssistRange);
+
+    double BestScore = DBL_MAX;
+    bool bFound = false;
+
+    for (const FReefFish& Candidate : ReefFish)
+    {
+        if (Candidate.bRemoved || Candidate.bHeldByPlayer || !Candidate.Actor.IsValid())
+            continue;
+        const FSpeciesProfile& Profile = NurseryRules::GetProfile(Candidate.Species);
+        if (Candidate.bDead && (Candidate.Portions <= 0 || Profile.bSwallowAfterDeath))
+            continue;
+
+        const FVector Center = Candidate.Actor->GetActorLocation();
+        const FVector Spine = Candidate.Heading.GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+        const float HalfSpine = FMath::Max(0.f, Profile.BodyLengthCm * 0.42f);
+        const FVector Pt = HalfSpine > 10.f
+            ? FMath::ClosestPointOnSegment(MouthPos, Center - Spine * HalfSpine, Center + Spine * HalfSpine)
+            : Center;
+        const FVector Delta = Pt - MouthPos;
+        const double DistSq = Delta.SizeSquared();
+        if (DistSq > MaxAssistSq || DistSq < 1.0)
+            continue;
+        const double Dot = FVector::DotProduct(Delta.GetSafeNormal(), AimDir);
+        if (Dot < 0.72)
+            continue;
+        if (BlocksSight(MouthPos, Pt))
+            continue;
+        const double Score = DistSq * (1.35 - Dot * 0.5);
+        if (Score < BestScore)
+        {
+            BestScore = Score;
+            OutTargetPos = Pt;
+            bFound = true;
+        }
+    }
+
+    if (!bFound)
+    {
+        const int32 ActiveBoids = GetActiveMassBoidsCount();
+        for (int32 i = 0; i < ActiveBoids; ++i)
+        {
+            const FMassBoid& B = MassBoids[i];
+            if (B.RespawnTimer > 0.f)
+                continue;
+            const FVector Delta = B.Position - MouthPos;
+            const double DistSq = Delta.SizeSquared();
+            if (DistSq > MaxAssistSq || DistSq < 1.0)
+                continue;
+            const double Dot = FVector::DotProduct(Delta.GetSafeNormal(), AimDir);
+            if (Dot < 0.76)
+                continue;
+            const double Score = DistSq * (1.35 - Dot * 0.5);
+            if (Score < BestScore)
+            {
+                BestScore = Score;
+                OutTargetPos = B.Position;
+                bFound = true;
+            }
+        }
+    }
+    return bFound;
+}
+
+bool ANurseryPreviewMode::TryBiteMassBoid(ANurserySwimmer* Player, const FVector& Origin, const FVector& Aim,
+    float BaseReach, bool bWideStrike)
+{
+    // Phase 1 (#155): Make every single fish in the 800-fish MassBoids shoals genuinely biteable & edible!
+    const int32 ActiveCount = GetActiveMassBoidsCount();
+    if (!Player || ActiveCount <= 0)
+        return false;
+
+    const FVector PlayerPos = Player->GetActorLocation();
+    const float MaxReach = BaseReach + 34.f;
+    const float MaxReachSq = FMath::Square(MaxReach);
+
+    TArray<int32, TInlineAllocator<4>> HitIndices;
+    int32 BestIdx = INDEX_NONE;
+    double BestDistSq = MaxReachSq;
+    FVector BestPos = Origin;
+
+    for (int32 i = 0; i < ActiveCount; ++i)
+    {
+        const FMassBoid& B = MassBoids[i];
+        if (B.RespawnTimer > 0.f)
+            continue;
+        const FVector ToBoid = B.Position - Origin;
+        const double DistSq = ToBoid.SizeSquared();
+        if (DistSq > MaxReachSq)
+            continue;
+        const FVector FromPlayer = B.Position - PlayerPos;
+        const float CloseThreshold = DistSq <= FMath::Square(95.f) ? -0.08f : (bWideStrike ? 0.14f : 0.28f);
+        if (DistSq > FMath::Square(28.f) && FVector::DotProduct(FromPlayer.GetSafeNormal(), Aim) < CloseThreshold)
+            continue;
+        if (DistSq > FMath::Square(64.f) && BlocksSight(Origin, B.Position))
+            continue;
+
+        if (DistSq < BestDistSq)
+        {
+            BestDistSq = DistSq;
+            BestIdx = i;
+            BestPos = B.Position;
+        }
+        if (HitIndices.Num() < 2 && DistSq <= FMath::Square(BaseReach * 0.88f))
+            HitIndices.Add(i);
+    }
+
+    if (BestIdx == INDEX_NONE)
+        return false;
+    if (!HitIndices.Contains(BestIdx))
+        HitIndices.Insert(BestIdx, 0);
+    if (HitIndices.Num() > 2)
+        HitIndices.SetNum(2);
+
+    const int32 CaughtCount = HitIndices.Num();
+    for (int32 Idx : HitIndices)
+    {
+        MassBoids[Idx].RespawnTimer = 14.0f;
+        MassBoids[Idx].ScatterTimer = 0.f;
+        if (MassBoidTransforms.IsValidIndex(Idx))
+            MassBoidTransforms[Idx] = FTransform(FQuat::Identity, FVector(0.0, 0.0, -4000.0), FVector(0.001f));
+    }
+
+    // Explosive panic scatter burst for all nearby boids within 340cm!
+    for (int32 i = 0; i < ActiveCount; ++i)
+    {
+        FMassBoid& Neighbor = MassBoids[i];
+        if (Neighbor.RespawnTimer > 0.f)
+            continue;
+        const FVector Away = Neighbor.Position - BestPos;
+        const double DSq = Away.SizeSquared();
+        if (DSq < FMath::Square(340.0) && DSq > 1.0)
+        {
+            const float Strength = 1.f - static_cast<float>(FMath::Sqrt(DSq)) / 340.f;
+            Neighbor.ScatterTimer = 1.35f;
+            Neighbor.ScatterImpulse = Away.GetSafeNormal() * (560.f * (0.45f + 0.55f * Strength));
+        }
+    }
+
+    if (UInstancedStaticMeshComponent* ISM = MassBoidsMesh.Get())
+    {
+        ISM->BatchUpdateInstancesTransforms(0, MassBoidTransforms, true, true, false);
+    }
+
+    const int32 BiteDmg = Player->GetBiteDamage();
+    const float NutritionGain = (Player->IsClownfish() ? 0.04f : 0.07f) * CaughtCount;
+    Player->AddToGut(NutritionGain);
+    Player->RestoreStamina(6.0f * CaughtCount);
+    Player->AddBiomass(15 * CaughtCount);
+    Player->RegisterKill();
+    ++DiveAccumulatedKills;
+    Player->RegisterComboHit(true);
+    Player->TriggerImpactShake(0.68f);
+    TriggerHitStop(0.036f);
+    TriggerGamepadHaptics(0.42f, 0.09f, false);
+
+    DamagePopups.Add({BestPos, BiteDmg, 0.55f});
+    SpawnBloodPlume(BestPos);
+    SchoolAlarmOrigin = BestPos;
+    SchoolAlarmTime = 2.4f;
+    AdvanceContract(EContractKind::HuntPrey, CaughtCount, false);
+    EvaluateCareerAchievements(Player);
+    const FVector RightVec = FVector::CrossProduct(FVector::UpVector, Aim).GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector);
+    NurseryAudio::PlaySpatialBiteHit(GetWorld(), BestPos, PlayerPos, RightVec);
+    return true;
+}
+
 bool ANurseryPreviewMode::ResolvePlayerBite(ANurserySwimmer* Player, const FVector& Origin, const FVector& Aim)
 {
     if (!Player)
@@ -3379,11 +3606,12 @@ bool ANurseryPreviewMode::ResolvePlayerBite(ANurserySwimmer* Player, const FVect
             continue;
 
         const FVector FromPlayer = ClosestPt - PlayerPos;
-        const float AimThreshold = bWideStrike ? 0.14f : 0.30f;
+        // Phase 1 (#155): Forgiving close-range bite cone so small reef fish tucked near the jaw never whiff!
+        const float AimThreshold = (DistSq <= FMath::Square(95.f)) ? -0.08f : (bWideStrike ? 0.14f : 0.30f);
         if (DistSq > FMath::Square(28.f) && FVector::DotProduct(FromPlayer.GetSafeNormal(), Aim) < AimThreshold)
             continue;
 
-        if (BlocksSight(Origin, ClosestPt))
+        if (DistSq > FMath::Square(62.f) && BlocksSight(Origin, ClosestPt))
             continue;
 
         BestDistSq = DistSq;
@@ -3393,6 +3621,10 @@ bool ANurseryPreviewMode::ResolvePlayerBite(ANurserySwimmer* Player, const FVect
 
     if (BestIndex == INDEX_NONE)
     {
+        // Phase 1 (#155): Bite & devour directly from the 800-fish MassBoids shoals if no ReefFish is closer!
+        if (TryBiteMassBoid(Player, Origin, Aim, BaseReach, bWideStrike))
+            return true;
+
         // Tactile interaction if the player tries to bite the colossal 8.8m Whale Shark!
         if (const AStaticMeshActor* Shark = WhaleSharkActor.Get())
         {
@@ -4659,9 +4891,11 @@ void ANurseryPreviewMode::BeginPlay()
             FRotator(0, Random.FRandRange(0, 360), 0)), Limestone);
 
         // Crown each formation's upper terrace with lush overlapping table coral or brain coral!
+        const FVector CrownSite(Centre.X + Random.FRandRange(-45, 45), Centre.Y + Random.FRandRange(-45, 45), Seabed(Centre.X, Centre.Y) + 125 * Scale);
+        CoralCoverSites.Add(CrownSite + FVector(0.0, 0.0, 58.0));
         UStaticMesh* CrownCoral = (Index % 2 == 0) ? Plate : Brain;
         ApplyMaterial(PlaceMesh(World, CrownCoral,
-            FVector(Centre.X + Random.FRandRange(-45, 45), Centre.Y + Random.FRandRange(-45, 45), Seabed(Centre.X, Centre.Y) + 125 * Scale),
+            CrownSite,
             ScaleToSize(CrownCoral, FVector(135, 135, 92) * FMath::Sqrt(Scale)),
             FRotator(Random.FRandRange(-6, 6), Random.FRandRange(0, 360), Random.FRandRange(-6, 6)), false),
             CoralColors[Index % 4]);
@@ -5757,17 +5991,19 @@ void ANurseryPreviewMode::MoveReefFish(FReefFish& Fish, const FVector& DesiredHe
     const float YawAfter = Fish.Heading.Rotation().Yaw;
     const float YawRateDeg = FRotator::NormalizeAxis(YawAfter - YawBefore) / FMath::Max(DeltaSeconds, 0.005f);
 
-    // Biological Burst-and-Coast (Kick-and-Glide) locomotion during calm cruising!
-    // Keeps full un-modulated burst speed during flee/chase/strike so predators & prey feel razor-sharp.
-    const float CycleRate = bHighIntensity ? 2.6f : (bSharkOrCuda ? 0.90f : 1.45f);
+    // Phase 1 (#156): Synchronized Biological Burst-and-Coast (Kick-and-Glide) locomotion!
+    // Tail-beat rate, tail amplitude, pectoral stabilization, and forward thrust surge share ONE biological kick envelope!
+    const float CycleRate = bHighIntensity ? 2.4f : (bSharkOrCuda ? 0.78f : 1.28f);
     Fish.KickCycle = FMath::Fmod(Fish.KickCycle + DeltaSeconds * CycleRate, UE_TWO_PI);
-    const float KickPulse = FMath::Pow(0.5f + 0.5f * FMath::Sin(Fish.KickCycle + Fish.Phase), 2.0f);
+    const float KickEnvelope = bHighIntensity
+        ? 1.0f
+        : FMath::Pow(0.5f + 0.5f * FMath::Sin(Fish.KickCycle + Fish.Phase), 1.85f);
     const float TargetSpeed = bHighIntensity
         ? Speed
-        : Speed * (bSharkOrCuda ? FMath::Lerp(0.92f, 1.12f, KickPulse) : FMath::Lerp(0.80f, 1.22f, KickPulse));
+        : Speed * (bSharkOrCuda ? FMath::Lerp(0.88f, 1.14f, KickEnvelope) : FMath::Lerp(0.70f, 1.24f, KickEnvelope));
     Fish.SmoothedSpeed = bHighIntensity
         ? TargetSpeed
-        : FMath::FInterpTo(Fish.SmoothedSpeed > 1.f ? Fish.SmoothedSpeed : TargetSpeed, TargetSpeed, DeltaSeconds, 4.8f);
+        : FMath::FInterpTo(Fish.SmoothedSpeed > 1.f ? Fish.SmoothedSpeed : TargetSpeed, TargetSpeed, DeltaSeconds, 5.2f);
 
     const FVector Next = ClampToReef(Position + (Fish.Heading * Fish.SmoothedSpeed + Fish.Recoil) * DeltaSeconds);
     Fish.Recoil = FMath::VInterpTo(Fish.Recoil, FVector::ZeroVector, DeltaSeconds, RecoilDecay);
@@ -5799,18 +6035,23 @@ void ANurseryPreviewMode::MoveReefFish(FReefFish& Fish, const FVector& DesiredHe
     const float MeshYaw = static_cast<float>(FishYaw(Actor->GetStaticMeshComponent()->GetStaticMesh()));
     Actor->SetActorRotation(FishWorldQuat(Facing, MeshYaw));
 
-    // Continuous integrated tail-beat phase (NEVER snaps when switching from cruise to chase!).
+    // Biological per-species tail-beat frequencies synced directly to KickEnvelope (relaxed tail on coast glide!).
     const float SpeedNorm = FMath::Clamp(Fish.SmoothedSpeed / FMath::Max(1.f, Profile.FleeSpeedCm), 0.f, 1.4f);
-    const float BaseRate = bSharkOrCuda ? 3.8f : (Fish.Species == ENurserySpecies::Moray ? 4.4f : 5.2f);
-    const float TailRate = FMath::Lerp(BaseRate, BaseRate * 2.45f, FMath::Clamp(SpeedNorm, 0.f, 1.f))
-        * (bHighIntensity ? 1.15f : FMath::Lerp(0.75f, 1.25f, KickPulse));
+    const float BaseRate = bShark ? 3.0f
+        : (bBarracuda ? 3.6f
+        : (bMoray ? 3.2f
+        : (Fish.Species == ENurserySpecies::RivalPredator ? 3.8f : 4.2f)));
+    const float TailRate = FMath::Lerp(BaseRate, BaseRate * 2.25f, FMath::Clamp(SpeedNorm, 0.f, 1.f))
+        * (bHighIntensity ? 1.15f : FMath::Lerp(0.62f, 1.24f, KickEnvelope));
     Fish.SwimPhase = FMath::Fmod(Fish.SwimPhase + DeltaSeconds * TailRate, UE_TWO_PI);
 
-    const float BaseAmp = bSharkOrCuda ? 0.62f : (Fish.Species == ENurserySpecies::Moray ? 0.72f : 0.56f);
-    const float TailAmp = BaseAmp * (bHighIntensity ? 1.55f : FMath::Lerp(0.55f, 1.30f, KickPulse))
+    const float BaseAmp = bShark ? 0.72f
+        : (bBarracuda ? 0.68f
+        : (bMoray ? 0.80f : 0.64f));
+    const float TailAmp = BaseAmp * (bHighIntensity ? 1.42f : FMath::Lerp(0.36f, 1.18f, KickEnvelope))
         + FMath::Abs(Fish.TurnBend) * 0.28f;
-    const float PecRow = (bSharkOrCuda || Fish.Species == ENurserySpecies::Moray)
-        ? 0.f : FMath::Lerp(0.85f, 0.15f, FMath::Clamp(SpeedNorm, 0.f, 1.f));
+    const float PecRow = (bSharkOrCuda || bMoray)
+        ? 0.f : FMath::Lerp(0.92f, 0.16f, FMath::Clamp(SpeedNorm, 0.f, 1.f)) * FMath::Lerp(1.18f, 0.65f, KickEnvelope);
 
     UStaticMeshComponent* MeshComp = Actor->GetStaticMeshComponent();
     MeshComp->SetScalarParameterValueOnMaterials(TEXT("SwimPhase"), Fish.SwimPhase);
@@ -6154,10 +6395,10 @@ void ANurseryPreviewMode::BuildMapLandmarkProps()
         UStaticMesh* BeamMesh = LoadObject<UStaticMesh>(nullptr, SunbeamMeshPath);
         const TCHAR* KelpMat = TEXT("/Game/Imported/Materials/M_NurseryKelp.M_NurseryKelp");
 
-        // Keep a wide sunlit swim corridor clear around player start & camera approach!
+        // Keep a wide sunlit swim corridor & Title Showcase sightline clear around HuntStart (-820, -410)!
         const FVector2D MangroveSites[] = {
-            {340, 140}, {560, 280}, {-660, -180}, {320, -460}, {-240, 480}, {880, -180},
-            {240, 740}, {-920, 380}, {1280, 440}, {1120, -820}, {-760, -760}, {420, -960}
+            {340, 140}, {560, 280}, {-480, 180}, {320, -460}, {-240, 480}, {880, -180},
+            {240, 740}, {-920, 380}, {1280, 440}, {1120, -820}, {-1420, -980}, {420, -960}
         };
         for (int32 i = 0; i < UE_ARRAY_COUNT(MangroveSites); ++i)
         {
@@ -6382,9 +6623,37 @@ void ANurseryPreviewMode::BuildShelterSwimThrough()
     }
 }
 
+FVector ANurseryPreviewMode::FindNearestCoralCover(const FVector& FromPos, const FVector& AvoidPos) const
+{
+    if (CoralCoverSites.Num() == 0)
+        return FromPos + (FromPos - AvoidPos).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector) * 320.0;
+
+    const FVector EscapeDir = (FromPos - AvoidPos).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+    double BestScore = DBL_MAX;
+    FVector BestSite = CoralCoverSites[0];
+    for (const FVector& Site : CoralCoverSites)
+    {
+        const FVector ToSite = Site - FromPos;
+        const double DistSq = ToSite.SizeSquared();
+        if (DistSq < FMath::Square(45.0))
+            continue;
+        const double AlignAway = FVector::DotProduct(ToSite.GetSafeNormal(), EscapeDir);
+        // Strongly prefer coral cover that lies AWAY from the pursuing predator!
+        const double Penalty = AlignAway < 0.0 ? 4.0 : (1.6 - AlignAway * 0.75);
+        const double Score = FMath::Sqrt(DistSq) * Penalty;
+        if (Score < BestScore)
+        {
+            BestScore = Score;
+            BestSite = Site;
+        }
+    }
+    return BestSite;
+}
+
 void ANurseryPreviewMode::AdvanceSchool(float DeltaSeconds, ANurserySwimmer* Player)
 {
     bPlayerThreatened = false;
+    ActivePlayerStrikersThisFrame = 0;
     const float Time = GetWorld()->GetTimeSeconds();
     const bool bPlayerIsPredator = Player && !Player->IsClownfish();
     const FVector PlayerLocation = bPlayerIsPredator ? Player->GetActorLocation() : FVector::ZeroVector;
@@ -6523,29 +6792,117 @@ void ANurseryPreviewMode::AdvanceSchool(float DeltaSeconds, ANurserySwimmer* Pla
                 Separation += FromGiant.GetSafeNormal() * 1.6;
         }
 
-        // Sweeping figure-8 reef cruising ribbon with smooth cohesion & strong alignment (flows like liquid silver!)
-        const float Phase = Time * .32f + Fish.School * 1.4f;
-        const double OrbitScale = Fish.Species == ENurserySpecies::JuvenileChromis ? 0.35 : 1.35;
-        const FVector Lure = Fish.Home + FVector(
-            265 * OrbitScale * FMath::Sin(Phase),
-            210 * OrbitScale * FMath::Sin(Phase * 2.0f) * 0.60 + 115 * OrbitScale * FMath::Cos(Phase),
-            52 * OrbitScale * FMath::Sin(Phase * 0.9f + Fish.Phase * 0.4f));
-
-        // Gently pull toward the sweeping reef path while staying strongly aligned with schoolmates!
-        const FVector ToLure = Lure - Position;
-        const float LureWeight = FMath::Clamp(ToLure.Size() / 220.f, 0.25f, 1.15f);
-        FVector Direction = ToLure.GetSafeNormal() * LureWeight + Separation * 1.18 + Fish.Heading * 0.55;
-        if (Neighbours > 0)
-            Direction += (Centre / Neighbours).GetSafeNormal() * .35 + Alignment.GetSafeNormal() * 1.15;
+        // Phase 1 (#157): Marine-Biology Prey State Machine (ForageCoral / SchoolCruise / AlertFreeze / SeekCoralCover)
+        // Replaces sterile fixed mathematical figure-8 loops with organic reef foraging & intelligent coral-cover fleeing!
+        Fish.StateTimer = FMath::Max(0.f, Fish.StateTimer - DeltaSeconds);
+        const double PlayerDistSq = bPlayerIsPredator ? FVector::DistSquared(PlayerLocation, Position) : DBL_MAX;
 
         if (bFlee)
         {
-            const FVector Escape = (Position - Fish.LastThreatPosition).GetSafeNormal();
-            if (!Escape.IsNearlyZero())
-                Direction = Escape * 2.5 + Separation * .65;
+            Fish.AIState = EFishAIState::SeekCoralCover;
+            Fish.StateTimer = 1.2f;
         }
-        MoveReefFish(Fish, Direction.GetSafeNormal(), bFlee ? Profile.FleeSpeedCm : Profile.SwimSpeedCm,
-            DeltaSeconds, bFlee ? 6.2f : 2.9f, 12.f, 56.0, -91.0, 6.f);
+        else if (bPlayerIsPredator && PlayerDistSq < FMath::Square(430.0) && PlayerDistSq > FMath::Square(310.0)
+            && !BlocksSight(Position, PlayerLocation))
+        {
+            // AlertFreeze: medium watch zone — pause briefly & orient warily toward the stalking predator!
+            Fish.AIState = EFishAIState::AlertFreeze;
+            Fish.LastThreatPosition = PlayerLocation;
+            Fish.StateTimer = 0.45f;
+        }
+        else if (Fish.AIState == EFishAIState::SeekCoralCover || Fish.AIState == EFishAIState::AlertFreeze || Fish.StateTimer <= 0.f)
+        {
+            // Alternate naturally between foraging around real reef coral heads and sunlit reef cruising!
+            const bool bPickForage = (CoralCoverSites.Num() > 0)
+                && (Fish.AIState == EFishAIState::SchoolCruise || FMath::Fmod(Time * 0.23f + Fish.Phase + Fish.School * 0.7f, 1.0f) < 0.46f);
+            if (bPickForage)
+            {
+                Fish.AIState = EFishAIState::ForageCoral;
+                Fish.StateTimer = 4.5f + FMath::Fmod(Fish.Phase * 2.1f, 3.5f);
+                // Pick a real coral head near this school's home reef!
+                double BestCoralSq = DBL_MAX;
+                FVector BestCoral = Fish.Home;
+                for (int32 CIdx = 0; CIdx < CoralCoverSites.Num(); ++CIdx)
+                {
+                    const FVector& C = CoralCoverSites[CIdx];
+                    const double DSq = FVector::DistSquared(C, Fish.Home)
+                        + FMath::Square(180.0 * FMath::Sin(Time * 0.17 + CIdx + Fish.School));
+                    if (DSq < BestCoralSq)
+                    {
+                        BestCoralSq = DSq;
+                        BestCoral = C;
+                    }
+                }
+                Fish.ForageSpot = BestCoral + FVector(
+                    FMath::Cos(Fish.Phase * 3.1f + Time * 0.4f) * 85.0,
+                    FMath::Sin(Fish.Phase * 2.7f + Time * 0.4f) * 85.0,
+                    FMath::Sin(Fish.Phase * 1.9f) * 32.0);
+            }
+            else
+            {
+                Fish.AIState = EFishAIState::SchoolCruise;
+                Fish.StateTimer = 5.5f + FMath::Fmod(Fish.Phase * 1.7f, 4.0f);
+            }
+        }
+
+        FVector Direction = Fish.Heading * 0.55 + Separation * 1.18;
+        float DesiredSpeed = Profile.SwimSpeedCm;
+        float DesiredTurn = 2.9f;
+
+        if (Fish.AIState == EFishAIState::SeekCoralCover)
+        {
+            const FVector Escape = (Position - Fish.LastThreatPosition).GetSafeNormal();
+            const FVector Cover = FindNearestCoralCover(Position, Fish.LastThreatPosition);
+            const FVector ToCover = (Cover - Position).GetSafeNormal(UE_SMALL_NUMBER, Escape);
+            // Always prioritize opening distance away from the predator while curving into real coral cover!
+            Direction = Escape * 2.35 + ToCover * 0.85 + Separation * 0.65;
+            DesiredSpeed = Profile.FleeSpeedCm;
+            DesiredTurn = 6.2f;
+        }
+        else if (Fish.AIState == EFishAIState::AlertFreeze)
+        {
+            const FVector WatchDir = (Fish.LastThreatPosition - Position).GetSafeNormal(UE_SMALL_NUMBER, Fish.Heading);
+            Direction = WatchDir * 0.8 + Separation * 0.6;
+            DesiredSpeed = Profile.SwimSpeedCm * 0.34f;
+            DesiredTurn = 4.6f;
+        }
+        else if (Fish.AIState == EFishAIState::ForageCoral)
+        {
+            // Gentle pecking/hovering orbit right over a sunlit coral head
+            const FVector PeckOffset(
+                42.0 * FMath::Cos(Time * 0.9f + Fish.Phase),
+                42.0 * FMath::Sin(Time * 0.85f + Fish.Phase),
+                18.0 * FMath::Sin(Time * 1.3f + Fish.Phase));
+            const FVector ToForage = (Fish.ForageSpot + PeckOffset) - Position;
+            const float DistF = static_cast<float>(ToForage.Size());
+            Direction = ToForage.GetSafeNormal(UE_SMALL_NUMBER, Fish.Heading) * FMath::Clamp(DistF / 120.f, 0.25f, 1.1f)
+                + Separation * 1.25 + Fish.Heading * 0.35;
+            if (Neighbours > 0)
+                Direction += Alignment.GetSafeNormal() * 0.55;
+            DesiredSpeed = Profile.SwimSpeedCm * FMath::Lerp(0.46f, 0.82f, FMath::Clamp(DistF / 240.f, 0.f, 1.f));
+            DesiredTurn = 3.4f;
+        }
+        else
+        {
+            // SchoolCruise: sweeping sunlit shallow-reef cruising ribbon with strong school cohesion
+            const float Phase = Time * .30f + Fish.School * 1.4f;
+            const double OrbitScale = Fish.Species == ENurserySpecies::JuvenileChromis ? 0.35 : 1.30;
+            const FVector Lure = Fish.Home + FVector(
+                265 * OrbitScale * FMath::Sin(Phase),
+                210 * OrbitScale * FMath::Sin(Phase * 2.0f) * 0.60 + 115 * OrbitScale * FMath::Cos(Phase),
+                46 * OrbitScale * FMath::Sin(Phase * 0.9f + Fish.Phase * 0.4f));
+            const FVector ToLure = Lure - Position;
+            const float LureWeight = FMath::Clamp(ToLure.Size() / 220.f, 0.25f, 1.15f);
+            Direction = ToLure.GetSafeNormal() * LureWeight + Separation * 1.18 + Fish.Heading * 0.55;
+            if (Neighbours > 0)
+                Direction += (Centre / Neighbours).GetSafeNormal() * .35 + Alignment.GetSafeNormal() * 1.15;
+            DesiredSpeed = Profile.SwimSpeedCm;
+            DesiredTurn = 2.9f;
+        }
+
+        // Marine-biology depth band: Chromis live across sunlit shallow coral shelves (Floor + 48 .. -58cm)
+        MoveReefFish(Fish, Direction.GetSafeNormal(), DesiredSpeed,
+            DeltaSeconds, DesiredTurn, 12.f, 48.0, -58.0, 6.f);
     }
 }
 
@@ -7345,7 +7702,70 @@ void ANurseryPreviewMode::RunSmokeTest()
         TEXT("NURSERY_AAA_PLATFORM (spatialReverb=%d, haptics=%d, access=%d, achievements30=%d)"),
         bSpatialReverbOk, bHapticsOk, bAccessOk, bAchievementsOk);
 
-    const bool bReady = bAaaPlatformOk && bAaaContentOk && bAaaVisualsOk && bAaaRetentionOk && bLaunchIssuesOk && bHubV2Ok && bAaaPolish && bSubnauticaBiomech && bMap2Apex && bMorayLeviathan && bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
+    // 23. Phase 1 (#155-#159) Suite #18: Biteable MassBoids, Aim-Assist, Smooth Skeletal Blend, Marine-Biology AI & Anti-Gank!
+    TestPlayer->ResetToStart(GetStartLocationFor(EPlayerSpecies::CoralHind), EPlayerSpecies::CoralHind);
+    const bool bSkelBlendOk = TestPlayer->IsUsingSmoothSkeletalBlend();
+
+    bool bMassBoidBiteOk = false;
+    bool bAimAssistOk = false;
+    if (MassBoids.Num() > 0)
+    {
+        const FVector SavedBoidPos = MassBoids[0].Position;
+        const FVector OpenTestPos(-2800.0, 2900.0, -280.0);
+        MassBoids[0].Position = OpenTestPos + FVector(105.0, 0.0, 0.0);
+        MassBoids[0].RespawnTimer = 0.f;
+        if (MassBoids.Num() > 1)
+        {
+            MassBoids[1].Position = OpenTestPos + FVector(180.0, 85.0, 0.0);
+            MassBoids[1].RespawnTimer = 0.f;
+            MassBoids[1].ScatterTimer = 0.f;
+        }
+        TestPlayer->SetActorLocation(OpenTestPos);
+        TestPlayer->SetActorRotation(FRotator::ZeroRotator);
+        FVector AssistTarget = FVector::ZeroVector;
+        bAimAssistOk = TryFindBiteAssistTarget(TestPlayer, AssistTarget);
+        const float GutBefore = TestPlayer->GetGut();
+        const bool bBoidHit = ResolvePlayerBite(TestPlayer, TestPlayer->GetMouthLocation(), FVector::ForwardVector);
+        const bool bNeighborScattered = MassBoids.Num() <= 1 || MassBoids[1].ScatterTimer > 0.f;
+        bMassBoidBiteOk = bBoidHit && MassBoids[0].RespawnTimer > 0.f && TestPlayer->GetGut() > GutBefore && bNeighborScattered;
+        MassBoids[0].Position = SavedBoidPos;
+        MassBoids[0].RespawnTimer = 0.f;
+    }
+
+    const bool bCoralSitesOk = CoralCoverSites.Num() >= 10;
+    const FVector CoverPick = FindNearestCoralCover(FVector(0.0, 0.0, -300.0), FVector(500.0, 0.0, -300.0));
+    const bool bBioAIOk = bCoralSitesOk && !CoverPick.IsZero();
+
+    // Anti-Gank Token: Stage 1 allows max 1 simultaneous striker; Stage 2+ allows 2.
+    TestPlayer->ResetToStart(GetStartLocationFor(EPlayerSpecies::CoralHind), EPlayerSpecies::CoralHind);
+    const bool bAntiGankStage1 = GetMaxSimultaneousPredatorStrikers(TestPlayer) == 1;
+    TestPlayer->PromoteToStage(2);
+    const bool bAntiGankStage2 = GetMaxSimultaneousPredatorStrikers(TestPlayer) == 2;
+    const bool bAntiGankOk = bAntiGankStage1 && bAntiGankStage2;
+
+    // AI-vs-AI Food Chain: Open predator locks onto an ambient Chromis when player is absent.
+    bool bAiFoodChainOk = false;
+    {
+        const FVector HuntOrigin(-2600.0, 2600.0, -240.0);
+        const int32 TestPreyIdx = SpawnFish(ENurserySpecies::Chromis, HuntOrigin + FVector(190.0, 0.0, 0.0), HuntOrigin, 108, 0.f);
+        const int32 TestPredIdx = SpawnFish(ENurserySpecies::Barracuda, HuntOrigin, HuntOrigin, 109, 0.f);
+        FVector HuntTgt = FVector::ZeroVector;
+        float HuntSpd = 0.f;
+        const bool bLockedPrey = AdvancePredatorHuntAI(ReefFish[TestPredIdx], 0.05f, 700.0, HuntTgt, HuntSpd)
+            && ReefFish[TestPredIdx].HuntTargetIndex == TestPreyIdx;
+        bAiFoodChainOk = bLockedPrey;
+        RemoveFish(TestPredIdx);
+        ReefFish.Pop();
+        RemoveFish(TestPreyIdx);
+        ReefFish.Pop();
+    }
+
+    const bool bPhase1CoreOk = bMassBoidBiteOk && bAimAssistOk && bSkelBlendOk && bBioAIOk && bAiFoodChainOk && bAntiGankOk;
+    UE_LOG(LogTemp, Display,
+        TEXT("NURSERY_MASSBOID_BITE_AND_AI (massBoidBite=%d, aimAssist=%d, skelBlend=%d, bioAI=%d, aiFoodChain=%d, antiGank=%d)"),
+        bMassBoidBiteOk, bAimAssistOk, bSkelBlendOk, bBioAIOk, bAiFoodChainOk, bAntiGankOk);
+
+    const bool bReady = bPhase1CoreOk && bAaaPlatformOk && bAaaContentOk && bAaaVisualsOk && bAaaRetentionOk && bLaunchIssuesOk && bHubV2Ok && bAaaPolish && bSubnauticaBiomech && bMap2Apex && bMorayLeviathan && bArtRound2 && bPlaytestBasics && bRoundFour && bAbilitiesAndMoray && bPredatorAI && bHasFish && bHasWater && bPopulationOk && bSchoolMoves && bSchoolFlees && bReefAI
         && bOpenWaterMiss && bRockBlocksSight && bKilledJuvenile && bSwallowedJuvenile
         && bHit1 && bHit2 && bTear1 && bRivalAlerted && bEat1 && bTear2 && bEat2
         && bFirstMealGutOk && bGrewToStage2 && bGrewToStage3 && bSwallowedLiveChromis

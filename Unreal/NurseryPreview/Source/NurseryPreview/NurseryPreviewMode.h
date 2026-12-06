@@ -26,6 +26,8 @@ public:
     bool TryGetNearestThreatDirection(const ANurserySwimmer* Player, FVector& OutThreatLocation, float& OutUrgency, bool& OutIsBoss) const;
     bool BlocksSight(const FVector& Start, const FVector& End) const;
     bool ResolvePlayerBite(ANurserySwimmer* Player, const FVector& Origin, const FVector& Aim);
+    bool TryFindBiteAssistTarget(const ANurserySwimmer* Player, FVector& OutTargetPos) const;
+    int32 GetMaxSimultaneousPredatorStrikers(const ANurserySwimmer* Player) const;
     FMealPrompt QueryPlayerMeal(const ANurserySwimmer* Player) const;
     bool TryPlayerSwallow(ANurserySwimmer* Player);
     void ReleaseHeldPrey(ANurserySwimmer* Player);
@@ -356,6 +358,9 @@ private:
     void BuildGodRays();
     void BuildMassBoidsSchools();
     void AdvanceMassBoidsSchools(float DeltaSeconds, const ANurserySwimmer* Player);
+    bool TryBiteMassBoid(ANurserySwimmer* Player, const FVector& Origin, const FVector& Aim, float BaseReach, bool bWideStrike);
+    FVector FindNearestCoralCover(const FVector& FromPos, const FVector& AvoidPos) const;
+    bool AdvancePredatorHuntAI(FReefFish& Predator, float DeltaSeconds, double SearchRange, FVector& Target, float& Speed);
     void BuildShelterSwimThrough();
     void BuildWhaleShark();
     void BuildMapLandmarkProps();
@@ -517,6 +522,8 @@ private:
     TWeakObjectPtr<UInstancedStaticMeshComponent> MassBoidsMesh;
     TArray<FMassBoid> MassBoids;
     TArray<FTransform> MassBoidTransforms;
+    TArray<FVector> CoralCoverSites;
+    int32 ActivePlayerStrikersThisFrame = 0;
     float MassBoidsTime = 0.f;
     int32 SpawnedAnemoneCount = 0;
     ETimeOfDayPreset TimeOfDayPreset = ETimeOfDayPreset::DynamicCycle;

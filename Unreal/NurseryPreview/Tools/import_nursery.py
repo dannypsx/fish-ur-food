@@ -1200,22 +1200,25 @@ def build_mass_boids_material(scale_normal_tex, caustics_tex, env_mpc=None):
     )
     EDITOR.connect_material_property(shimmer, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
 
-    # Fast asynchronous GPU tail-beat WPO so all 800 instanced fish wriggle individually out-of-phase!
+    # Biological asynchronous GPU tail-beat WPO with per-instance phase & subtle Burst-and-Coast modulation!
     pos = EDITOR.create_material_expression(material, unreal.MaterialExpressionPreSkinnedPosition)
     bounds = EDITOR.create_material_expression(material, unreal.MaterialExpressionPreSkinnedLocalBounds)
+    inst_rand = EDITOR.create_material_expression(material, unreal.MaterialExpressionPerInstanceRandom)
     wpo_local = make_custom(
         material,
         """
             float bodyLength = max(BoundsMax.y - BoundsMin.y, 0.001);
             float along = saturate((LocalPos.y - BoundsMin.y) / bodyLength);
-            float rear = saturate((0.72 - along) / 0.72);
-            float phase = PhaseTime * 11.5 + WorldPos.x * 0.055 + WorldPos.y * 0.048 + WorldPos.z * 0.03;
-            float wave = sin(phase + along * 5.8);
-            return float3(bodyLength * 0.125 * (0.15 * rear + 0.85 * rear * rear) * wave, 0.0, 0.0);
+            float rear = saturate((0.62 - along) / 0.62);
+            float randSeed = InstRand * 6.28318;
+            float burst = 0.58 + 0.42 * pow(0.5 + 0.5 * sin(PhaseTime * 1.45 + randSeed), 1.6);
+            float phase = PhaseTime * (5.8 + 1.8 * InstRand) + randSeed;
+            float wave = sin(phase + along * 5.2);
+            return float3(bodyLength * 0.082 * burst * (0.14 * rear + 0.86 * rear * rear) * wave, 0.0, 0.0);
         """,
         unreal.CustomMaterialOutputType.CMOT_FLOAT3,
         [("LocalPos", pos, ""), ("BoundsMin", bounds, "Min"), ("BoundsMax", bounds, "Max"),
-         ("WorldPos", wp, ""), ("PhaseTime", tm, "")],
+         ("InstRand", inst_rand, ""), ("PhaseTime", tm, "")],
     )
     to_world = EDITOR.create_material_expression(material, unreal.MaterialExpressionTransform)
     to_world.set_editor_property("transform_source_type", unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_LOCAL)
@@ -1291,23 +1294,24 @@ def add_fish_animation(material, serpentine=False, slow_giant=False):
 
             float phase = SwimPhase >= 0.0 ? SwimPhase : PhaseTime * SwimRate + SwimPhaseOffset;
 
-            // Lighthill progressive traveling wave from shoulders (0.74) down to tail tip (0.0)
-            float rear = saturate((0.74 - along) / 0.74);
-            float spineEnv = 0.14 * rear + 0.86 * pow(rear, 1.65);
-            float finLagEnv = pow(saturate((0.26 - along) / 0.26), 1.45);
-            float headEnv = smoothstep(0.72, 1.0, along);
+            // Lighthill progressive traveling wave matched to motion_spec.json:
+            // Steady hydrofoil front 42% (along > 0.58) -> supple rear S-wave & caudal fin feather lag!
+            float rear = saturate((0.60 - along) / 0.60);
+            float spineEnv = 0.12 * rear + 0.88 * pow(rear, 1.72);
+            float finLagEnv = pow(saturate((0.25 - along) / 0.25), 1.45);
+            float headEnv = smoothstep(0.76, 1.0, along);
 
-            float wave = sin(phase + along * 5.6);
-            float caudalFeather = sin(phase + along * 7.4 - 0.82) * 0.38 * finLagEnv;
-            float headRecoil = sin(phase + 2.65) * 0.016 * headEnv;
+            float wave = sin(phase + along * 5.4);
+            float caudalFeather = sin(phase + along * 7.2 - 0.86) * 0.34 * finLagEnv;
+            float headRecoil = sin(phase + 2.75) * 0.011 * headEnv;
 
             // Expressive spine C-arc when turning (tail sweeps outward, nose leads inward!)
-            float turnArc = bodyLength * (0.23 * pow(1.0 - along, 1.55) - 0.042 * headEnv) * TurnBend;
+            float turnArc = bodyLength * (0.21 * pow(1.0 - along, 1.55) - 0.036 * headEnv) * TurnBend;
 
             float3 offset = float3(
-                bodyLength * (0.118 * SwimAmp * (spineEnv * wave + caudalFeather) + headRecoil * SwimAmp) + turnArc,
+                bodyLength * (0.078 * SwimAmp * (spineEnv * wave + caudalFeather) + headRecoil * SwimAmp) + turnArc,
                 0.0,
-                bodyLength * 0.009 * SwimAmp * finLagEnv * cos(phase * 0.5 + along * 2.0)
+                bodyLength * 0.007 * SwimAmp * finLagEnv * cos(phase * 0.5 + along * 2.0)
             );
 
             // Labriform pectoral fin sculling (side fins near shoulder row in graceful figure-8!)
