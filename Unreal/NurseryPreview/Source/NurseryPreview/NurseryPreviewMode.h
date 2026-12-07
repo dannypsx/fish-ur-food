@@ -352,6 +352,12 @@ public:
     bool HasAllPhase5NiagaraAssets() const;
     int32 GetLegacySphereVfxCount() const { return BloodPlumes.Num(); }
 
+    // Phase 7 (#87 Crash Log & Bug Report Export, #93 Frame Time / Memory / Load-Time Budget)
+    float GetWorldLoadMs() const { return WorldLoadMs; }
+    bool ExportBugReportBundle(FString& OutPath);
+    FString GetBugReportToastText() const { return BugReportToastText; }
+    float GetBugReportToastTime() const { return BugReportToastTime; }
+
 protected:
     virtual void BeginPlay() override;
     virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
@@ -423,6 +429,9 @@ private:
     void RunSmokeTest();
     bool RunPredatorSmokeTest(ANurserySwimmer* Player);
     bool RunAbilityAndMoraySmokeTest(ANurserySwimmer* Player);
+    FString BuildDiagnosticSessionContext(const ANurserySwimmer* Player) const;
+    void LogCapturePerfTelemetry(const ANurserySwimmer* Player) const;
+    void TriggerCaptureHighResShot() const;
 
     TArray<FReefFish> ReefFish;
     TArray<FEdibleMorsel> Morsels;
@@ -644,4 +653,41 @@ private:
     float AchievementToastTime = 0.f;
     int32 TrophyTab = 0;
     int32 TrophyPage = 0;
+
+    // Phase 7 (#87 & #93): Diagnostics, Load-Time Telemetry & 1080p Render-State Diff Cache
+    float WorldLoadMs = 0.f;
+    FString BugReportToastText;
+    float BugReportToastTime = 0.f;
+    float CrashSnapshotRefreshTimer = 0.f;
+    uint32 MassBoidsTickFrame = 0;
+    uint32 SeabirdsTickFrame = 0;
+    float SeabirdsAccumDt = 0.f;
+    bool bCloudsAboveWaterMode = true;
+    bool bAtmoCacheInitialized = false;
+    FRotator CachedSunRotation = FRotator::ZeroRotator;
+    float CachedFogDensity = -1.f;
+    float CachedFogStartDist = -1.f;
+    float CachedFogExtinction = -1.f;
+    FLinearColor CachedFogInscatter = FLinearColor::Black;
+    FColor CachedFogAlbedo = FColor::Black;
+    float CachedSunIntensity = -1.f;
+    FLinearColor CachedSunColor = FLinearColor::White;
+    float CachedSunVolScat = -1.f;
+    FLinearColor CachedSkyAtmoLum = FLinearColor::White;
+    float CachedSkyAtmoMie = -1.f;
+    float CachedSkyLightInt = -1.f;
+    FLinearColor CachedSkyLightColor = FLinearColor::White;
+    uint8 CachedReverbMap = 255;
+    float CachedMpcNight = -99.f;
+    float CachedMpcDusk = -99.f;
+    float CachedMpcSunEl = -99.f;
+    float CachedMpcCaust = -99.f;
+    float CachedMpcBiolum = -99.f;
+    float CachedMpcAbove = -99.f;
+    float CachedMpcWet = -99.f;
+    float CachedMpcDepth = -99.f;
+    float CachedMpcBiome = -99.f;
+    float CachedMpcStorm = -99.f;
+    float CachedMpcScale = -99.f;
+    FVector CachedMpcPlayerPos = FVector(1e9, 1e9, 1e9);
 };

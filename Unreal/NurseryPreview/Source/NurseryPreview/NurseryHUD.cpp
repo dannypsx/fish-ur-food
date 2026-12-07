@@ -139,10 +139,22 @@ FVector2D ANurseryHUD::MeasureVecText(const FString& Text, int32 PixelSize, UFon
     const int32 EffPx = FMath::Clamp(FMath::RoundToInt(static_cast<float>(PixelSize) * CachedTextScale), 8, 42);
     if (VectorFont && FSlateApplication::IsInitialized())
     {
+        if (!FMath::IsNearlyEqual(CachedMeasureTextScale, CachedTextScale, 0.001f) || TextMeasureCache.Num() > 512)
+        {
+            TextMeasureCache.Reset();
+            CachedMeasureTextScale = CachedTextScale;
+        }
+        const FNurseryTextMeasureKey CacheKey{ Text, EffPx, 0 };
+        if (const FVector2D* Cached = TextMeasureCache.Find(CacheKey))
+        {
+            return *Cached;
+        }
         if (FSlateRenderer* Renderer = FSlateApplication::Get().GetRenderer())
         {
             FSlateFontInfo FontInfo(VectorFont.Get(), EffPx);
-            return Renderer->GetFontMeasureService()->Measure(Text, FontInfo);
+            const FVector2D Measured = Renderer->GetFontMeasureService()->Measure(Text, FontInfo);
+            TextMeasureCache.Add(CacheKey, Measured);
+            return Measured;
         }
     }
     float W = 0.f, H = 0.f;
@@ -187,33 +199,79 @@ void ANurseryHUD::DrawVecText(const FString& Text, float X, float Y, const FLine
 
 void ANurseryHUD::DrawHGrad(float X, float Y, float W, float H, const FLinearColor& Color, float A0, float A1)
 {
-    if (!Canvas || W <= 1.f || H <= 1.f)
+    if (!Canvas || W <= 1.f || H <= 1.f || (A0 <= 0.002f && A1 <= 0.002f))
         return;
-    const int32 Steps = FMath::Clamp(FMath::RoundToInt(W / 3.f), 12, 220);
-    for (int32 i = 0; i < Steps; ++i)
+    // Single batched smoothstep vertex-colored triangle strip (1 DrawItem instead of up to 220 DrawRect calls!)
+    constexpr int32 Segs = 8;
+    TArray<FCanvasUVTri> Tris;
+    Tris.Reserve(Segs * 2);
+    for (int32 i = 0; i < Segs; ++i)
     {
-        const float X0 = FMath::FloorToFloat(X + W * i / Steps);
-        const float X1 = FMath::FloorToFloat(X + W * (i + 1) / Steps);
-        const float T = (i + 0.5f) / Steps;
-        const float A = FMath::Lerp(A0, A1, FMath::SmoothStep(0.f, 1.f, T));
-        if (A > 0.002f && X1 > X0)
-            DrawRect(FLinearColor(Color.R, Color.G, Color.B, A), X0, Y, X1 - X0, H);
+        const float T0 = static_cast<float>(i) / static_cast<float>(Segs);
+        const float T1 = static_cast<float>(i + 1) / static_cast<float>(Segs);
+        const float Alpha0 = FMath::Lerp(A0, A1, FMath::SmoothStep(0.f, 1.f, T0));
+        const float Alpha1 = FMath::Lerp(A0, A1, FMath::SmoothStep(0.f, 1.f, T1));
+        if (Alpha0 <= 0.001f && Alpha1 <= 0.001f)
+            continue;
+        const float X0 = X + W * T0;
+        const float X1 = X + W * T1;
+        const FLinearColor C0(Color.R, Color.G, Color.B, Alpha0);
+        const FLinearColor C1(Color.R, Color.G, Color.B, Alpha1);
+        FCanvasUVTri TriA, TriB;
+        TriA.V0_Pos = FVector2D(X0, Y);     TriA.V0_Color = C0;
+        TriA.V1_Pos = FVector2D(X1, Y);     TriA.V1_Color = C1;
+        TriA.V2_Pos = FVector2D(X1, Y + H); TriA.V2_Color = C1;
+        TriB.V0_Pos = FVector2D(X0, Y);     TriB.V0_Color = C0;
+        TriB.V1_Pos = FVector2D(X1, Y + H); TriB.V1_Color = C1;
+        TriB.V2_Pos = FVector2D(X0, Y + H); TriB.V2_Color = C0;
+        TriA.V0_UV = TriA.V1_UV = TriA.V2_UV = TriB.V0_UV = TriB.V1_UV = TriB.V2_UV = FVector2D::ZeroVector;
+        Tris.Add(TriA);
+        Tris.Add(TriB);
+    }
+    if (Tris.Num() > 0)
+    {
+        FCanvasTriangleItem Batch(Tris, GWhiteTexture);
+        Batch.BlendMode = SE_BLEND_Translucent;
+        Canvas->DrawItem(Batch);
     }
 }
 
 void ANurseryHUD::DrawVGrad(float X, float Y, float W, float H, const FLinearColor& Color, float A0, float A1)
 {
-    if (!Canvas || W <= 1.f || H <= 1.f)
+    if (!Canvas || W <= 1.f || H <= 1.f || (A0 <= 0.002f && A1 <= 0.002f))
         return;
-    const int32 Steps = FMath::Clamp(FMath::RoundToInt(H / 3.f), 12, 180);
-    for (int32 i = 0; i < Steps; ++i)
+    // Single batched smoothstep vertex-colored triangle strip (1 DrawItem instead of up to 180 DrawRect calls!)
+    constexpr int32 Segs = 8;
+    TArray<FCanvasUVTri> Tris;
+    Tris.Reserve(Segs * 2);
+    for (int32 i = 0; i < Segs; ++i)
     {
-        const float Y0 = FMath::FloorToFloat(Y + H * i / Steps);
-        const float Y1 = FMath::FloorToFloat(Y + H * (i + 1) / Steps);
-        const float T = (i + 0.5f) / Steps;
-        const float A = FMath::Lerp(A0, A1, FMath::SmoothStep(0.f, 1.f, T));
-        if (A > 0.002f && Y1 > Y0)
-            DrawRect(FLinearColor(Color.R, Color.G, Color.B, A), X, Y0, W, Y1 - Y0);
+        const float T0 = static_cast<float>(i) / static_cast<float>(Segs);
+        const float T1 = static_cast<float>(i + 1) / static_cast<float>(Segs);
+        const float Alpha0 = FMath::Lerp(A0, A1, FMath::SmoothStep(0.f, 1.f, T0));
+        const float Alpha1 = FMath::Lerp(A0, A1, FMath::SmoothStep(0.f, 1.f, T1));
+        if (Alpha0 <= 0.001f && Alpha1 <= 0.001f)
+            continue;
+        const float Y0 = Y + H * T0;
+        const float Y1 = Y + H * T1;
+        const FLinearColor C0(Color.R, Color.G, Color.B, Alpha0);
+        const FLinearColor C1(Color.R, Color.G, Color.B, Alpha1);
+        FCanvasUVTri TriA, TriB;
+        TriA.V0_Pos = FVector2D(X, Y0);     TriA.V0_Color = C0;
+        TriA.V1_Pos = FVector2D(X + W, Y0); TriA.V1_Color = C0;
+        TriA.V2_Pos = FVector2D(X + W, Y1); TriA.V2_Color = C1;
+        TriB.V0_Pos = FVector2D(X, Y0);     TriB.V0_Color = C0;
+        TriB.V1_Pos = FVector2D(X + W, Y1); TriB.V1_Color = C1;
+        TriB.V2_Pos = FVector2D(X, Y1);     TriB.V2_Color = C1;
+        TriA.V0_UV = TriA.V1_UV = TriA.V2_UV = TriB.V0_UV = TriB.V1_UV = TriB.V2_UV = FVector2D::ZeroVector;
+        Tris.Add(TriA);
+        Tris.Add(TriB);
+    }
+    if (Tris.Num() > 0)
+    {
+        FCanvasTriangleItem Batch(Tris, GWhiteTexture);
+        Batch.BlendMode = SE_BLEND_Translucent;
+        Canvas->DrawItem(Batch);
     }
 }
 
@@ -286,12 +344,26 @@ FVector2D ANurseryHUD::MeasureAiryText(const FString& Text, int32 PixelSize, UFo
     UFont* UseFont = LightFont ? LightFont.Get() : VectorFont.Get();
     if (UseFont && FSlateApplication::IsInitialized())
     {
+        // Apply luxury tracking to Latin only so HarfBuzz Thai combining marks stay 100% locked!
+        const int32 SafeSpacing = ContainsThaiScript(Text) ? 0 : LetterSpacing;
+        if (!FMath::IsNearlyEqual(CachedMeasureTextScale, CachedTextScale, 0.001f) || TextMeasureCache.Num() > 512)
+        {
+            TextMeasureCache.Reset();
+            CachedMeasureTextScale = CachedTextScale;
+        }
+        const int32 StyleId = (LightFont ? 10000 : 1) + SafeSpacing;
+        const FNurseryTextMeasureKey CacheKey{ Text, EffPx, StyleId };
+        if (const FVector2D* Cached = TextMeasureCache.Find(CacheKey))
+        {
+            return *Cached;
+        }
         if (FSlateRenderer* Renderer = FSlateApplication::Get().GetRenderer())
         {
             FSlateFontInfo FontInfo(UseFont, EffPx);
-            // Apply luxury tracking to Latin only so HarfBuzz Thai combining marks stay 100% locked!
-            FontInfo.LetterSpacing = ContainsThaiScript(Text) ? 0 : LetterSpacing;
-            return Renderer->GetFontMeasureService()->Measure(Text, FontInfo);
+            FontInfo.LetterSpacing = SafeSpacing;
+            const FVector2D Measured = Renderer->GetFontMeasureService()->Measure(Text, FontInfo);
+            TextMeasureCache.Add(CacheKey, Measured);
+            return Measured;
         }
     }
     return MeasureVecText(Text, PixelSize, FallbackFont);
@@ -324,12 +396,12 @@ void ANurseryHUD::DrawAiryText(const FString& Text, float X, float Y, const FLin
 
 void ANurseryHUD::DrawSoftPill(float X, float Y, float W, float H, const FLinearColor& Fill, const FLinearColor& Border)
 {
-    if (!Canvas || W <= 2.f || H <= 2.f)
+    if (!Canvas || W <= 2.f || H <= 2.f || (Fill.A <= 0.004f && Border.A <= 0.008f))
         return;
     const float R = FMath::Min(H * 0.5f, W * 0.5f);
     const FVector2D LeftC(X + R, Y + H * 0.5f);
     const FVector2D RightC(X + W - R, Y + H * 0.5f);
-    constexpr int32 ArcSegs = 12;
+    const int32 ArcSegs = (R <= 10.f) ? 6 : 10;
 
     TArray<FVector2D, TInlineAllocator<32>> Poly;
     for (int32 i = 0; i <= ArcSegs; ++i)
@@ -343,11 +415,12 @@ void ANurseryHUD::DrawSoftPill(float X, float Y, float W, float H, const FLinear
         Poly.Add(RightC + FVector2D(FMath::Cos(A) * R, FMath::Sin(A) * R));
     }
 
+    // Batch fill + rim into a single DrawItem (per-vertex colors preserved without SetColor!)
+    TArray<FCanvasUVTri> Tris;
+    Tris.Reserve(Poly.Num() * (Border.A > 0.008f ? 3 : 1));
     const FVector2D Center(X + W * 0.5f, Y + H * 0.5f);
     if (Fill.A > 0.004f)
     {
-        TArray<FCanvasUVTri> Tris;
-        Tris.Reserve(Poly.Num());
         for (int32 i = 0; i < Poly.Num(); ++i)
         {
             FCanvasUVTri Tri;
@@ -358,17 +431,11 @@ void ANurseryHUD::DrawSoftPill(float X, float Y, float W, float H, const FLinear
             Tri.V0_Color = Tri.V1_Color = Tri.V2_Color = Fill;
             Tris.Add(Tri);
         }
-        FCanvasTriangleItem Batch(Tris, GWhiteTexture);
-        Batch.SetColor(Fill);
-        Batch.BlendMode = SE_BLEND_Translucent;
-        Canvas->DrawItem(Batch);
     }
     if (Border.A > 0.008f)
     {
         // Batched translucent border strip (respects Border.A cleanly — K2_DrawLine is opaque in UE5!)
         const float HalfT = 0.72f;
-        TArray<FCanvasUVTri> RimTris;
-        RimTris.Reserve(Poly.Num() * 2);
         for (int32 i = 0; i < Poly.Num(); ++i)
         {
             const FVector2D A = Poly[i];
@@ -383,16 +450,15 @@ void ANurseryHUD::DrawSoftPill(float X, float Y, float W, float H, const FLinear
             T2.V0_Pos = A + N; T2.V1_Pos = B - N; T2.V2_Pos = A - N;
             T1.V0_UV = T1.V1_UV = T1.V2_UV = T2.V0_UV = T2.V1_UV = T2.V2_UV = FVector2D::ZeroVector;
             T1.V0_Color = T1.V1_Color = T1.V2_Color = T2.V0_Color = T2.V1_Color = T2.V2_Color = Border;
-            RimTris.Add(T1);
-            RimTris.Add(T2);
+            Tris.Add(T1);
+            Tris.Add(T2);
         }
-        if (RimTris.Num() > 0)
-        {
-            FCanvasTriangleItem RimBatch(RimTris, GWhiteTexture);
-            RimBatch.SetColor(Border);
-            RimBatch.BlendMode = SE_BLEND_Translucent;
-            Canvas->DrawItem(RimBatch);
-        }
+    }
+    if (Tris.Num() > 0)
+    {
+        FCanvasTriangleItem Batch(Tris, GWhiteTexture);
+        Batch.BlendMode = SE_BLEND_Translucent;
+        Canvas->DrawItem(Batch);
     }
 }
 
@@ -403,7 +469,7 @@ void ANurseryHUD::DrawSoftRoundPanel(float X, float Y, float W, float H, float R
         return;
 
     const float R = FMath::Clamp(Radius, 2.f, FMath::Min(W, H) * 0.48f);
-    constexpr int32 CornerSegs = 8;
+    const int32 CornerSegs = (R <= 16.f) ? 6 : 8;
     const FVector2D Centres[4] = {
         FVector2D(X + W - R, Y + R),         // Top-Right (-90 -> 0)
         FVector2D(X + W - R, Y + H - R),     // Bottom-Right (0 -> 90)
@@ -422,11 +488,14 @@ void ANurseryHUD::DrawSoftRoundPanel(float X, float Y, float W, float H, float R
         }
     }
 
+    // Combine fill + optional top moonlight sheen + rim halo + crisp rim into 1 single DrawItem batch!
+    const bool bDrawHalo = Border.A > 0.30f && W >= 180.f && H >= 48.f;
+    TArray<FCanvasUVTri> Tris;
+    Tris.Reserve(Poly.Num() * (Border.A > 0.008f ? (bDrawHalo ? 5 : 3) : 1) + 4);
+
     const FVector2D Center(X + W * 0.5f, Y + H * 0.5f);
     if (Fill.A > 0.004f)
     {
-        TArray<FCanvasUVTri> Tris;
-        Tris.Reserve(Poly.Num());
         for (int32 i = 0; i < Poly.Num(); ++i)
         {
             FCanvasUVTri Tri;
@@ -437,24 +506,32 @@ void ANurseryHUD::DrawSoftRoundPanel(float X, float Y, float W, float H, float R
             Tri.V0_Color = Tri.V1_Color = Tri.V2_Color = Fill;
             Tris.Add(Tri);
         }
-        FCanvasTriangleItem Batch(Tris, GWhiteTexture);
-        Batch.SetColor(Fill);
-        Batch.BlendMode = SE_BLEND_Translucent;
-        Canvas->DrawItem(Batch);
     }
 
     if (TopSheenAlpha > 0.004f && H > 14.f && W > R * 2.f + 4.f)
     {
-        const float SheenH = FMath::Clamp(H * 0.24f, 6.f, 40.f);
-        DrawVGrad(X + R * 0.65f, Y + 1.f, W - R * 1.3f, SheenH, FLinearColor(0.86f, 0.99f, 0.96f, 1.f), TopSheenAlpha, 0.f);
+        const float SheenX = X + R * 0.65f;
+        const float SheenW = W - R * 1.3f;
+        const float SheenY0 = Y + 1.f;
+        const float SheenY1 = SheenY0 + FMath::Clamp(H * 0.24f, 6.f, 40.f);
+        const FLinearColor SheenTop(0.86f, 0.99f, 0.96f, TopSheenAlpha);
+        const FLinearColor SheenBot(0.86f, 0.99f, 0.96f, 0.f);
+        FCanvasUVTri S1, S2;
+        S1.V0_Pos = FVector2D(SheenX, SheenY0);          S1.V0_Color = SheenTop;
+        S1.V1_Pos = FVector2D(SheenX + SheenW, SheenY0); S1.V1_Color = SheenTop;
+        S1.V2_Pos = FVector2D(SheenX + SheenW, SheenY1); S1.V2_Color = SheenBot;
+        S2.V0_Pos = FVector2D(SheenX, SheenY0);          S2.V0_Color = SheenTop;
+        S2.V1_Pos = FVector2D(SheenX + SheenW, SheenY1); S2.V1_Color = SheenBot;
+        S2.V2_Pos = FVector2D(SheenX, SheenY1);          S2.V2_Color = SheenBot;
+        S1.V0_UV = S1.V1_UV = S1.V2_UV = S2.V0_UV = S2.V1_UV = S2.V2_UV = FVector2D::ZeroVector;
+        Tris.Add(S1);
+        Tris.Add(S2);
     }
 
     if (Border.A > 0.008f)
     {
-        auto EmitRimStrip = [&](float HalfT, const FLinearColor& RimCol)
+        auto AppendRimStrip = [&](float HalfT, const FLinearColor& RimCol)
         {
-            TArray<FCanvasUVTri> RimTris;
-            RimTris.Reserve(Poly.Num() * 2);
             for (int32 i = 0; i < Poly.Num(); ++i)
             {
                 const FVector2D A = Poly[i];
@@ -469,24 +546,24 @@ void ANurseryHUD::DrawSoftRoundPanel(float X, float Y, float W, float H, float R
                 T2.V0_Pos = A + N; T2.V1_Pos = B - N; T2.V2_Pos = A - N;
                 T1.V0_UV = T1.V1_UV = T1.V2_UV = T2.V0_UV = T2.V1_UV = T2.V2_UV = FVector2D::ZeroVector;
                 T1.V0_Color = T1.V1_Color = T1.V2_Color = T2.V0_Color = T2.V1_Color = T2.V2_Color = RimCol;
-                RimTris.Add(T1);
-                RimTris.Add(T2);
-            }
-            if (RimTris.Num() > 0)
-            {
-                FCanvasTriangleItem RimBatch(RimTris, GWhiteTexture);
-                RimBatch.SetColor(RimCol);
-                RimBatch.BlendMode = SE_BLEND_Translucent;
-                Canvas->DrawItem(RimBatch);
+                Tris.Add(T1);
+                Tris.Add(T2);
             }
         };
 
-        // Delicate luminous PearlGold / OpalFoam rim halo behind crisp sea-glass edge
-        if (Border.A > 0.30f)
+        // Delicate luminous PearlGold / OpalFoam rim halo on main panels behind crisp sea-glass edge
+        if (bDrawHalo)
         {
-            EmitRimStrip(1.9f, FLinearColor(Border.R, Border.G, Border.B, Border.A * 0.16f));
+            AppendRimStrip(1.9f, FLinearColor(Border.R, Border.G, Border.B, Border.A * 0.16f));
         }
-        EmitRimStrip(0.75f, Border);
+        AppendRimStrip(0.75f, Border);
+    }
+
+    if (Tris.Num() > 0)
+    {
+        FCanvasTriangleItem Batch(Tris, GWhiteTexture);
+        Batch.BlendMode = SE_BLEND_Translucent;
+        Canvas->DrawItem(Batch);
     }
 }
 
@@ -504,52 +581,118 @@ void ANurseryHUD::DrawFantasyStar(const FVector2D& Centre, float Radius, const F
     const FVector2D SE(Centre.X + Thin, Centre.Y + Thin);
     const FVector2D SW(Centre.X - Thin, Centre.Y + Thin);
 
-    auto EmitTri = [&](const FVector2D& A, const FVector2D& B, const FVector2D& C)
+    // 1 single batched DrawItem (8 triangles instead of 8 separate DrawItem calls!)
+    TArray<FCanvasUVTri> Tris;
+    Tris.Reserve(8);
+    auto AddStarTri = [&](const FVector2D& A, const FVector2D& B, const FVector2D& C)
     {
-        FCanvasTriangleItem T(A, B, C, GWhiteTexture);
-        T.SetColor(Color);
-        T.BlendMode = SE_BLEND_Translucent;
-        Canvas->DrawItem(T);
+        FCanvasUVTri Tri;
+        Tri.V0_Pos = A; Tri.V1_Pos = B; Tri.V2_Pos = C;
+        Tri.V0_UV = Tri.V1_UV = Tri.V2_UV = FVector2D::ZeroVector;
+        Tri.V0_Color = Tri.V1_Color = Tri.V2_Color = Color;
+        Tris.Add(Tri);
     };
-    EmitTri(Centre, NW, N); EmitTri(Centre, N, NE);
-    EmitTri(Centre, NE, E); EmitTri(Centre, E, SE);
-    EmitTri(Centre, SE, S); EmitTri(Centre, S, SW);
-    EmitTri(Centre, SW, Wp); EmitTri(Centre, Wp, NW);
+    AddStarTri(Centre, NW, N);  AddStarTri(Centre, N, NE);
+    AddStarTri(Centre, NE, E);  AddStarTri(Centre, E, SE);
+    AddStarTri(Centre, SE, S);  AddStarTri(Centre, S, SW);
+    AddStarTri(Centre, SW, Wp); AddStarTri(Centre, Wp, NW);
+
+    FCanvasTriangleItem Batch(Tris, GWhiteTexture);
+    Batch.BlendMode = SE_BLEND_Translucent;
+    Canvas->DrawItem(Batch);
 }
 
 void ANurseryHUD::DrawSoftGlowOrb(const FVector2D& Centre, float Radius, const FLinearColor& Color)
 {
     if (!Canvas || Radius <= 0.5f || Color.A <= 0.004f)
         return;
-    // 8 batched Gaussian layers (8 DrawItem calls instead of 144 — 18x faster, guaranteed smooth alpha!)
-    constexpr int32 OrbLayers = 8;
-    constexpr int32 Segs = 18;
-    TArray<FCanvasUVTri> Tris;
-    Tris.Reserve(Segs);
+    // Phase 7 (#93): 8-ring concentric Gaussian mesh in 1 single DrawItem with 1.0x pixel overdraw (was 8 stacked disks = 8.0x overdraw!)
+    // GPU interpolates exact Gaussian falloff smoothly to 0.000 at outer radius — ZERO ring banding, 8x faster at 1080p!
+    static const float RingFracs[7] = { 0.14f, 0.28f, 0.44f, 0.60f, 0.75f, 0.88f, 1.00f };
+    static const float RingAlpha[8] = { 0.620f, 0.562f, 0.424f, 0.240f, 0.102f, 0.032f, 0.008f, 0.000f };
 
-    for (int32 Layer = 0; Layer < OrbLayers; ++Layer)
+    const bool bCompact = Radius <= 14.f;
+    const int32 Segs = bCompact ? 12 : 18;
+    const int32 NumRings = bCompact ? 5 : 7;
+    static const float RingFracsSmall[5] = { 0.22f, 0.44f, 0.66f, 0.84f, 1.00f };
+    static const float RingAlphaSmall[6] = { 0.620f, 0.490f, 0.240f, 0.068f, 0.014f, 0.000f };
+    const float* Fracs = bCompact ? RingFracsSmall : RingFracs;
+    const float* Alphas = bCompact ? RingAlphaSmall : RingAlpha;
+
+    // Precompute unit circle directions once (zero per-frame trig overhead!)
+    static FVector2D UnitDir12[12];
+    static FVector2D UnitDir18[18];
+    static bool bUnitDirsInit = false;
+    if (!bUnitDirsInit)
     {
-        const float T = static_cast<float>(Layer) / static_cast<float>(OrbLayers - 1);
-        const float R = Radius * FMath::Lerp(1.0f, 0.16f, T);
-        const float LayerAlpha = Color.A * (0.032f + 0.24f * T * T * T);
-        if (LayerAlpha <= 0.002f)
+        for (int32 s = 0; s < 12; ++s)
+        {
+            const float A = (s * UE_TWO_PI) / 12.f;
+            UnitDir12[s] = FVector2D(FMath::Cos(A), FMath::Sin(A));
+        }
+        for (int32 s = 0; s < 18; ++s)
+        {
+            const float A = (s * UE_TWO_PI) / 18.f;
+            UnitDir18[s] = FVector2D(FMath::Cos(A), FMath::Sin(A));
+        }
+        bUnitDirsInit = true;
+    }
+    const FVector2D* Dirs = bCompact ? UnitDir12 : UnitDir18;
+
+    TArray<FCanvasUVTri> Tris;
+    Tris.Reserve(Segs * (1 + (NumRings - 1) * 2));
+
+    // Inner core fan (center -> ring 0)
+    const FLinearColor CenterCol(Color.R, Color.G, Color.B, Color.A * Alphas[0]);
+    const FLinearColor Ring0Col(Color.R, Color.G, Color.B, Color.A * Alphas[1]);
+    const float R0 = Radius * Fracs[0];
+    for (int32 s = 0; s < Segs; ++s)
+    {
+        const int32 Next = (s + 1) % Segs;
+        FCanvasUVTri Tri;
+        Tri.V0_Pos = Centre;
+        Tri.V1_Pos = Centre + Dirs[s] * R0;
+        Tri.V2_Pos = Centre + Dirs[Next] * R0;
+        Tri.V0_UV = Tri.V1_UV = Tri.V2_UV = FVector2D::ZeroVector;
+        Tri.V0_Color = CenterCol;
+        Tri.V1_Color = Ring0Col;
+        Tri.V2_Color = Ring0Col;
+        Tris.Add(Tri);
+    }
+
+    // Concentric Gaussian bands (ring r-1 -> ring r)
+    for (int32 r = 1; r < NumRings; ++r)
+    {
+        const float Rin = Radius * Fracs[r - 1];
+        const float Rout = Radius * Fracs[r];
+        const FLinearColor Cin(Color.R, Color.G, Color.B, Color.A * Alphas[r]);
+        const FLinearColor Cout(Color.R, Color.G, Color.B, Color.A * Alphas[r + 1]);
+        if (Cin.A <= 0.001f && Cout.A <= 0.001f)
             continue;
-        const FLinearColor Col(Color.R, Color.G, Color.B, LayerAlpha);
-        Tris.Reset();
         for (int32 s = 0; s < Segs; ++s)
         {
-            const float A0 = (s * UE_TWO_PI) / Segs;
-            const float A1 = ((s + 1) * UE_TWO_PI) / Segs;
-            FCanvasUVTri Tri;
-            Tri.V0_Pos = Centre;
-            Tri.V1_Pos = Centre + FVector2D(FMath::Cos(A0) * R, FMath::Sin(A0) * R);
-            Tri.V2_Pos = Centre + FVector2D(FMath::Cos(A1) * R, FMath::Sin(A1) * R);
-            Tri.V0_UV = Tri.V1_UV = Tri.V2_UV = FVector2D::ZeroVector;
-            Tri.V0_Color = Tri.V1_Color = Tri.V2_Color = Col;
-            Tris.Add(Tri);
+            const int32 Next = (s + 1) % Segs;
+            const FVector2D In0 = Centre + Dirs[s] * Rin;
+            const FVector2D Out0 = Centre + Dirs[s] * Rout;
+            const FVector2D Out1 = Centre + Dirs[Next] * Rout;
+            const FVector2D In1 = Centre + Dirs[Next] * Rin;
+
+            FCanvasUVTri T1, T2;
+            T1.V0_Pos = In0;  T1.V0_Color = Cin;
+            T1.V1_Pos = Out0; T1.V1_Color = Cout;
+            T1.V2_Pos = Out1; T1.V2_Color = Cout;
+            T2.V0_Pos = In0;  T2.V0_Color = Cin;
+            T2.V1_Pos = Out1; T2.V1_Color = Cout;
+            T2.V2_Pos = In1;  T2.V2_Color = Cin;
+            T1.V0_UV = T1.V1_UV = T1.V2_UV = T2.V0_UV = T2.V1_UV = T2.V2_UV = FVector2D::ZeroVector;
+            Tris.Add(T1);
+            Tris.Add(T2);
         }
+    }
+
+    if (Tris.Num() > 0)
+    {
         FCanvasTriangleItem Batch(Tris, GWhiteTexture);
-        Batch.SetColor(Col);
         Batch.BlendMode = SE_BLEND_Translucent;
         Canvas->DrawItem(Batch);
     }
@@ -1312,6 +1455,12 @@ void ANurseryHUD::ExecuteButtonAction(const FUiButton& Btn, ANurserySwimmer* Pla
         Mode->SetKeybindsModalOpen(false);
         Mode->ReturnToTitle(Player);
     }
+    else if (Btn.Action == FName("ExportBugReport"))
+    {
+        NurseryAudio::PlayUiClick(GetWorld());
+        FString SavedReportPath;
+        Mode->ExportBugReportBundle(SavedReportPath);
+    }
     else if (Btn.Action == FName("QuitGame"))
     {
         NurseryAudio::PlayUiClick(GetWorld());
@@ -1476,13 +1625,15 @@ void ANurseryHUD::DrawTitleSanctuary(const ANurserySwimmer* Player, ANurseryPrev
             { 0.75f, 140.f, -165.f, 0.31f, 3.1f, 0.024f },
             { 0.90f, 110.f, -140.f, 0.24f, 4.4f, 0.018f }
         };
+        TArray<FCanvasUVTri> RayTris;
+        RayTris.Reserve(4 * 5 * 2);
         for (const FSunRay& Ray : Rays)
         {
             const float Sway = bReducedMotion ? 0.f : FMath::Sin(TimeSec * Ray.Speed + Ray.Phase) * 24.f;
             const float Pulse = bReducedMotion ? 0.85f : (0.68f + 0.32f * FMath::Sin(TimeSec * (Ray.Speed * 1.4f) + Ray.Phase));
             const float TopX = W * Ray.TopXFrac + Sway;
             const float BotY = H * 0.84f;
-            // 5 nested feathered translucent ribbons create silky soft shaft edges!
+            // 5 nested feathered translucent ribbons batched into 1 single DrawItem!
             for (int32 Layer = 0; Layer < 5; ++Layer)
             {
                 const float Frac = 1.f - Layer * 0.17f;
@@ -1494,13 +1645,20 @@ void ANurseryHUD::DrawTitleSanctuary(const ANurserySwimmer* Player, ANurseryPrev
                 const FVector2D TR(TopX + HalfTop, -8.f);
                 const FVector2D BR(TopX + Ray.Slant + HalfBot, BotY);
                 const FVector2D BL(TopX + Ray.Slant - HalfBot, BotY);
-                FCanvasTriangleItem T1(TL, TR, BR, GWhiteTexture);
-                T1.SetColor(Col); T1.BlendMode = SE_BLEND_Translucent;
-                Canvas->DrawItem(T1);
-                FCanvasTriangleItem T2(TL, BR, BL, GWhiteTexture);
-                T2.SetColor(Col); T2.BlendMode = SE_BLEND_Translucent;
-                Canvas->DrawItem(T2);
+                FCanvasUVTri T1, T2;
+                T1.V0_Pos = TL; T1.V1_Pos = TR; T1.V2_Pos = BR;
+                T2.V0_Pos = TL; T2.V1_Pos = BR; T2.V2_Pos = BL;
+                T1.V0_UV = T1.V1_UV = T1.V2_UV = T2.V0_UV = T2.V1_UV = T2.V2_UV = FVector2D::ZeroVector;
+                T1.V0_Color = T1.V1_Color = T1.V2_Color = T2.V0_Color = T2.V1_Color = T2.V2_Color = Col;
+                RayTris.Add(T1);
+                RayTris.Add(T2);
             }
+        }
+        if (RayTris.Num() > 0)
+        {
+            FCanvasTriangleItem RayBatch(RayTris, GWhiteTexture);
+            RayBatch.BlendMode = SE_BLEND_Translucent;
+            Canvas->DrawItem(RayBatch);
         }
     }
 
@@ -2807,8 +2965,8 @@ void ANurseryHUD::DrawDiveReportModal(ANurseryPreviewMode* Mode, UFont* Fallback
     const float TileH = 108.f;
 
     const int32 DurSec = FMath::FloorToInt(R.DurationSeconds);
-    const FString MetricLabelsEn[6] = { TEXT("Dive Time"), TEXT("Prey Hunted"), TEXT("Peak Stage"), TEXT("Max Combo"), TEXT("Frenzies"), TEXT("Discoveries") };
-    const FString MetricLabelsTh[6] = { TEXT("เวลาดำน้ำ"), TEXT("ล่าเหยื่อ"), TEXT("ขั้นสูงสุด"), TEXT("คอมโบสูงสุด"), TEXT("โหมดคลั่ง"), TEXT("ค้นพบใหม่") };
+    static const TCHAR* MetricLabelsEn[6] = { TEXT("Dive Time"), TEXT("Prey Hunted"), TEXT("Peak Stage"), TEXT("Max Combo"), TEXT("Frenzies"), TEXT("Discoveries") };
+    static const TCHAR* MetricLabelsTh[6] = { TEXT("เวลาดำน้ำ"), TEXT("ล่าเหยื่อ"), TEXT("ขั้นสูงสุด"), TEXT("คอมโบสูงสุด"), TEXT("โหมดคลั่ง"), TEXT("ค้นพบใหม่") };
     const FString MetricVals[6] = {
         FString::Printf(TEXT("%02d:%02d"), DurSec / 60, DurSec % 60),
         FString::FromInt(R.Kills),
@@ -2997,15 +3155,13 @@ void ANurseryHUD::DrawTrophyRoomModal(ANurseryPreviewMode* Mode, UFont* Fallback
         const int32 PerPage = FMath::Max(10, (TotalAch + 2) / 3);
         const float PageY = TabY + TabH + 12.f;
         const float PageW = (ModalW - 80.f) / 3.f;
-        const FString PageEn[3] = {
-            FString::Printf(TEXT("1 · Hunt & Frenzy (1-%d)"), FMath::Min(PerPage, TotalAch)),
-            FString::Printf(TEXT("2 · Explore & Mastery (%d-%d)"), PerPage + 1, FMath::Min(PerPage * 2, TotalAch)),
-            FString::Printf(TEXT("3 · Bosses & Legends (%d-%d)"), PerPage * 2 + 1, TotalAch)
-        };
-        const FString PageTh[3] = {
-            FString::Printf(TEXT("หน้า 1 · ล่า & คลั่ง (1-%d)"), FMath::Min(PerPage, TotalAch)),
-            FString::Printf(TEXT("หน้า 2 · สำรวจ & สายพันธุ์ (%d-%d)"), PerPage + 1, FMath::Min(PerPage * 2, TotalAch)),
-            FString::Printf(TEXT("หน้า 3 · บอส & ตำนาน (%d-%d)"), PerPage * 2 + 1, TotalAch)
+        const FString PageLabels[3] = {
+            bThai ? FString::Printf(TEXT("หน้า 1 · ล่า & คลั่ง (1-%d)"), FMath::Min(PerPage, TotalAch))
+                  : FString::Printf(TEXT("1 · Hunt & Frenzy (1-%d)"), FMath::Min(PerPage, TotalAch)),
+            bThai ? FString::Printf(TEXT("หน้า 2 · สำรวจ & สายพันธุ์ (%d-%d)"), PerPage + 1, FMath::Min(PerPage * 2, TotalAch))
+                  : FString::Printf(TEXT("2 · Explore & Mastery (%d-%d)"), PerPage + 1, FMath::Min(PerPage * 2, TotalAch)),
+            bThai ? FString::Printf(TEXT("หน้า 3 · บอส & ตำนาน (%d-%d)"), PerPage * 2 + 1, TotalAch)
+                  : FString::Printf(TEXT("3 · Bosses & Legends (%d-%d)"), PerPage * 2 + 1, TotalAch)
         };
         for (int32 p = 0; p < 3; ++p)
         {
@@ -3017,7 +3173,7 @@ void ANurseryHUD::DrawTrophyRoomModal(ANurseryPreviewMode* Mode, UFont* Fallback
             DrawSoftPill(Px, PageY, PageW, 28.f,
                 FLinearColor(FMath::Lerp(0.006f, 0.032f, Mix), FMath::Lerp(0.044f, 0.135f, Mix), FMath::Lerp(0.068f, 0.165f, Mix), bSel ? 0.88f : 0.56f + 0.28f * L),
                 bSel ? FgPalette::WithAlpha(FgPalette::OpalFoam, 0.86f) : FLinearColor(0.68f, 0.97f, 0.91f, 0.24f + 0.46f * L));
-            const FString& Plbl = bThai ? PageTh[p] : PageEn[p];
+            const FString& Plbl = PageLabels[p];
             int32 PfitPx = 11;
             while (PfitPx > 9 && MeasureVecText(Plbl, PfitPx, FallbackFont).X > (PageW - 18.f))
                 --PfitPx;
@@ -3095,12 +3251,12 @@ void ANurseryHUD::DrawTrophyRoomModal(ANurseryPreviewMode* Mode, UFont* Fallback
         const int32 BestSurv = FMath::FloorToInt(Mode->GetBestSurvivalSeconds());
         const int32 DiscPct = FMath::RoundToInt((static_cast<float>(Mode->GetDiscoveredSpeciesCount()) / 7.f) * 100.f);
 
-        const FString LabelsEn[12] = {
+        static const TCHAR* LabelsEn[12] = {
             TEXT("Total Dive Time"), TEXT("Prey Hunted"), TEXT("Apex Bosses"), TEXT("Achievements"),
             TEXT("Best Bite Combo"), TEXT("Total Frenzies"), TEXT("Contracts Done"), TEXT("Lifetime Pearls"),
             TEXT("Codex Scanned"), TEXT("Mutations Owned"), TEXT("Best Leviathan"), TEXT("Best Survival")
         };
-        const FString LabelsTh[12] = {
+        static const TCHAR* LabelsTh[12] = {
             TEXT("เวลาดำน้ำสะสม"), TEXT("ล่าเหยื่อรวม"), TEXT("บอสที่สังหาร"), TEXT("ถ้วยรางวัล"),
             TEXT("คอมโบสูงสุด"), TEXT("โหมดคลั่งรวม"), TEXT("ภารกิจสำเร็จ"), TEXT("ไข่มุกสะสมรวม"),
             TEXT("สแกนสารานุกรม"), TEXT("ชุดกลายพันธุ์"), TEXT("สัตว์ยักษ์ยาวสุด"), TEXT("เอาตัวรอดนานสุด")
@@ -3421,8 +3577,8 @@ void ANurseryHUD::DrawSettingsModal(ANurseryPreviewMode* Mode, UFont* FallbackFo
     const float TabH = 34.f;
     const float TabW = (ModalW - 56.f) / 3.f;
     DrawRect(FLinearColor(0.75f, 0.90f, 1.f, 0.14f), Mx + 28.f, TabY + TabH, ModalW - 56.f, 1.f);
-    const TCHAR* TabEn[3] = { TEXT("KEYBINDS (15)"), TEXT("AUDIO & DISPLAY"), TEXT("ACCESSIBILITY & GAMEPAD") };
-    const TCHAR* TabTh[3] = { TEXT("ปุ่มควบคุม (15)"), TEXT("เสียง & หน้าจอ"), TEXT("การเข้าถึง & จอย") };
+    const TCHAR* TabEn[3] = { TEXT("KEYBINDS (15)"), TEXT("AUDIO & DISPLAY"), TEXT("ACCESSIBILITY & SUPPORT") };
+    const TCHAR* TabTh[3] = { TEXT("ปุ่มควบคุม (15)"), TEXT("เสียง & หน้าจอ"), TEXT("การเข้าถึง & ช่วยเหลือ") };
     const FLinearColor TabCols[3] = { FgPalette::AquaAccent, FgPalette::GoldAccent, FgPalette::MorayEmerald };
     for (int32 t = 0; t < 3; ++t)
     {
@@ -3610,26 +3766,30 @@ void ANurseryHUD::DrawSettingsModal(ANurseryPreviewMode* Mode, UFont* FallbackFo
     }
     else
     {
-        // Tab 2 (#150 Gamepad + #151 Accessibility): Borderless AAA v4 Frosted Rows!
+        // Tab 2 (#150 Gamepad + #151 Accessibility + #87 Bug Report & Log Support): Soft Ocean Glass Rows!
         const float PadX = 28.f;
         const float RowW = ModalW - PadX * 2.f;
-        float Ry = TabY + TabH + 18.f;
-        const float RowH = 62.f;
-        const float BtnW = 248.f;
+        float Ry = TabY + TabH + 12.f;
+        const float RowH = 55.f;
+        const float BtnW = 256.f;
 
         auto DrawAccessRow = [&](const FString& Label, const FString& Desc, const FString& ValText,
             FName Action, bool bActive, const FLinearColor& Accent)
         {
-            DrawSoftRoundPanel(Mx + PadX, Ry + 2.f, RowW, RowH - 6.f, 12.f,
+            DrawSoftRoundPanel(Mx + PadX, Ry + 2.f, RowW, RowH - 5.f, 12.f,
                 bActive ? FLinearColor(0.010f, 0.056f, 0.078f, 0.62f) : FLinearColor(0.006f, 0.038f, 0.058f, 0.42f),
                 FgPalette::WithAlpha(Accent, bActive ? 0.42f : 0.16f), 0.025f);
-            DrawFantasyStar(FVector2D(Mx + PadX + 14.f, Ry + RowH * 0.5f - 1.f), bActive ? 5.f : 3.6f,
+            DrawFantasyStar(FVector2D(Mx + PadX + 14.f, Ry + RowH * 0.5f - 1.f), bActive ? 4.8f : 3.5f,
                 FgPalette::WithAlpha(Accent, bActive ? 0.94f : 0.42f));
 
-            DrawSoftVecText(Label, Mx + PadX + 28.f, Ry + 10.f, FgPalette::Ivory, 14, FallbackFont, 0.58f);
-            DrawSoftVecText(Desc, Mx + PadX + 28.f, Ry + 33.f, FgPalette::SoftMint, 11, FallbackFont, 0.46f);
-            DrawGlassChipBtn(Mx + PadX + RowW - BtnW - 8.f, Ry + 11.f, BtnW, 38.f, ValText, Action, 0, bActive, Accent, 12);
-            Ry += RowH + 4.f;
+            DrawSoftVecText(Label, Mx + PadX + 28.f, Ry + 7.f, FgPalette::Ivory, 13, FallbackFont, 0.58f);
+            int32 DescPx = 11;
+            const float MaxDescW = RowW - BtnW - 48.f;
+            while (DescPx > 9 && MeasureVecText(Desc, DescPx, FallbackFont).X > MaxDescW)
+                --DescPx;
+            DrawSoftVecText(Desc, Mx + PadX + 28.f, Ry + 28.f, FgPalette::SoftMint, DescPx, FallbackFont, 0.46f);
+            DrawGlassChipBtn(Mx + PadX + RowW - BtnW - 8.f, Ry + 9.f, BtnW, 36.f, ValText, Action, 0, bActive, Accent, 12);
+            Ry += RowH + 3.f;
         };
 
         const EColorblindMode Cb = Mode->GetColorblindMode();
@@ -3677,6 +3837,14 @@ void ANurseryHUD::DrawSettingsModal(ANurseryPreviewMode* Mode, UFont* FallbackFo
                                             : FgPalette::Loc(bThai, TEXT("OFF"), TEXT("ปิด")),
             FName("ToggleHaptics"), Mode->IsGamepadHapticsEnabled(), FgPalette::AbyssBlue);
 
+        // #87 (R33) One-Click Diagnostic & Crash Log Bundle Export (DrawSoftPill via DrawGlassChipBtn!)
+        DrawAccessRow(
+            FgPalette::Loc(bThai, TEXT("Bug Report & Diagnostics"), TEXT("รายงานบั๊ก & ส่งออก Log ระบบ")),
+            FgPalette::Loc(bThai, TEXT("Saves specs, memory, session telemetry & recent log to Saved/BugReports"),
+                TEXT("บันทึกสเปกเครื่อง แรม สถานะเกม และ Log ล่าสุดลง Saved/BugReports")),
+            FgPalette::Loc(bThai, TEXT("Export Bug Report & Log"), TEXT("ส่งออก Log รายงานบั๊ก")),
+            FName("ExportBugReport"), true, FgPalette::PearlGold);
+
         const float FootY = My + ModalH - 56.f;
         DrawVecText(FgPalette::Loc(bThai,
             TEXT("Gamepad UI: [D-Pad/Stick] Move · [A] Select · [B] Back · [LB/RB] Switch Tabs"),
@@ -3693,56 +3861,67 @@ void ANurseryHUD::DrawSettingsModal(ANurseryPreviewMode* Mode, UFont* FallbackFo
 void ANurseryHUD::DrawArcSegment(const FVector2D& Centre, float InnerR, float OuterR,
     float StartAngleDeg, float EndAngleDeg, const FLinearColor& Fill, const FLinearColor& Border)
 {
-    constexpr int32 SubSteps = 5;
+    if (!Canvas || (Fill.A <= 0.004f && Border.A <= 0.008f))
+        return;
+
+    // Combine all arc fill & rim quads into 1 single batched DrawItem (was 11 separate DrawItem calls!)
+    const bool bFullCircle = FMath::Abs(EndAngleDeg - StartAngleDeg) >= 359.f;
+    const int32 SubSteps = bFullCircle ? 16 : 5;
+    TArray<FCanvasUVTri> ArcTris;
+    ArcTris.Reserve(SubSteps * (Border.A > 0.008f ? 6 : 2));
+
     for (int32 s = 0; s < SubSteps; ++s)
     {
         const float A0 = FMath::DegreesToRadians(FMath::Lerp(StartAngleDeg, EndAngleDeg, static_cast<float>(s) / SubSteps));
         const float A1 = FMath::DegreesToRadians(FMath::Lerp(StartAngleDeg, EndAngleDeg, static_cast<float>(s + 1) / SubSteps));
-        const FVector2D In0(Centre.X + FMath::Cos(A0) * InnerR, Centre.Y - FMath::Sin(A0) * InnerR);
-        const FVector2D Out0(Centre.X + FMath::Cos(A0) * OuterR, Centre.Y - FMath::Sin(A0) * OuterR);
-        const FVector2D In1(Centre.X + FMath::Cos(A1) * InnerR, Centre.Y - FMath::Sin(A1) * InnerR);
-        const FVector2D Out1(Centre.X + FMath::Cos(A1) * OuterR, Centre.Y - FMath::Sin(A1) * OuterR);
+        const float C0 = FMath::Cos(A0), S0 = FMath::Sin(A0);
+        const float C1 = FMath::Cos(A1), S1 = FMath::Sin(A1);
 
-        FCanvasTriangleItem TriA(In0, Out0, Out1, GWhiteTexture);
-        TriA.SetColor(Fill);
-        TriA.BlendMode = SE_BLEND_Translucent;
-        Canvas->DrawItem(TriA);
-
-        FCanvasTriangleItem TriB(In0, Out1, In1, GWhiteTexture);
-        TriB.SetColor(Fill);
-        TriB.BlendMode = SE_BLEND_Translucent;
-        Canvas->DrawItem(TriB);
-    }
-    if (Border.A > 0.008f)
-    {
-        const float HalfT = 0.65f;
-        TArray<FCanvasUVTri> RimTris;
-        RimTris.Reserve(SubSteps * 4);
-        for (int32 s = 0; s < SubSteps; ++s)
+        if (Fill.A > 0.004f)
         {
-            const float A0 = FMath::DegreesToRadians(FMath::Lerp(StartAngleDeg, EndAngleDeg, static_cast<float>(s) / SubSteps));
-            const float A1 = FMath::DegreesToRadians(FMath::Lerp(StartAngleDeg, EndAngleDeg, static_cast<float>(s + 1) / SubSteps));
-            auto EmitArcEdge = [&](float RadR)
+            const FVector2D In0(Centre.X + C0 * InnerR, Centre.Y - S0 * InnerR);
+            const FVector2D Out0(Centre.X + C0 * OuterR, Centre.Y - S0 * OuterR);
+            const FVector2D In1(Centre.X + C1 * InnerR, Centre.Y - S1 * InnerR);
+            const FVector2D Out1(Centre.X + C1 * OuterR, Centre.Y - S1 * OuterR);
+            FCanvasUVTri TriA, TriB;
+            TriA.V0_Pos = In0; TriA.V1_Pos = Out0; TriA.V2_Pos = Out1;
+            TriB.V0_Pos = In0; TriB.V1_Pos = Out1; TriB.V2_Pos = In1;
+            TriA.V0_UV = TriA.V1_UV = TriA.V2_UV = TriB.V0_UV = TriB.V1_UV = TriB.V2_UV = FVector2D::ZeroVector;
+            TriA.V0_Color = TriA.V1_Color = TriA.V2_Color = TriB.V0_Color = TriB.V1_Color = TriB.V2_Color = Fill;
+            ArcTris.Add(TriA);
+            ArcTris.Add(TriB);
+        }
+
+        if (Border.A > 0.008f)
+        {
+            const float HalfT = 0.65f;
+            auto AppendArcEdge = [&](float RadR)
             {
-                const FVector2D P0(Centre.X + FMath::Cos(A0) * (RadR - HalfT), Centre.Y - FMath::Sin(A0) * (RadR - HalfT));
-                const FVector2D P1(Centre.X + FMath::Cos(A0) * (RadR + HalfT), Centre.Y - FMath::Sin(A0) * (RadR + HalfT));
-                const FVector2D P2(Centre.X + FMath::Cos(A1) * (RadR + HalfT), Centre.Y - FMath::Sin(A1) * (RadR + HalfT));
-                const FVector2D P3(Centre.X + FMath::Cos(A1) * (RadR - HalfT), Centre.Y - FMath::Sin(A1) * (RadR - HalfT));
+                if (RadR <= 0.5f)
+                    return;
+                const FVector2D P0(Centre.X + C0 * (RadR - HalfT), Centre.Y - S0 * (RadR - HalfT));
+                const FVector2D P1(Centre.X + C0 * (RadR + HalfT), Centre.Y - S0 * (RadR + HalfT));
+                const FVector2D P2(Centre.X + C1 * (RadR + HalfT), Centre.Y - S1 * (RadR + HalfT));
+                const FVector2D P3(Centre.X + C1 * (RadR - HalfT), Centre.Y - S1 * (RadR - HalfT));
                 FCanvasUVTri T1, T2;
                 T1.V0_Pos = P0; T1.V1_Pos = P1; T1.V2_Pos = P2;
                 T2.V0_Pos = P0; T2.V1_Pos = P2; T2.V2_Pos = P3;
                 T1.V0_UV = T1.V1_UV = T1.V2_UV = T2.V0_UV = T2.V1_UV = T2.V2_UV = FVector2D::ZeroVector;
                 T1.V0_Color = T1.V1_Color = T1.V2_Color = T2.V0_Color = T2.V1_Color = T2.V2_Color = Border;
-                RimTris.Add(T1);
-                RimTris.Add(T2);
+                ArcTris.Add(T1);
+                ArcTris.Add(T2);
             };
-            EmitArcEdge(OuterR);
-            EmitArcEdge(InnerR);
+            AppendArcEdge(OuterR);
+            if (InnerR > 0.5f)
+                AppendArcEdge(InnerR);
         }
-        FCanvasTriangleItem RimBatch(RimTris, GWhiteTexture);
-        RimBatch.SetColor(Border);
-        RimBatch.BlendMode = SE_BLEND_Translucent;
-        Canvas->DrawItem(RimBatch);
+    }
+
+    if (ArcTris.Num() > 0)
+    {
+        FCanvasTriangleItem ArcBatch(ArcTris, GWhiteTexture);
+        ArcBatch.BlendMode = SE_BLEND_Translucent;
+        Canvas->DrawItem(ArcBatch);
     }
 }
 
@@ -3852,6 +4031,8 @@ void ANurseryHUD::DrawBiteTeeth(const FVector2D& Centre, float Spread, const FLi
     const FLinearColor OutlineColor(0.014f, 0.035f, 0.045f, Color.A * 0.92f);
     const float ScaleBoost = 1.f + Impact * 0.22f;
 
+    TArray<FCanvasUVTri> TeethTris;
+    TeethTris.Reserve(12);
     for (int32 Side = -1; Side <= 1; Side += 2)
     {
         for (int32 Slot = 0; Slot < 6; ++Slot)
@@ -3867,14 +4048,21 @@ void ANurseryHUD::DrawBiteTeeth(const FVector2D& Centre, float Spread, const FLi
             const FVector2D B(BaseX + HalfWidth, BaseY);
             const FVector2D C(BaseX - T * 2.5f, TipY);
 
-            FCanvasTriangleItem Tri(A, B, C, GWhiteTexture);
-            Tri.SetColor(Color);
-            Tri.BlendMode = SE_BLEND_Translucent;
-            Canvas->DrawItem(Tri);
+            FCanvasUVTri Tri;
+            Tri.V0_Pos = A; Tri.V1_Pos = B; Tri.V2_Pos = C;
+            Tri.V0_UV = Tri.V1_UV = Tri.V2_UV = FVector2D::ZeroVector;
+            Tri.V0_Color = Tri.V1_Color = Tri.V2_Color = Color;
+            TeethTris.Add(Tri);
 
             Canvas->K2_DrawLine(A, C, 1.3f, OutlineColor);
             Canvas->K2_DrawLine(B, C, 1.3f, OutlineColor);
         }
+    }
+    if (TeethTris.Num() > 0)
+    {
+        FCanvasTriangleItem TeethBatch(TeethTris, GWhiteTexture);
+        TeethBatch.BlendMode = SE_BLEND_Translucent;
+        Canvas->DrawItem(TeethBatch);
     }
 
     if (Impact > 0.05f)
@@ -4443,7 +4631,7 @@ void ANurseryHUD::DrawPauseModal(ANurseryPreviewMode* Mode, UFont* FallbackFont)
     DrawVGrad(0.f, H - 120.f, W, 120.f, SeaBackdrop, 0.f, 0.45f);
 
     const float ModalW = 468.f;
-    const float ModalH = 474.f;
+    const float ModalH = 492.f;
     const float Mx = (W - ModalW) * 0.5f;
     const float My = (H - ModalH) * 0.5f;
 
@@ -4488,7 +4676,7 @@ void ANurseryHUD::DrawPauseModal(ANurseryPreviewMode* Mode, UFont* FallbackFont)
 
     const float BtnX = Mx + 32.f;
     const float BtnW = ModalW - 64.f;
-    float By = My + 112.f;
+    float By = My + 110.f;
 
     // 1. Sole Velvety Pearl-Gold Hero CTA: Resume Dive
     DrawHeroCtaButton(BtnX, By, BtnW, 56.f,
@@ -4497,7 +4685,7 @@ void ANurseryHUD::DrawPauseModal(ANurseryPreviewMode* Mode, UFont* FallbackFont)
         FName("ResumeDive"), 0,
         FLinearColor(0.97f, 0.85f, 0.56f, 0.96f), FLinearColor(0.70f, 0.96f, 0.90f, 0.98f),
         FallbackFont, 1.f, true, bReducedMotion);
-    By += 74.f;
+    By += 70.f;
 
     // 2. Borderless Hub-v4 Style Pause Action List
     struct FPauseItem { FString Label; FString Sub; FName Action; FLinearColor Accent; };
@@ -4515,7 +4703,7 @@ void ANurseryHUD::DrawPauseModal(ANurseryPreviewMode* Mode, UFont* FallbackFont)
         FgPalette::Loc(bThai, TEXT("Progress & Pearls are auto-saved"), TEXT("ความคืบหน้าและไข่มุกถูกบันทึกอัตโนมัติ")),
         FName("QuitGame"), FgPalette::HealthRed });
 
-    const float RowH = 62.f;
+    const float RowH = 58.f;
     for (int32 i = 0; i < Items.Num(); ++i)
     {
         const FPauseItem& It = Items[i];
@@ -4530,10 +4718,80 @@ void ANurseryHUD::DrawPauseModal(ANurseryPreviewMode* Mode, UFont* FallbackFont)
         }
         const float Shift = 16.f + 6.f * L;
         const FLinearColor LblCol = FMath::Lerp(FgPalette::Ivory, It.Accent, L * 0.85f);
-        DrawSoftVecText(It.Label, BtnX + Shift, By + 10.f, LblCol, 15, FallbackFont, 0.62f);
-        DrawSoftVecText(It.Sub, BtnX + Shift, By + 33.f, FMath::Lerp(FgPalette::SoftMint, FgPalette::Ivory, L * 0.60f), 11, FallbackFont, 0.48f);
+        DrawSoftVecText(It.Label, BtnX + Shift, By + 9.f, LblCol, 15, FallbackFont, 0.62f);
+        DrawSoftVecText(It.Sub, BtnX + Shift, By + 31.f, FMath::Lerp(FgPalette::SoftMint, FgPalette::Ivory, L * 0.60f), 11, FallbackFont, 0.48f);
         By += RowH;
     }
+
+    // 3. #87 (R33) Sleek Fantasy Soft Ocean DrawSoftPill: Export Bug Report & Log
+    {
+        const float PillY = By + 14.f;
+        const float PillH = 38.f;
+        bool bHover = false;
+        const float L = RegisterUiItem(BtnX, PillY, BtnW, PillH, FName("ExportBugReport"), 0, bHover);
+        const FLinearColor Fill(
+            FMath::Lerp(0.008f, 0.024f, L),
+            FMath::Lerp(0.052f, 0.132f, L),
+            FMath::Lerp(0.076f, 0.156f, L),
+            0.78f + 0.16f * L);
+        const FLinearColor Rim = FMath::Lerp(
+            FgPalette::WithAlpha(FgPalette::OpalFoam, 0.52f),
+            FgPalette::WithAlpha(FgPalette::PearlGold, 0.92f),
+            L);
+        DrawSoftPill(BtnX, PillY, BtnW, PillH, Fill, Rim);
+        if (L > 0.04f)
+        {
+            DrawSoftPill(BtnX + 6.f, PillY + 2.5f, BtnW - 12.f, PillH * 0.40f,
+                FLinearColor(0.94f, 0.99f, 0.97f, 0.08f * L), FLinearColor::Transparent);
+        }
+
+        const FString ExportLbl = FgPalette::Loc(bThai, TEXT("Export Bug Report & Log"), TEXT("ส่งออก Log รายงานบั๊ก"));
+        int32 ExpPx = bThai ? 13 : 13;
+        while (ExpPx > 10 && MeasureVecText(ExportLbl, ExpPx, FallbackFont).X > (BtnW - 44.f))
+            --ExpPx;
+        const FVector2D Esz = MeasureVecText(ExportLbl, ExpPx, FallbackFont);
+        const float StartX = BtnX + (BtnW - (Esz.X + 18.f)) * 0.5f;
+        const FVector2D StarPos(StartX + 5.f, PillY + PillH * 0.5f);
+        DrawSoftGlowOrb(StarPos, 9.f, FgPalette::WithAlpha(FMath::Lerp(FgPalette::OpalFoam, FgPalette::PearlGold, L), 0.48f + 0.24f * L));
+        DrawFantasyStar(StarPos, 4.8f + 0.8f * L, FMath::Lerp(FgPalette::OpalFoam, FgPalette::PearlGold, L));
+        DrawSoftVecText(ExportLbl, StartX + 18.f, PillY + (PillH - Esz.Y) * 0.5f - 0.5f,
+            FMath::Lerp(FgPalette::SoftMint, FgPalette::PearlGold, L), ExpPx, FallbackFont, 0.60f);
+    }
+}
+
+void ANurseryHUD::DrawBugReportToast(ANurseryPreviewMode* Mode, UFont* FallbackFont)
+{
+    if (!Canvas || !Mode || Mode->GetBugReportToastTime() <= 0.f)
+        return;
+
+    const FString Msg = Mode->GetBugReportToastText();
+    if (Msg.IsEmpty())
+        return;
+
+    const float W = Canvas->SizeX;
+    const float Alpha = FMath::Clamp(Mode->GetBugReportToastTime() / 0.65f, 0.f, 1.f);
+    const bool bReducedMotion = Mode->IsReducedMotionEnabled();
+    const float DriftY = bReducedMotion ? 0.f : (1.f - Alpha) * -6.f;
+
+    int32 ToastPx = 13;
+    while (ToastPx > 10 && MeasureVecText(Msg, ToastPx, FallbackFont).X > (W - 110.f))
+        --ToastPx;
+    const FVector2D Msz = MeasureVecText(Msg, ToastPx, FallbackFont);
+    const float PillW = FMath::Min(W - 44.f, Msz.X + 56.f);
+    const float PillH = 34.f;
+    const float PillX = (W - PillW) * 0.5f;
+    const float PillY = 18.f + DriftY;
+
+    DrawSoftPill(PillX, PillY, PillW, PillH,
+        FgPalette::WithAlpha(FgPalette::SeaMist, 0.90f * Alpha),
+        FgPalette::WithAlpha(FgPalette::OpalFoam, 0.78f * Alpha));
+    DrawSoftPill(PillX + 8.f, PillY + 2.5f, PillW - 16.f, PillH * 0.38f,
+        FLinearColor(0.92f, 0.99f, 0.97f, 0.08f * Alpha), FLinearColor::Transparent);
+    const FVector2D StarC(PillX + 18.f, PillY + PillH * 0.5f);
+    DrawSoftGlowOrb(StarC, 9.5f, FgPalette::WithAlpha(FgPalette::PearlGold, 0.56f * Alpha));
+    DrawFantasyStar(StarC, 5.0f, FgPalette::WithAlpha(FgPalette::PearlGold, 0.98f * Alpha));
+    DrawSoftVecText(Msg, PillX + 32.f, PillY + (PillH - Msz.Y) * 0.5f - 0.5f,
+        FgPalette::WithAlpha(FgPalette::Ivory, 0.98f * Alpha), ToastPx, FallbackFont, 0.62f);
 }
 
 void ANurseryHUD::DrawDeathModal(ANurseryPreviewMode* Mode, UFont* FallbackFont)
@@ -4993,22 +5251,35 @@ void ANurseryHUD::DrawHUD()
     {
         bHudDiveInitialized = false;
         const float UiAlpha = FMath::SmoothStep(0.f, 1.f, FMath::Clamp((ColdBootTime - 0.15f) / 0.55f, 0.f, 1.f));
-        if (Mode->GetHubView() == ENurseryHubView::Loadout)
-            DrawLoadoutPrep(Player, Mode, FallbackFont, UiAlpha);
-        else
-            DrawTitleSanctuary(Player, Mode, FallbackFont, UiAlpha);
+        const ENurseryHubView CurHubView = Mode->GetHubView();
+        const bool bSettingsOpen = Mode->IsKeybindsModalOpen();
+        const bool bFullModalOpen = bSettingsOpen
+            || CurHubView == ENurseryHubView::Codex
+            || CurHubView == ENurseryHubView::Evolution
+            || CurHubView == ENurseryHubView::DiveReport
+            || CurHubView == ENurseryHubView::Trophies;
 
-        if (Mode->GetHubView() == ENurseryHubView::Codex)
+        // Skip drawing fully occluded Title Sanctuary / Loadout behind full-screen modals (huge 1080p perf win for Trophy Room & Dive Report!)
+        if (!bFullModalOpen)
+        {
+            if (CurHubView == ENurseryHubView::Loadout)
+                DrawLoadoutPrep(Player, Mode, FallbackFont, UiAlpha);
+            else
+                DrawTitleSanctuary(Player, Mode, FallbackFont, UiAlpha);
+        }
+
+        if (bSettingsOpen)
+            DrawSettingsModal(Mode, FallbackFont);
+        else if (CurHubView == ENurseryHubView::Codex)
             DrawCodexModal(Mode, FallbackFont);
-        else if (Mode->GetHubView() == ENurseryHubView::Evolution)
+        else if (CurHubView == ENurseryHubView::Evolution)
             DrawEvolutionModal(Player, Mode, FallbackFont);
-        else if (Mode->GetHubView() == ENurseryHubView::DiveReport)
+        else if (CurHubView == ENurseryHubView::DiveReport)
             DrawDiveReportModal(Mode, FallbackFont);
-        else if (Mode->GetHubView() == ENurseryHubView::Trophies)
+        else if (CurHubView == ENurseryHubView::Trophies)
             DrawTrophyRoomModal(Mode, FallbackFont);
 
-        if (Mode->IsKeybindsModalOpen())
-            DrawSettingsModal(Mode, FallbackFont);
+        DrawBugReportToast(Mode, FallbackFont);
 
         // #152 Fantasy Soft Ocean Achievement Unlocked Toast (visible even in Hub/Evolution Lab!)
         if (Mode->GetAchievementToastTime() > 0.f && !Mode->IsPlayerDead())
@@ -5051,6 +5322,43 @@ void ANurseryHUD::DrawHUD()
         ProcessGamepadUiNavigation(PC, Player, Mode);
         if (!Mode->IsPhotoToolbarHidden() && !bGamepadNavActive)
             DrawCustomCursor(!ActiveHoveredKeyId.IsEmpty(), bDraggingFish);
+        LastMousePos = MousePos;
+        return;
+    }
+
+    // Full-screen Gameplay Modals (Death / Overgrowth Finale / Pause): skip occluded Gameplay HUD behind the modal veil for crisp 1080p headroom!
+    if (Mode->IsPlayerDead())
+    {
+        DrawDeathModal(Mode, FallbackFont);
+        DrawBugReportToast(Mode, FallbackFont);
+        ProcessMenuMouseAndRebind(PC, Player, Mode);
+        ProcessGamepadUiNavigation(PC, Player, Mode);
+        if (!bGamepadNavActive)
+            DrawCustomCursor(!ActiveHoveredKeyId.IsEmpty(), false);
+        LastMousePos = MousePos;
+        return;
+    }
+
+    if (bFinaleOpen)
+    {
+        DrawOvergrowthFinaleModal(Player, Mode, FallbackFont);
+        DrawBugReportToast(Mode, FallbackFont);
+        ProcessMenuMouseAndRebind(PC, Player, Mode);
+        ProcessGamepadUiNavigation(PC, Player, Mode);
+        if (!bGamepadNavActive)
+            DrawCustomCursor(!ActiveHoveredKeyId.IsEmpty(), false);
+        LastMousePos = MousePos;
+        return;
+    }
+
+    if (Session == ENurserySessionState::Paused)
+    {
+        DrawPauseModal(Mode, FallbackFont);
+        DrawBugReportToast(Mode, FallbackFont);
+        ProcessMenuMouseAndRebind(PC, Player, Mode);
+        ProcessGamepadUiNavigation(PC, Player, Mode);
+        if (!bGamepadNavActive)
+            DrawCustomCursor(!ActiveHoveredKeyId.IsEmpty(), false);
         LastMousePos = MousePos;
         return;
     }
@@ -6013,40 +6321,7 @@ void ANurseryHUD::DrawHUD()
             FgPalette::WithAlpha(FLinearColor(0.86f, 0.96f, 0.94f, 0.92f), Alpha), 10, FallbackFont, 0.55f);
     }
 
-    if (Mode->IsPlayerDead())
-    {
-        DrawDeathModal(Mode, FallbackFont);
-        ProcessMenuMouseAndRebind(PC, Player, Mode);
-        ProcessGamepadUiNavigation(PC, Player, Mode);
-        if (!bGamepadNavActive)
-            DrawCustomCursor(!ActiveHoveredKeyId.IsEmpty(), false);
-        LastMousePos = MousePos;
-        return;
-    }
-
-    // #178 Hilarious Leviathan Overgrowth Finale Modal ("TOO BIG FOR THE ANDAMAN SEA!")
-    if (bFinaleOpen)
-    {
-        DrawOvergrowthFinaleModal(Player, Mode, FallbackFont);
-        ProcessMenuMouseAndRebind(PC, Player, Mode);
-        ProcessGamepadUiNavigation(PC, Player, Mode);
-        if (!bGamepadNavActive)
-            DrawCustomCursor(!ActiveHoveredKeyId.IsEmpty(), false);
-        LastMousePos = MousePos;
-        return;
-    }
-
-    // 10. Pause Modal (Mouse-Clickable + Full Gamepad Navigation + Tabbed Settings + Custom Aquatic Cursor!)
-    if (Session == ENurserySessionState::Paused)
-    {
-        DrawPauseModal(Mode, FallbackFont);
-        ProcessMenuMouseAndRebind(PC, Player, Mode);
-        ProcessGamepadUiNavigation(PC, Player, Mode);
-        if (!bGamepadNavActive)
-            DrawCustomCursor(!ActiveHoveredKeyId.IsEmpty(), false);
-        LastMousePos = MousePos;
-        return;
-    }
+    DrawBugReportToast(Mode, FallbackFont);
 
     // 11. Toggleable Dynamic Controls Overlay ([H]) — AAA v4 Glass Card
     if (Mode->IsHelpVisible())

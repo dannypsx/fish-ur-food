@@ -10,6 +10,23 @@ class ANurseryPreviewMode;
 class UFont;
 class UTexture2D;
 
+struct FNurseryTextMeasureKey
+{
+    FString Text;
+    int32 EffPx = 0;
+    int32 StyleKey = 0;
+
+    bool operator==(const FNurseryTextMeasureKey& Other) const
+    {
+        return EffPx == Other.EffPx && StyleKey == Other.StyleKey && Text == Other.Text;
+    }
+};
+
+inline uint32 GetTypeHash(const FNurseryTextMeasureKey& Key)
+{
+    return HashCombine(HashCombine(::GetTypeHash(Key.Text), ::GetTypeHash(Key.EffPx)), ::GetTypeHash(Key.StyleKey));
+}
+
 UCLASS()
 class NURSERYPREVIEW_API ANurseryHUD : public AHUD
 {
@@ -119,6 +136,7 @@ private:
     void DrawPhotoModeOverlay(ANurserySwimmer* Player, ANurseryPreviewMode* Mode, UFont* FallbackFont);
     void DrawSettingsModal(ANurseryPreviewMode* Mode, UFont* FallbackFont);
     void DrawPauseModal(ANurseryPreviewMode* Mode, UFont* FallbackFont);
+    void DrawBugReportToast(ANurseryPreviewMode* Mode, UFont* FallbackFont);
     void DrawDeathModal(ANurseryPreviewMode* Mode, UFont* FallbackFont);
     void DrawOvergrowthFinaleModal(ANurserySwimmer* Player, ANurseryPreviewMode* Mode, UFont* FallbackFont);
     void ProcessGamepadUiNavigation(APlayerController* PC, ANurserySwimmer* Player, ANurseryPreviewMode* Mode);
@@ -130,6 +148,8 @@ private:
     float GamepadNavCooldown = 0.f;
     float CachedTextScale = 1.f;
     int32 CachedColorblindMode = 0;
+    mutable TMap<FNurseryTextMeasureKey, FVector2D> TextMeasureCache;
+    mutable float CachedMeasureTextScale = -1.f;
 
     // AAA v4 Gameplay HUD animated states (delayed damage ghost trails + smooth vitals interpolation)
     float HealthTrailFrac = 1.f;
