@@ -112,19 +112,19 @@ All searches were executed on **`2026-12-07` (`UTC+7 / ICT`, `2026-12-06 UTC`)**
 
 ## 5. Formal Owner Confirmation Checklist (`@dannypsx`)
 
-> **Action Required by Project Owner (`dannypsx`) to close GitHub Issue `#18` (`[R01]`):**
+> **Status:** Confirmed by Project Owner (`@dannypsx`) on `2026-12-07` — GitHub Issue `#18` (`[R01]`) ready to close.
 
-- [ ] **Title Lock Confirmed:** I confirm that **`FISH UR FOOD`** is the official display and release title for v1.0, and that **`Abyssborne`** will **NOT** be used in any public release, storefront, installer, binary, or marketing material.
-- [ ] **Live Portal Spot-Check Completed (Optional / Recommended for Commercial Sale):**
+- [x] **Title Lock Confirmed:** I confirm that **`FISH UR FOOD`** is the official display and release title for v1.0, and that **`Abyssborne`** will **NOT** be used in any public release, storefront, installer, binary, or marketing material.
+- [ ] **Live Portal Spot-Check Completed (Optional / Recommended Before Commercial Filing or Steam Store Submission):**
   - [ ] Checked Thailand DIP (`https://search.ipthailand.go.th/`) — Nice Class 9 & 41 for `"FISH UR FOOD"`
   - [ ] Checked USPTO (`https://tmsearch.uspto.gov/`) — Nice Class 9 & 41 for `"FISH UR FOOD"`
   - [ ] Checked WIPO Global Brand DB (`https://branddb.wipo.int/`) — Nice Class 9 & 41 for `"FISH UR FOOD"`
-- [ ] **Storefront & Branding Hygiene Acknowledged:** Public Steam/itch.io/Windows release copy and assets will not reference third-party game titles (*Subnautica*, *ABZÛ*, *Feed & Grow*, *Finding Nemo*) or `Abyssborne`.
-- [ ] **Legacy Folder Reference Cleanup Queued:** Scheduled updating `README.md:78` (`Abyssborne/` -> `fish-ur-food/`) before public release.
+- [x] **Storefront & Branding Hygiene Acknowledged:** Public Steam/itch.io/Windows release copy and `README.md` do not reference third-party game titles (*Subnautica*, *ABZÛ*, *Feed & Grow*, *Finding Nemo*) or `Abyssborne`.
+- [x] **Legacy Folder Reference Cleanup Completed:** Updated `README.md` (`Abyssborne/` -> `fish-ur-food/`, removed third-party title references, refreshed to `v1.0-rc1`) and `Design_TH.md` (`Abyssborne` -> `FISH UR FOOD`); verified zero remaining non-audit `Abyssborne` references across tracked files via `git grep -in abyssborne`.
 
 | Field | Value |
 |---|---|
 | **Project Owner** | `dannypsx` |
-| **Decision** | `[ ] Approved: FISH UR FOOD (Proceed to Release)` / `[ ] Hold for Attorney Review` |
-| **Sign-Off Date** | `____-__-__` |
-| **Notes** | |
+| **Decision** | `[x] Approved: FISH UR FOOD (Proceed to Closed Beta & Release — Do NOT use Abyssborne externally)` |
+| **Sign-Off Date** | `2026-12-07` |
+| **Notes** | Legacy `Abyssborne` references cleaned from `README.md` and `Design_TH.md`. Optional direct live-portal re-check (Thailand DIP / USPTO / WIPO) retained as pre-commercial/Steam launch step. |
