@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/HUD.h"
+#include "Misc/Crc.h"
 #include "NurseryTypes.h"
 #include "NurseryHUD.generated.h"
 
@@ -18,13 +19,15 @@ struct FNurseryTextMeasureKey
 
     bool operator==(const FNurseryTextMeasureKey& Other) const
     {
-        return EffPx == Other.EffPx && StyleKey == Other.StyleKey && Text == Other.Text;
+        return EffPx == Other.EffPx && StyleKey == Other.StyleKey
+            && Text.Equals(Other.Text, ESearchCase::CaseSensitive);
     }
 };
 
 inline uint32 GetTypeHash(const FNurseryTextMeasureKey& Key)
 {
-    return HashCombine(HashCombine(::GetTypeHash(Key.Text), ::GetTypeHash(Key.EffPx)), ::GetTypeHash(Key.StyleKey));
+    const uint32 TextHash = FCrc::StrCrc32Len(*Key.Text, Key.Text.Len());
+    return HashCombine(HashCombine(TextHash, static_cast<uint32>(Key.EffPx)), static_cast<uint32>(Key.StyleKey));
 }
 
 UCLASS()
