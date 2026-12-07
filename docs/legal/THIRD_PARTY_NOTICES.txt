@@ -1,0 +1,226 @@
+================================================================================
+FISH UR FOOD — THIRD-PARTY SOFTWARE, FONT & ENGINE NOTICES
+================================================================================
+
+This file contains copyright notices, trademark acknowledgments, and open-source
+license terms applicable to the FISH UR FOOD Windows distribution package.
+
+================================================================================
+1. FISH UR FOOD — PROPRIETARY GAME SOFTWARE, PROCEDURAL AUDIO & ORIGINAL ASSETS
+================================================================================
+
+FISH UR FOOD
+Copyright (c) 2026 FISH UR FOOD / dannypsx. All rights reserved.
+
+All original C++ game source code (NurseryPreview runtime module), in-house
+procedural C++ PCM audio and adaptive music synthesizers (NurseryAudio: 6
+continuous channels + all gameplay, spatial, surface, and UI sound effects —
+zero third-party audio samples), in-house procedural 3D meshes, and custom
+HLSL material/VFX shaders are the proprietary intellectual property of the
+FISH UR FOOD project owner.
+
+================================================================================
+2. UNREAL ENGINE 5.8 (EPIC GAMES, INC.)
+================================================================================
+
+FISH UR FOOD uses Unreal(R) Engine 5.8, including its built-in Niagara,
+ProceduralMeshComponent, Slate, Lumen, and Nanite runtime technologies.
+
+Unreal(R) is a trademark or registered trademark of Epic Games, Inc. in the
+United States of America and elsewhere.
+
+Unreal(R) Engine, Copyright 1998 - 2026, Epic Games, Inc. All rights reserved.
+
+Additional third-party runtime libraries embedded inside Unreal Engine 5.8 are
+used under their respective licenses as documented in the Unreal Engine
+Third-Party Software Notices provided by Epic Games, Inc.
+
+================================================================================
+3. HARFBUZZ (COMPLEX SCRIPT / THAI TEXT SHAPING)
+================================================================================
+
+FISH UR FOOD uses HarfBuzz (via Unreal Engine Slate FullShaping) for accurate
+Unicode and Thai script glyph shaping.
+
+HarfBuzz is licensed under the "Old MIT" License:
+
+Copyright (c) 2010-2026 Google, Inc.
+Copyright (c) 2012 Mozilla Foundation
+Copyright (c) 2011 Codethink Limited
+Copyright (c) 2008,2010 Nokia Corporation and/or its subsidiary(-ies)
+Copyright (c) 2009 Keith Stribley
+Copyright (c) 2009 Martin Hosken and SIL International
+Copyright (c) 2007 Chris Wilson
+Copyright (c) 2006 Behdad Esfahbod
+Copyright (c) 2005 David Turner
+Copyright (c) 2004,2007,2008,2009,2010 Red Hat, Inc.
+Copyright (c) 1998-2004 David Turner and Werner Lemberg
+
+Permission is hereby granted, without written agreement and without license or
+royalty fees, to use, copy, modify, and distribute this software and its
+documentation for any purpose, provided that the above copyright notice and
+the following two paragraphs appear in all copies of this software.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE TO ANY PARTY FOR DIRECT,
+INDIRECT, SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES ARISING OUT OF THE
+USE OF THIS SOFTWARE AND ITS DOCUMENTATION, EVEN IF THE COPYRIGHT HOLDER HAS
+BEEN ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+THE COPYRIGHT HOLDER SPECIFICALLY DISCLAIMS ANY WARRANTIES, INCLUDING, BUT
+NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
+PARTICULAR PURPOSE. THE SOFTWARE PROVIDED HEREUNDER IS ON AN "AS IS" BASIS,
+AND THE COPYRIGHT HOLDER HAS NO OBLIGATION TO PROVIDE MAINTENANCE, SUPPORT,
+UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
+
+================================================================================
+4. FREETYPE (FONT RASTERIZATION ENGINE)
+================================================================================
+
+FISH UR FOOD uses the FreeType library (via Unreal Engine Slate) for font
+rendering.
+
+Portions of this software are copyright (c) 1996-2026 The FreeType Project
+(https://www.freetype.org). All rights reserved.
+
+Licensed under the FreeType License (FTL).
+
+================================================================================
+5. ROBOTO FONT FAMILY (APACHE LICENSE, VERSION 2.0)
+================================================================================
+
+Packaged Latin UI typography files (Roboto-Regular.ttf, Roboto-Light.ttf,
+Roboto-Bold.ttf, Roboto-Black.ttf) are licensed under the Apache License,
+Version 2.0.
+
+Copyright 2011-2026 Google LLC (designed by Christian Robertson).
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use these files except in compliance with the License.
+You may obtain a copy of the License at:
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+================================================================================
+6. NOTO SANS THAI FONT FAMILY (SIL OPEN FONT LICENSE, VERSION 1.1)
+================================================================================
+
+Packaged Thai UI typography (NotoSansThai-Regular.ttf) is copyright Google LLC
+and licensed under the SIL Open Font License, Version 1.1.
+
+Copyright 2012-2026 Google LLC. All rights reserved.
+
+--------------------------------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+--------------------------------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to endorse or promote products derived from
+the Font Software without specific prior written permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE FONT SOFTWARE.
+
+================================================================================
+7. OPERATING SYSTEM FONTS — NON-REDISTRIBUTION NOTICE
+================================================================================
+
+Microsoft Windows proprietary system fonts (such as Leelawadee UI /
+LeelawUI.ttf / LeelaUIb.ttf) are NOT bundled, embedded, or redistributed in
+this software package. On Microsoft Windows systems where those operating
+system fonts are already legally installed by the user's OS, the game may
+reference the local OS font path at runtime, falling back automatically to
+the packaged SIL OFL 1.1 Noto Sans Thai font whenever unavailable.
+
+================================================================================
+8. MARINE ANATOMY REFERENCE ACKNOWLEDGMENT
+================================================================================
+
+The playable Coral Hind (Cephalopholis miniata) 3D model was re-sculpted,
+re-textured, and rigged in-house using biological anatomy references,
+including a derived base reference from 3D marine specimen scan
+OKINAWA207-W08-1-2 (reported Creative Commons CC0 1.0 Public Domain).
+No raw photographs or scan pixel textures are redistributed in this package.
+
+================================================================================
+END OF THIRD-PARTY NOTICES
+================================================================================
