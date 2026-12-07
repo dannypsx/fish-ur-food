@@ -7,6 +7,7 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "GameFramework/GameUserSettings.h"
+#include "GenericPlatform/GenericPlatformDriver.h"
 #include "GenericPlatform/GenericPlatformOutputDevices.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformMemory.h"
@@ -19,7 +20,6 @@
 #include "Misc/OutputDeviceRedirector.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeLock.h"
-#include "RHI.h"
 
 namespace NurseryDiagnostics
 {
@@ -51,16 +51,18 @@ namespace NurseryDiagnostics
 
         FString ResolveGpuAdapterName()
         {
-            if (!GRHIAdapterName.IsEmpty())
-            {
-                if (!GRHIAdapterUserDriverVersion.IsEmpty())
-                {
-                    return FString::Printf(TEXT("%s (Driver %s)"), *GRHIAdapterName, *GRHIAdapterUserDriverVersion);
-                }
-                return GRHIAdapterName;
-            }
             const FString PrimaryBrand = FPlatformMisc::GetPrimaryGPUBrand();
-            return PrimaryBrand.IsEmpty() ? TEXT("Unknown GPU Adapter") : PrimaryBrand;
+            if (!PrimaryBrand.IsEmpty())
+            {
+                const FGPUDriverInfo DriverInfo = FPlatformMisc::GetGPUDriverInfo(PrimaryBrand);
+                const FString AdapterLabel = !DriverInfo.DeviceDescription.IsEmpty() ? DriverInfo.DeviceDescription : PrimaryBrand;
+                if (!DriverInfo.UserDriverVersion.IsEmpty())
+                {
+                    return FString::Printf(TEXT("%s (Driver %s)"), *AdapterLabel, *DriverInfo.UserDriverVersion);
+                }
+                return AdapterLabel;
+            }
+            return TEXT("Unknown GPU Adapter");
         }
 
         FString ResolveResolutionString(UWorld* World)
