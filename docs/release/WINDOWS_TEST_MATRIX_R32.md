@@ -31,7 +31,7 @@
 | `G-03` | Real-GPU Smoke Test (`-NurserySmoke`) | `SMOKE_EXIT=0`, `SMOKE_SUITES >= 20` | `PENDING_QA` | `PENDING` |
 | `G-04` | Diagnostics Export Smoke Assertion (#87) | `diagReport=1` (non-empty `Saved/BugReports/FISHURFOOD_Report_*.txt`) | `PENDING_QA` | `PENDING` |
 | `G-05` | Performance & Load-Time Smoke Assertion (#93) | `perfBudget=1`, `loadMs < 10000`, `UsedPhysicalMB > 0` | `PENDING_QA` | `PENDING` |
-| `G-06` | Legal / Font Redistribution Guard (#21) | Zero `LeelaUIb.ttf` in packaged zip; `THIRD_PARTY_NOTICES.txt` bundled | `PENDING_QA` | `PENDING` |
+| `G-06` | Legal / Font Redistribution Guard (#21) | Zero `Leela*.ttf` (`LeelaUIb.ttf` / `LeelawUI.ttf`) in packaged zip; `THIRD_PARTY_NOTICES.txt` bundled | `PENDING_QA` | `PENDING` |
 
 ---
 

@@ -117,7 +117,7 @@
 - [ ] **Windows Test Matrix (`#100` / `R32`):** กรอกผลจริงครบทุกหัวข้อใน [WINDOWS_TEST_MATRIX_R32.md](WINDOWS_TEST_MATRIX_R32.md)
 - [ ] **Packaging & Clean Extract (`#101` / `R40`):** สร้าง `FISH_UR_FOOD_<Version>_Win64.zip` + `.sha256` ผ่าน `Tools/package_windows_release.ps1` พร้อมผล `CLEAN_EXTRACT_SMOKE_EXIT=0`
 - [ ] **Rollback Drill (`#102` / `R41`):** มีไฟล์สำรองใน `Build\Releases\Archive\` และผ่าน `ROLLBACK_DRILL_EXIT=0`
-- [ ] **Legal & Provenance (`#18`, `#19`, `#21`):** ตรวจเอกสารใน `docs/legal/` (`TRADEMARK_NAME_CHECK_R01.md`, `AUDIO_REGISTRY_A01.md`, `ASSET_AND_AI_PROVENANCE_R02.md`, `THIRD_PARTY_NOTICES.txt`) และยืนยันไม่มี `LeelaUIb.ttf` ติดในไฟล์ ZIP
+- [ ] **Legal & Provenance (`#18`, `#19`, `#21`):** ตรวจเอกสารใน `docs/legal/` (`TRADEMARK_NAME_CHECK_R01.md`, `AUDIO_REGISTRY_A01.md`, `ASSET_AND_AI_PROVENANCE_R02.md`, `THIRD_PARTY_NOTICES.txt`) และยืนยันไม่มี `Leela*.ttf` (`LeelaUIb.ttf` / `LeelawUI.ttf`) ติดในไฟล์ ZIP
 - [ ] **Reference Media (`#97` / `R34`):** ภาพอ้างอิงความละเอียด `1920×1080` จากบิลด์จริงบันทึกครบใน `docs/release/REFERENCE_MEDIA_R34.md`
 
 ### 6.2 แพ็กส่งมอบทีม (Team Handoff Bundle)

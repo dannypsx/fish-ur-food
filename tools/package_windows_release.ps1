@@ -168,7 +168,7 @@ function Assert-BundleContents {
     $rootExe  = Join-Path $BundleRoot 'NurseryPreview.exe'
     $notices  = Join-Path $BundleRoot 'THIRD_PARTY_NOTICES.txt'
 
-    $proprietaryFont = @(Get-ChildItem -LiteralPath $BundleRoot -Filter 'LeelaUIb.ttf' -File -Recurse -ErrorAction SilentlyContinue)
+    $proprietaryFont = @(Get-ChildItem -LiteralPath $BundleRoot -Filter 'Leela*.ttf' -File -Recurse -ErrorAction SilentlyContinue)
     if ($proprietaryFont.Count -gt 0) {
         throw "${Label}_PROPRIETARY_FONT_FOUND:$($proprietaryFont[0].FullName)"
     }
@@ -344,7 +344,7 @@ $robocopyArgs = @(
     '/NJS',
     '/NP',
     '/XD', $sourceSavedDir,
-    '/XF', 'LeelaUIb.ttf'
+    '/XF', 'Leela*.ttf'
 )
 & robocopy @robocopyArgs | Out-Null
 $rc = $LASTEXITCODE
